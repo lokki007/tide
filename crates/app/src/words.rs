@@ -21,7 +21,8 @@ impl Words {
             Some((p.next()?.parse().ok()?, p.next()?, p.next()?)).map(|(t, f, w)| (PathBuf::from(f), (t, w.to_string())))
         }).collect()))
     }
-    pub fn forget(&self) { let m = self.map.get().map(|m| m.change()); if let Some(mut m) = m { m.clear(); } let _ = std::fs::remove_file(file()); }
+    /// Says so when it is still on the disk.
+    pub fn forget(&self) -> std::io::Result<()> { let m = self.map.get().map(|m| m.change()); if let Some(mut m) = m { m.clear(); } match std::fs::remove_file(file()) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e), _ => Ok(()) } }
     /// The text of a picture that was deleted goes, too.
     pub fn tidy(&self) {
         let gone: Vec<PathBuf> = self.map().look().keys().filter(|p| matches!(tide_core::dir::itself(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).cloned().collect();

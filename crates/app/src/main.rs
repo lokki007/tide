@@ -5,6 +5,7 @@ mod bin;
 mod cmds;
 mod colls;
 mod faces;
+mod fun;
 mod gfx;
 mod install;
 mod keep;
@@ -896,7 +897,7 @@ impl IDropTarget_Impl for Drop_Impl {
         HELD.with(|h| *h.borrow_mut() = None);
         self.over(d.cloned(), k, pt, e)?;
         let c = self.inner.borrow_mut().take();
-        with(hwnd, |a| a.drop = None);
+        with(hwnd, |a| if let Some(r) = a.drop.take() { a.beat(fun::Beat::Landed(r)) });
         if let (Some(id), Some(d)) = (self.joins.borrow_mut().take(), d.as_ref()) {
             let v = shell::dropped(d);
             // Nothing is told of a move: the other side would remove the files itself.

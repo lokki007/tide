@@ -866,6 +866,11 @@ static FLOWS: Mutex<Vec<Arc<Live>>> = Mutex::new(vec![]);
 /// Ends the program when what is to be written is written. Not the gentle way, where every part of Windows that was used is asked
 /// to clean up after itself: one of them may wait for a thread that is no more, and then the program never ends.
 pub fn leave(code: i32) -> ! { tide_core::store::rest(); unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), code as u32); } std::process::exit(code) }
+/// A few at a time. A hundred pictures turned at once would each want their own memory and their own piece of the disk.
+struct Turnstile;
+static IN: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+impl Turnstile { fn enter() -> Turnstile { let mut n = IN.1.wait_while(IN.0.hold(), |n| *n >= 4).unwrap_or_else(|e| e.into_inner()); *n += 1; Turnstile } }
+impl std::ops::Drop for Turnstile { fn drop(&mut self) { *IN.0.hold() -= 1; IN.1.notify_one(); } }
 /// Everything under way, oldest first. Fast, for the drawing thread. Short things are in it, too: show what has `worked` for half a second.
 pub fn flows() -> Vec<Flow> {
     FLOWS.hold().iter().map(|l| {
@@ -1019,6 +1024,7 @@ fn act(owner: isize, op: Op) -> Out {
         Op::Gather(paths) => gather(owner, paths),
         Op::Sort(v) => sort(owner, v),
         Op::Unpack(p) => {
+            let _turn = Turnstile::enter();
             let m = makers()?;
             plain_names([&p])?;
             let at = p.parent().ok_or("There is no folder to unpack it in")?;
@@ -1042,7 +1048,7 @@ fn act(owner: isize, op: Op) -> Out {
             (m.pack)(&paths, &to, &|d, a| l.at(d, a), &l.stop)?;
             Ok((Some(step(format!("Packed {} into {}", so_many(paths.iter()), file_name(&to)), vec![Done::Put(vec![(None, to.clone())])])), format!("{} made", file_name(&to))))
         }
-        Op::Turn(p, right) => { (makers()?.turn)(&p, right)?; let d = Done::Turned(p, right); let w = d.said(); Ok((Some(d), w)) }
+        Op::Turn(p, right) => { let _turn = Turnstile::enter(); (makers()?.turn)(&p, right)?; let d = Done::Turned(p, right); let w = d.said(); Ok((Some(d), w)) }
         Op::Made(v) => {
             let v: Vec<PathBuf> = v.into_iter().filter(|p| tide_core::dir::here(p)).collect();
             if v.is_empty() { return Ok((None, String::new())); }
@@ -1670,6 +1676,14 @@ pub fn high_contrast() -> bool {
         SystemParametersInfoW(SPI_GETHIGHCONTRAST, h.cbSize, Some(&mut h as *mut _ as _), Default::default()).is_ok() && h.dwFlags.0 & HCF_HIGHCONTRASTON.0 != 0
     }
 }
+/// Whether Windows lets things move. Asked again every two seconds at most, for this is wanted in every frame.
+pub fn lively() -> bool {
+    thread_local! { static WAS: std::cell::Cell<Option<(Instant, bool)>> = const { std::cell::Cell::new(None) }; }
+    if let Some((t, on)) = WAS.get() { if t.elapsed().as_secs() < 2 { return on; } }
+    let on = std::env::var_os("TIDE_CALM").is_none() && unsafe { let mut b = BOOL(1); SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut b as *mut _ as _), Default::default()).is_err() || b.as_bool() };
+    WAS.set(Some((Instant::now(), on)));
+    on
+}
 /// What the contrast theme in use calls window, text, chosen and link.
 pub fn contrast_colours() -> Option<[u32; 4]> {
     if std::env::var_os("TIDE_CONTRAST").is_some() { return None; }
@@ -1700,7 +1714,7 @@ pub fn choose_file(hwnd: HWND, save: bool, name: &str, what: &str, ending: &str)
         let (w, p) = (HSTRING::from(what), HSTRING::from(format!("*.{ending}")));
         d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(w.as_ptr()), pszSpec: PCWSTR(p.as_ptr()) }])?;
         d.SetDefaultExtension(&HSTRING::from(ending))?;
-        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | if save { FOS_OVERWRITEPROMPT } else { FOS_FILEMUSTEXIST })?;
+        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT | if save { FOS_OVERWRITEPROMPT } else { FOS_FILEMUSTEXIST })?;
         if save { d.SetFileName(&HSTRING::from(name))?; }
         d.Show(Some(hwnd))?;
         let s = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
@@ -1713,7 +1727,7 @@ pub fn choose_file(hwnd: HWND, save: bool, name: &str, what: &str, ending: &str)
 pub fn choose(hwnd: HWND) -> Vec<PathBuf> {
     (|| -> Result<Vec<PathBuf>> { unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
-        d.SetOptions(FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST)?;
+        d.SetOptions(FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_DONTADDTORECENT)?;
         d.SetTitle(w!("Choose one or more folders"))?;
         d.SetOkButtonLabel(w!("Add"))?;
         d.Show(Some(hwnd))?;

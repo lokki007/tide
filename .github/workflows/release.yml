@@ -27,9 +27,16 @@ jobs:
           cd out && sha256sum tide.exe > tide.exe.sha256 && cat tide.exe.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: tide, path: out, if-no-files-found: error }
+  known-problems:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings
   # This one may publish, and runs nothing that was built.
   publish:
-    needs: build
+    needs: [build, known-problems]
     runs-on: ubuntu-latest
     permissions: { contents: write, id-token: write, attestations: write }
     steps:

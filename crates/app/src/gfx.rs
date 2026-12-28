@@ -369,6 +369,22 @@ impl Gfx {
     }
     pub fn draw_rich(&self, r: &Rich, x: f32, y: f32, c: Col) { let snap = |v: f32| (v * self.scale).round() / self.scale; unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &r.l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
     /// One line of text, `k` times its usual size.
+    /// A sign turned by so many degrees around its middle.
+    pub fn turned(&self, s: &str, r: Rect, deg: f32, c: Col) {
+        if deg.abs() < 0.1 { self.text(s, Font::Glyph, r, Side::Mid, c); return; }
+        let ((sin, cos), x, y) = (deg.to_radians().sin_cos(), r.x + r.w / 2.0, r.y + r.h / 2.0);
+        unsafe { self.dc.SetTransform(&windows_numerics::Matrix3x2 { M11: cos, M12: sin, M21: -sin, M22: cos, M31: x - x * cos + y * sin, M32: y - x * sin - y * cos }) }
+        self.text(s, Font::Glyph, r, Side::Mid, c);
+        unsafe { self.dc.SetTransform(&windows_numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 }) }
+    }
+    /// Everything `f` draws, let through a little.
+    pub fn faded(&self, r: Rect, k: f32, f: impl FnOnce()) {
+        if k >= 0.995 { return f(); }
+        let p = D2D1_LAYER_PARAMETERS1 { contentBounds: r.d2d(), maskTransform: windows_numerics::Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 }, opacity: k, ..Default::default() };
+        unsafe { self.dc.PushLayer(&p, None) }
+        f();
+        unsafe { self.dc.PopLayer() }
+    }
     pub fn scaled(&self, s: &str, f: Font, r: Rect, k: f32, c: Col) {
         if (k - 1.0).abs() < 0.01 { self.text(s, f, r, Side::Left, c); return; }
         let m = |a: f32| windows_numerics::Matrix3x2 { M11: a, M12: 0.0, M21: 0.0, M22: a, M31: r.x * (1.0 - a), M32: r.y * (1.0 - a) };

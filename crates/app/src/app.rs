@@ -1,6 +1,7 @@
 //! What is open, what is selected, and what every key and click does.
 use crate::cmds;
 use crate::colls;
+use crate::fun::Beat;
 use crate::gfx::*;
 use crate::lang::tr;
 use crate::look::{Peek, Read, Seen};
@@ -217,6 +218,7 @@ pub struct App {
     pub focus: Option<(Act, f32, f32)>,
     /// From here on lies what covers the window now.
     pub hot_from: usize,
+    pub beats: crate::fun::Beats,
     pub ate: bool,
     pub tips: Vec<(Rect, String, String)>,
     pressed_at: Instant,
@@ -344,7 +346,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            hunt: 0, swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, right: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
+            beats: Default::default(), hunt: 0, swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, right: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
             query: Edit::default(), field: false, writing: None, slow: None, woke: Instant::now(), leap: (String::new(), Instant::now()), band_was: BTreeSet::new(), rows_at: Rect::default(), rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: vec![], open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -716,7 +718,9 @@ impl App {
     }
     pub fn chosen(&self) -> Vec<PathBuf> { if self.unseen { return vec![]; } let r = self.rows(); self.sel.iter().filter_map(|&i| r.get(i)).map(|i| i.path.clone()).filter(|p| !p.starts_with("tide:clear")).collect() }
     /// The same for what changes files. The best result of a search is not something a person chose.
-    pub fn meant_ones(&self) -> Vec<PathBuf> { if self.query.s.is_empty() || self.meant { self.chosen() } else { vec![] } }
+    pub fn meant_ones(&self) -> Vec<PathBuf> { if self.offered() { vec![] } else { self.chosen() } }
+    /// What is chosen was put forward by a search, and nobody said yes to it.
+    pub fn offered(&self) -> bool { !self.meant && (self.hits.is_some() || !self.query.s.is_empty()) }
     fn reselect(&mut self, keep: &[PathBuf]) {
         let r = self.rows();
         let mut left: std::collections::HashSet<&PathBuf> = keep.iter().collect();
@@ -792,8 +796,10 @@ impl App {
             self.known = self.prefs.publish();
         }
         let new = p != self.place;
+        if new { self.beat(Beat::Here) }
         self.place = p.clone();
         self.query = Edit::default();
+        self.work.quiet(std::mem::take(&mut self.hunt));
         self.field = false;
         // Row numbers of the results mean other files in the folder behind them.
         if self.hits.take().is_some() || select.is_some() { self.sel.clear(); self.cur = None; }
@@ -877,9 +883,11 @@ impl App {
                 News::Look(p, l) => if self.look.as_ref().is_some_and(|x| x.0 == p) {
                     // The larger one could not be had: the first is better than nothing.
                     if matches!((&l, &self.look), (Look::Nothing | Look::Sorry(..), Some((_, Seen::Picture(_))))) { return; }
+                    if matches!(self.look, Some((_, Seen::Wait))) { self.beat(Beat::Look) }
                     self.looked(p, l);
                 },
-                News::Hits(h) => if h.no == self.hunt {
+                // The question may have been left behind meanwhile, with nothing asked in its place.
+                News::Hits(h) => if h.no == self.hunt && h.q == self.query.text() {
                     // More of the same search: what a person has chosen meanwhile stays chosen.
                     let keep = if self.meant && self.answered == h.q && self.hits.is_some() { self.chosen() } else { vec![] };
                     (self.took, self.answered, self.said, self.close, self.more) = (h.ms, h.q, h.said, h.close, h.more);
@@ -920,6 +928,8 @@ impl App {
                 News::Index => if self.open.to > 0.0 { if self.place == Place::Home { self.work.refresh_home() } else if self.place == Place::Landed { self.reload() } else if self.place == Place::Projects && (self.boarded.elapsed().as_secs() > 12 || self.all.is_empty()) { self.boarded = Instant::now(); self.reload() } },
             }
     }
+    /// One of the small moments, for whoever likes things to move.
+    pub fn beat(&mut self, b: Beat) { if self.prefs.feel != "none" { self.beats.go(b) } }
     /// Something was done with files, or could not be.
     /// `back`: it was something taken back, or done again after that.
     pub fn did(&mut self, r: Result<(Option<Done>, String), String>, back: bool) {
@@ -938,7 +948,7 @@ impl App {
                 if let Some(d) = &d { self.rejoin(&d.went()); }
                 if self.swap.take().is_some_and(|v| d.is_some() && v == self.chosen()) { self.sel.clear(); self.cur = None; }
                 match d.as_ref().map(Done::bare) {
-                    Some(Done::Binned(v)) => { let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { Rc::make_mut(h).retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
+                    Some(Done::Binned(v)) => { self.beat(Beat::Bin); let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { Rc::make_mut(h).retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
                     Some(d) => {
                         if let Some(p) = d.shows() { self.want = Some(p) }
                         if let (Some(p), false) = (d.to_name().cloned(), back) { if self.hits.is_none() && self.sources().iter().any(|d| Some(d.as_path()) == p.parent()) { self.sel.clear(); self.cur = None; self.start_rename(&p); self.want = Some(p); } }
@@ -948,7 +958,7 @@ impl App {
                 if let Some(o) = &mut self.other { o.want = self.want.clone(); }
                 let can = can && !matches!(d, Some(Done::Fixed(_)));
                 let no = d.map(|d| self.can_undo(d)).filter(|_| can);
-                if !words.is_empty() { self.say(&words); if let Some(t) = &mut self.toast { t.2 = no; } }
+                if !words.is_empty() { self.say(&words); if let Some(t) = &mut self.toast { t.2 = no; } if no.is_some() { self.beat(Beat::Done) } }
                 if back { self.next_undo(); }
             }
             Err(e) => { if back { self.wait_on(); } if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e) } }
@@ -1084,7 +1094,7 @@ impl App {
             _ => self.go(Place::Home, None),
         }
     }
-    pub fn stash_add(&mut self, v: Vec<PathBuf>) {
+    pub fn stash_add(&mut self, v: Vec<PathBuf>) { self.beat(Beat::Stash);
         for p in v { let mut s = self.stash.borrow_mut(); if !s.contains(&p) { s.push(p) } }
         self.keep_stash();
     }
@@ -1368,7 +1378,7 @@ impl App {
     pub fn tick(&mut self) -> bool {
         let dt = self.last.elapsed().as_secs_f32().min(0.05);
         self.last = Instant::now();
-        let (t, d) = feel(&self.prefs.feel);
+        let (t, d) = feel(if shell::lively() { &self.prefs.feel } else { "none" });
         self.bigness.to = if self.big { 1.0 } else { 0.0 };
         self.side.to = self.side.to.clamp(0.0, self.side_room);
         self.pane.to = self.pane.to.clamp(0.0, self.pane_room);
@@ -1379,6 +1389,7 @@ impl App {
         let firm = |k: f32| if d <= 0.0 { d } else { d.max(k) };
         let mut m = self.open.step(dt, t, firm(0.85));
         m |= self.held_on(dt);
+        m |= self.beats.on();
         m |= self.bigness.step(dt, t * 0.9, firm(0.85));
         m |= self.side.step(dt, (t * 0.6).min(0.28), 1.0);
         m |= self.pane.step(dt, (t * 0.6).min(0.28), 1.0);

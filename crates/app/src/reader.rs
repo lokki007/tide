@@ -96,7 +96,7 @@ impl Snap {
             for (r, t) in &w.words {
                 let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
                 if a.wordy() && from == 0 && a.setting.is_none() && a.look_at.has(x, y) { continue; }
-                if t.trim().is_empty() || !t.chars().any(char::is_alphanumeric) || body.is_some_and(|b| !b.has(x, y)) || from > 0 && body.is_none() { continue; }
+                if t.trim().is_empty() || !t.chars().any(char::is_alphanumeric) || body.is_some_and(|b| !b.has(x, y)) || from > 0 && body.is_none() && a.batch.is_none() { continue; }
                 if covered.iter().any(|c| c.has(x, y)) || w.edits.iter().any(|e| e.0.has(x, y)) { continue; }
                 s.nodes.push(Node { id: id(format!("words {t}")), mine: String::new(), kind: Kind::Words, name: t.clone(), key: String::new(), r: *r, act: None, list: None });
             }

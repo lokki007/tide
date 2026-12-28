@@ -75,7 +75,7 @@ impl App {
     /// The same when it may change files: nothing that lies in the Recycle Bin.
     fn work_on(&mut self) -> Vec<dir::Item> {
         // The best search result is not something a person chose.
-        if !self.query.s.is_empty() && !self.meant || self.in_bin() { return vec![]; }
+        if self.offered() || self.in_bin() { return vec![]; }
         self.picked()
     }
     pub fn in_bin(&self) -> bool { self.place == Place::Bin && self.hits.is_none() }
@@ -130,7 +130,7 @@ impl App {
             "sort-downloads" => self.sort_down(),
             "empty-bin" => self.empty_bin(),
             "put-back" => if self.in_bin() { self.put_back() } else { self.go(Place::Bin, None) },
-            "star" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST) } else { let on = !v.iter().all(|p| self.mark(p).is_some_and(|m| m.star)); let n = v.len(); self.work.mark(move |m| for p in &v { m.star(p, on); }); self.say(&match (on, n) { (true, 1) => "Starred".to_string(), (true, n) => format!("{n} starred"), _ => "No star any more".into() }) } }
+            "star" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST) } else { let on = !v.iter().all(|p| self.mark(p).is_some_and(|m| m.star)); let n = v.len(); if on { self.beat(crate::fun::Beat::Star) } self.work.mark(move |m| for p in &v { m.star(p, on); }); self.say(&match (on, n) { (true, 1) => "Starred".to_string(), (true, n) => format!("{n} starred"), _ => "No star any more".into() }) } }
             "tag" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST) } else { self.tags(v) } }
             "stash" => return self.act(Act::Stash, false, false),
             "copy-path" => return self.act(Act::CopyPath, false, false),

@@ -2,6 +2,7 @@
 use crate::app::*;
 use crate::gfx::*;
 use crate::cmds;
+use crate::fun::Beat;
 use crate::lang::tr;
 use crate::look::Seen;
 use crate::prefs::{has, Field, Sheet, Theme, View};
@@ -239,6 +240,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     for (r, g) in grips { v.grip(r, g); }
     if foot || a.toast.is_some() { footer(a, &mut v, &th, rect(m, h - m - 58.0, w - 2.0 * m, 58.0)); }
     if !flows.is_empty() { a.soon(120); let up = if (foot || a.toast.is_some()) && !(pill && a.stash.borrow().is_empty() && a.toast.is_none()) { 66.0 } else { 0.0 }; for (n, f) in flows.iter().take(4).enumerate() { flow(&mut v, &th, rect((w - 460.0f32.min(w - 24.0)) / 2.0, h - m - 58.0 - up - n as f32 * 66.0, 460.0f32.min(w - 24.0), 58.0), f); } }
+    if let Some((d, k)) = a.beats.landed() { g.line(d.pad(1.0 - 4.0 * k, 1.0 - 4.0 * k), 12.0 + 3.0 * k, th.accent.a(1.0 - k)); }
     if let Some(d) = a.drop { g.line(d.pad(1.0, 1.0), 12.0, th.accent); g.fill(d, 12.0, th.accent.a(0.12)); }
     if let (Some(b), true) = (a.band, a.press.is_some()) {
         let r = rect(b.0.min(a.mouse.0), b.1.min(a.mouse.1), (b.0 - a.mouse.0).abs(), (b.1 - a.mouse.1).abs());
@@ -505,7 +507,11 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                     Line::Row { glyph, name, act, here, colour, pin, tip, own, .. } => {
                         let up = pin.is_some() && *pin == a.lifted;
                         if up { g.fill(b, 12.0, v.acc.a(0.22)); }
-                        v.raw(b, if colour.is_some() { " " } else { glyph }, &if *own { std::borrow::Cow::Borrowed(name.as_str()) } else { tr(name) }, act.clone(), *here, true);
+                        // The bin nods when it takes something.
+                        let nod = if *act == Act::Go(Place::Bin) { a.beats.at(Beat::Bin) } else { 1.0 };
+                        v.raw(b, if colour.is_some() || nod < 1.0 { " " } else { glyph }, &if *own { std::borrow::Cow::Borrowed(name.as_str()) } else { tr(name) }, act.clone(), *here, true);
+                        if *here { pointer(a, v, b) }
+                        if nod < 1.0 { g.text(glyph, Font::Glyph, rect(b.x + 11.0, b.y + 3.0 * (nod * std::f32::consts::PI).sin(), 18.0, b.h), Side::Left, v.t); }
                         if let Some(c) = colour { if glyph.is_empty() { g.fill(rect(b.x + 14.0, b.y + 11.0, 11.0, 11.0), 5.5, *c) } else { g.text(glyph, Font::Glyph, rect(b.x + 11.0, b.y, 18.0, b.h), Side::Left, *c); } }
                         if !tip.is_empty() { v.tips.push((b, tip.clone(), String::new())); }
                     }
@@ -520,6 +526,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                     Line::Twig { name, path, deep, open, here } => {
                         let x = b.x + 4.0 + *deep as f32 * 13.0;
                         if *here || v.over(b) { g.fill(b, 9.0, if *here { v.s.a(1.25) } else { v.s }); }
+                        if *here { pointer(a, v, b) }
                         let c = rect(x, b.y, 20.0, b.h);
                         g.text(name, Font::Text, rect(x + 22.0, b.y, b.right() - x - 28.0, b.h), Side::Left, if *here || v.over(b) { v.t } else { v.d });
                         v.named(b, Act::Go(Place::Dir(path.clone())), name);
@@ -607,7 +614,10 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
     v.g.text(&ago, Font::Small, rect(right - 84.0, r.y, 84.0, r.h), Side::Right, v.d);
     right -= if ago.is_empty() { 0.0 } else { 94.0 };
     if let Some((g, t, c)) = m.git { let b = rect(right - 16.0, r.y, 16.0, r.h); v.g.text(g, Font::Small, b, Side::Mid, v.ink(c)); v.tip(b, t, ""); right -= 22.0; }
-    if m.star { v.g.text("\u{E735}", Font::Glyph, rect(right - 18.0, r.y, 18.0, r.h), Side::Mid, v.ink(0xe8c04f)); right -= 24.0; }
+    if m.star {
+        let (b, k) = (rect(right - 18.0, r.y, 18.0, r.h), if sel { a.beats.at(Beat::Star) } else { 1.0 });
+        v.g.turned("\u{E735}", b, -72.0 * (1.0 - k), v.ink(0xe8c04f).a(0.3 + 0.7 * k)); right -= 24.0;
+    }
     for (t, c) in m.tags.iter().take(3) { let b = rect(right - 14.0, r.y, 14.0, r.h); v.g.fill(rect(b.x + 2.0, r.y + r.h / 2.0 - 5.0, 10.0, 10.0), 5.0, Col(*c, 1.0)); v.tips.push((b, t.clone(), String::new())); right -= 16.0; }
     if let Some((p, e)) = &a.rename { if p == &it.path { let f = rect(x - 6.0, r.y + 3.0, right - x, r.h - 6.0); v.g.fill(f, 7.0, v.well); v.g.line(f, 7.0, v.acc); v.edit(e, f.pad(6.0, 0.0), Font::Text); v.on(r, Act::Drag); return; } }
     let room = right - x;
@@ -670,6 +680,8 @@ fn column(a: &mut App, v: &mut V, r: Rect, dir: &PathBuf, on: &PathBuf) {
         v.named(b, Act::Go(Place::Dir(i.path.clone())), &i.name);
     }
 }
+/// The small line at the place that is open, as in Windows itself. It comes in from the side.
+fn pointer(a: &App, v: &V, b: Rect) { let k = a.beats.at(Beat::Here); v.g.fill(rect(b.x + 6.0 * k - 5.0, b.y + b.h * 0.27, 3.0, b.h * 0.46), 1.5, v.acc.a(k)); }
 /// The highlight glides between rows instead of jumping.
 fn mark(a: &mut App, v: &V, area: Rect, y: f32, h: f32, scroll: f32) {
     let at = y + scroll;
@@ -1244,7 +1256,7 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     a.look_at = area;
     let g = v.g;
     let from = v.hot.len();
-    g.clip(area, || crate::look::draw(a, v, area, &it));
+    g.clip(area, || g.faded(area, 0.75 + 0.25 * a.beats.at(Beat::Look), || crate::look::draw(a, v, area, &it)));
     for h in &mut v.hot[from..] { h.r = h.r.clip(&area); }
     let y = r.bottom() - foot + 8.0;
     v.g.text(&it.name, Font::Strong, rect(r.x + pad + 4.0, y, r.w - 2.0 * pad - 8.0, 26.0), Side::Left, v.t);
@@ -1292,6 +1304,8 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
         v.on(b, Act::Drag);
         for i in 0..n {
             let c = rect(b.x + 12.0 + i as f32 * 46.0, b.y + 9.0, 40.0, 40.0);
+            // The one that was just put here pops up.
+            let up = if i + 1 == stash.len() { 9.0 * (1.0 - a.beats.at(Beat::Stash)) } else { 0.0 };
             let label = stash[i].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let over = v.over(c.pad(-3.0, -3.0));
             match a.work.seen(&stash[i]) {
@@ -1299,7 +1313,7 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                 Some(Some(it)) => {
                     let thumb = matches!(it.kind, Kind::Picture | Kind::Video);
                     if over { v.g.fill(c.pad(-3.0, -3.0), 10.0, v.s); }
-                    if let Some(p) = a.icon(&it, 48, true) { v.g.picture(&p, if thumb { c } else { c.pad(4.0, 4.0) }, if thumb { 8.0 } else { 0.0 }, true, thumb, 1.0); }
+                    if let Some(p) = a.icon(&it, 48, true) { v.g.picture(&p, if thumb { c.pad(up, up) } else { c.pad(4.0 + up, 4.0 + up) }, if thumb { 8.0 } else { 0.0 }, true, thumb, 1.0); }
                 }
                 // Gone meanwhile, or on a drive that is not there.
                 Some(None) => { v.g.text("\u{E783}", Font::Glyph, c, Side::Mid, v.d.a(0.6)); }
@@ -1332,7 +1346,12 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
         let full = v.g.width(&t, Font::Text);
         v.g.text(&t, Font::Text, rect(b.x + 20.0, b.y, room, b.h), Side::Left, v.t);
         if full > room + 1.0 { v.tips.push((b, t, String::new())); }
-        if let Some((g, t, act)) = offer { v.raw(rect(b.right() - uw - 8.0, b.y + 7.0, uw, b.h - 14.0), g, &t, act, false, true); }
+        if let Some((g, t, act)) = offer { 
+            let (u, k) = (rect(b.right() - uw - 8.0, b.y + 7.0, uw, b.h - 14.0), a.beats.at(Beat::Done));
+            let turns = act == Act::Undo && k < 1.0;
+            v.raw(u, if turns { " " } else { g }, &t, act, false, true);
+            if turns { v.g.turned(g, rect(u.x + 11.0, u.y, 18.0, u.h), -35.0 * (1.0 - k), v.t); }
+        }
     }
 }
 fn stash_words(n: usize) -> String { format!("{n} in the stash, drag to take {}", if n == 1 { "it" } else { "them all" }) }

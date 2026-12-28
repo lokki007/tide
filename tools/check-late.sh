@@ -44,6 +44,10 @@ blocks() {
     new blocks; O=$(T blocks "place home" "wait 900" "set blocks landed" "wait 50" "names" "setup lists" "wait 50" "run home" "names")
     says "the first screen is made again" "names" "$O"
 }
-for f in late back colls words blocks; do $f > "$P/$f.out" & done; wait
+gone() {
+    new gone; for n in one two; do echo $n > "$P/gone/a/$n.txt"; done; echo x > "$P/gone/b/x.txt"
+    O=$(T gone "go $W\\a" "wait 300" "place home" "wait 200" "type This PC" "key alt+25" "wait 400" "names"); says "an answer to words that were left behind does not take the place of a folder" '"one.txt"' "$O"
+}
+for f in late back colls words blocks gone; do $f > "$P/$f.out" & done; wait
 cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
 [ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

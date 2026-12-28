@@ -235,7 +235,7 @@ impl App {
         if self.picking { match k { 0x1B => { self.picking = false; return After::None } 0x31..=0x38 => { self.view_to(View::ALL[(k - 0x31) as usize]); return After::None } _ if ctrl || alt => {} _ => return After::None } }
         if let Some(id) = cmds::chord(k, ctrl, shift, alt).and_then(|c| cmds::by_key(&self.prefs, &c)) {
             // While the best result stands there by itself, these are about the writing.
-            if matches!(id, "cut" | "delete") && !self.query.s.is_empty() && !self.meant { return After::None; }
+            if matches!(id, "cut" | "delete") && self.offered() { return After::None; }
             return self.run(id);
         }
         if alt { return After::None; }

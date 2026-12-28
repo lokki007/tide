@@ -270,7 +270,7 @@ impl Work {
     pub fn collect(&self, v: &[Coll]) {
         // Text from when reading was still on has no business here once it is off, whatever switched it off. Settings that
         // can't be read say nothing about it.
-        if !self.reads.load(SeqCst) && !crate::prefs::BLIND.load(Relaxed) { self.words.forget(); }
+        if !self.reads.load(SeqCst) && !crate::prefs::BLIND.load(Relaxed) { let _ = self.words.forget(); }
         self.stirs.fetch_add(1, Relaxed);
         { let mut c = self.colls.change(); if *c == v { return; } *c = v.to_vec(); }
         self.tidied.hold().0 = None;
@@ -292,7 +292,7 @@ impl Work {
     /// Somebody said yes.
     pub fn pass(&self, p: &Path) { if let Some(l) = dir::abroad(p) { self.passed.hold().push(l) } }
     fn folder(&self, f: &paths::Found) -> bool { match f { paths::Found::Here(p) | paths::Found::Moved(p) => self.away(p) || p.is_dir(), _ => false } }
-    pub fn forget_words(&self) { self.words.forget() }
+    pub fn forget_words(&self) { if let Err(e) = self.words.forget() { self.all(|| News::Say(format!("The words from your pictures could not be deleted: {}", shell::words(&e)))) } }
     /// Whether Windows is still doing something this window asked for.
     pub fn working(&self, id: isize) -> bool { self.desks.hold().get(&id).is_some_and(|d| d.busy > 0) }
     /// Whether files on this drive are known by name.

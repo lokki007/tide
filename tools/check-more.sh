@@ -157,7 +157,7 @@ known() { part known
     O=$(K "ready" "place mine" "wait 300" "type mine-not" "wait 300" "press Narrow(true" "wait 300" "say x"); says "and finds nothing from outside it" " 0 rows" "$O"
     O=$(K "ready" "type inside" "wait 300" "say w" "press Narrow(false, Pictures" "wait 200" "key 1b" "wait 100" "type inside" "wait 300" "say x"); says "a new search begins with everything" "inside.txt" "$O $(find "$D/a" "$D/b")"
     # What another program writes shows up in the preview.
-    echo "first version" > "$D/a/note.txt"; (sleep 2; echo "second version, longer" > "$D/a/note.txt") & O=$(K "ready" "go $L:\\a" "wait 300" "pick note.txt" "wait 500" "preview" "wait 3500" "preview"); wait $!; says "the preview shows a text" "first version" "$O"; says "and follows when it changes" "second version" "$O"; rm "$D/a/note.txt"
+    echo "first version" > "$D/a/note.txt"; (sleep 4; echo "second version, longer" > "$D/a/note.txt") & O=$(K "ready" "go $L:\\a" "wait 300" "pick note.txt" "wait 500" "preview" "wait 5500" "preview"); wait $!; says "the preview shows a text" "first version" "$O"; says "and follows when it changes" "second version" "$O"; rm "$D/a/note.txt"
     subst "$L:" //D
 }
 for p in sizes settings colls names odd fixed again hands known; do $p > "$P/$p.out" 2>&1 & done; wait

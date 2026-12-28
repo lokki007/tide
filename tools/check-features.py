@@ -547,6 +547,13 @@ def _(t):
     for n in ("left/one.txt", "right/red.txt"): t.put(n)
     o = t.run("set lang de", f"go {t.at('left')}", "wait 250", "view 4", "flip", f"go {t.at('right')}", "wait 250", "flip", "wait 100", "pick one.txt", "wait 100", "hot Across", "reader", size="520x600@1")
     v = [int(x) for x in re.findall(r"^hot Across.* (-?\d+),-?\d+$", o, re.M)]; t.ok("copying across stays in its side", len(v) == 2 and all(0 < x < 260 for x in v), o)
+@f(124)
+def _(t):
+    for n in ("a/one.txt", "b/two.txt"): t.put(n)
+    # Pictures of the same thing at the same moment: with small movements, and with none, asked for here or in Windows.
+    def pics(env, *first): p = t.at("m.bmp"); o = t.run(*first, f"go {t.at('a')}", "wait 700", "wait 1", f"shot {p}", env=env); return open(p, "rb").read(), o
+    pics({}); calm, _ = pics({"TIDE_CALM": "1"}); none, _ = pics({}, "set feel none"); t.ok("without movement everything is where it ends", calm == none)
+    o = t.run("set feel heavy", f"go {t.at('a')}", "wait 300", "pick one.txt", "key 2E", "done", "wait 300", "undo", "say x", env={"TIDE_CALM": "1"}); t.has("and works the same", o, "undo [")
 def one(n):
     t = T(n)
     try: LIST[n](t)
