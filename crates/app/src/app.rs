@@ -993,7 +993,7 @@ impl App {
     fn sift_piles(&mut self) {
         let v: Vec<PathBuf> = self.piles.borrow().all.iter().flat_map(|p| p.1.clone()).collect();
         if v.is_empty() { return; }
-        self.work.later(move |_| v.into_iter().filter(|p| p.ancestors().last().is_some_and(|r| !r.starts_with(r"\\") && r.is_dir()) && !tide_core::dir::here(p)).collect::<Vec<_>>(), |a, gone| {
+        self.work.later(move |_| v.into_iter().filter(|p| tide_core::dir::thrown_away(p)).collect::<Vec<_>>(), |a, gone| {
             if gone.is_empty() { return; }
             a.stash.borrow_mut().retain(|p| !gone.contains(p));
             for x in &mut a.piles.borrow_mut().all { x.1.retain(|p| !gone.contains(p)) }

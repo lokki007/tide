@@ -91,7 +91,7 @@ impl Item {
     pub fn at(path: PathBuf) -> Option<Item> {
         use std::os::windows::fs::MetadataExt;
         // What a link points at says more than the link, unless another computer had to be asked for it.
-        let m = if leads_out(&path) && !path.starts_with(r"\\") { itself(&path) } else { std::fs::metadata(exact(&path)) }.ok()?;
+        let m = if leads_out(&path) { itself(&path) } else { std::fs::metadata(exact(&path)) }.ok()?;
         let dir = m.file_attributes() & 0x10 != 0;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
         let u = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
@@ -180,6 +180,14 @@ pub fn strays(p: &Path) -> bool {
     for a in v.into_iter().rev().skip(1) { if !here(a) { return slippery(p); } if leads_out(a) { return true; } }
     false
 }
+/// Whether a file that was here is no more, though its drive is. Only asked for what has a drive letter, and never behind a
+/// link to another computer: a list from a file may name anything, and looking for it there would be calling that computer.
+pub fn thrown_away(p: &Path) -> bool {
+    let s = p.to_string_lossy();
+    let b = s.as_bytes();
+    if !(b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\') { return false; }
+    !strays(p) && Path::new(&s[..3]).is_dir() && !here(p)
+}
 /// The beginning of a small file that a program left there, read only if it lies on this computer.
 pub fn note(p: &Path) -> Option<String> {
     use std::io::Read;
@@ -216,4 +224,21 @@ pub fn leads_out(p: &Path) -> bool {
         at = n;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_files_of_this_pc_are_missed() {
+        let d = std::env::temp_dir().join(format!("tide-thrown-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.txt"), "a").unwrap();
+        assert!(!thrown_away(&d.join("a.txt")) && thrown_away(&d.join("b.txt")));
+        // Nothing is asked of another computer, however it is written, so none of this takes any time.
+        let t = std::time::Instant::now();
+        for p in [r"\\no-such-pc-here\share\a.txt", "//no-such-pc-here/share/a.txt", r"\\?\UNC\no-such-pc-here\share\a.txt", r"\\.\pipe\x", "a.txt", "", r"C:"] { assert!(!thrown_away(Path::new(p)), "{p}"); }
+        assert!(t.elapsed().as_millis() < 500);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

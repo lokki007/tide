@@ -1,6 +1,6 @@
 //! The words of Tide in other languages. English stands in the program itself; every other language is one file of
 //! lines `English = Translation`. What has no line stays English. `{}` stands for anything and is put in as it is,
-//! `{w}` for words that are translated themselves. Names of files never come through here.
+//! `{w}` for words that are translated themselves, `{n}` for either "photo.jpg" or "3 files". Names of files never come through here.
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -9,7 +9,11 @@ use std::sync::OnceLock;
 
 /// The code Windows uses, the name in the language itself, and the lines.
 pub const LANGS: [(&str, &str, &str); 7] = [("en", "English", ""), ("de", "Deutsch", include_str!("../lang/de.txt")), ("es", "Español", include_str!("../lang/es.txt")), ("fr", "Français", include_str!("../lang/fr.txt")), ("it", "Italiano", include_str!("../lang/it.txt")), ("nl", "Nederlands", include_str!("../lang/nl.txt")), ("pt", "Português", include_str!("../lang/pt.txt"))];
-type Bits = Vec<(String, bool)>;
+/// What becomes of what stands in a gap: left as it is, translated, or translated only when it counts something, so that a
+/// file with the name of a word of ours keeps it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Gap { Raw, Words, Count }
+type Bits = Vec<(String, Gap)>;
 struct Book { plain: HashMap<String, String>, bits: Vec<(Bits, Bits)> }
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static BOOKS: [OnceLock<Book>; LANGS.len()] = [const { OnceLock::new() }; LANGS.len()];
@@ -19,13 +23,12 @@ thread_local! { static HAD: RefCell<(usize, HashMap<String, Option<String>>)> = 
 fn bits(s: &str) -> Bits {
     let mut v: Bits = vec![];
     let mut rest = s;
-    loop {
-        let (a, b) = (rest.find("{}"), rest.find("{w}"));
-        match (a, b) {
-            (None, None) => { v.push((rest.into(), false)); return v }
-            _ => { let w = b.is_some_and(|b| a.is_none_or(|a| b < a)); let at = if w { b.unwrap() } else { a.unwrap() }; v.push((rest[..at].into(), w)); rest = &rest[at + if w { 3 } else { 2 }..]; }
-        }
+    while let Some((at, mark, gap)) = [("{}", Gap::Raw), ("{w}", Gap::Words), ("{n}", Gap::Count)].into_iter().filter_map(|(m, g)| Some((rest.find(m)?, m, g))).min_by_key(|x| x.0) {
+        v.push((rest[..at].into(), gap));
+        rest = &rest[at + mark.len()..];
     }
+    v.push((rest.into(), Gap::Raw));
+    v
 }
 /// What stood in the gaps, when `s` is made like this.
 fn fits<'a>(b: &Bits, s: &'a str) -> Option<Vec<&'a str>> {
@@ -43,7 +46,7 @@ fn book(n: usize) -> &'static Book {
         let mut b = Book { plain: HashMap::new(), bits: vec![] };
         for l in LANGS[n].2.trim_start_matches('\u{feff}').lines() {
             let Some((e, t)) = l.split_once(" = ").map(|(e, t)| (e.trim(), t.trim())).filter(|(e, t)| !e.starts_with('#') && !e.is_empty() && !t.is_empty()) else { continue };
-            if e.contains("{}") || e.contains("{w}") { let (e, t) = (bits(e), bits(t)); if e.len() == t.len() { b.bits.push((e, t)) } } else { b.plain.insert(e.into(), t.into()); }
+            if ["{}", "{w}", "{n}"].iter().any(|g| e.contains(g)) { let (e, t) = (bits(e), bits(t)); if e.len() == t.len() { b.bits.push((e, t)) } } else { b.plain.insert(e.into(), t.into()); }
         }
         // The longest ones know best what is meant.
         b.bits.sort_by_key(|b| std::cmp::Reverse(b.0.iter().map(|x| x.0.len()).sum::<usize>()));
@@ -55,7 +58,7 @@ fn find(b: &Book, s: &str) -> Option<String> {
     b.bits.iter().find_map(|(e, t)| {
         let got = fits(e, s)?;
         let mut o = t[0].0.clone();
-        for (n, g) in got.iter().enumerate() { if e[n].1 { o += &find(b, g).unwrap_or_else(|| g.to_string()) } else { o += g } o += &t[n + 1].0; }
+        for (n, g) in got.iter().enumerate() { if e[n].1 == Gap::Words || e[n].1 == Gap::Count && g.starts_with(|c: char| c.is_ascii_digit()) { o += &find(b, g).unwrap_or_else(|| g.to_string()) } else { o += g } o += &t[n + 1].0; }
         Some(o)
     })
 }
@@ -91,7 +94,9 @@ mod tests {
     fn made(l: &[(&str, &str)]) -> Book { let mut b = Book { plain: HashMap::new(), bits: vec![] }; for (e, t) in l { if e.contains('{') { b.bits.push((bits(e), bits(t))) } else { b.plain.insert((*e).into(), (*t).into()); } } b }
     #[test]
     fn gaps_are_filled() {
-        let b = made(&[("Name", "Nom"), ("{} selected", "{} choisis"), ("{} in {w}", "{} dans {w}"), ("Renamed {} to {}", "{} s'appelle {}")]);
+        let b = made(&[("Name", "Nom"), ("{} selected", "{} choisis"), ("{} in {w}", "{} dans {w}"), ("Renamed {} to {}", "{} s'appelle {}"), ("Moved {n}", "{n} \u{2192}"), ("{} files", "{} fichiers")]);
+        assert_eq!(find(&b, "Moved 3 files").unwrap(), "3 fichiers \u{2192}");
+        assert_eq!(find(&b, "Moved Name").unwrap(), "Name \u{2192}");
         assert_eq!(find(&b, "3 selected").unwrap(), "3 choisis");
         assert_eq!(find(&b, "Name").unwrap(), "Nom");
         assert_eq!(find(&b, "4 in Name").unwrap(), "4 dans Nom");
