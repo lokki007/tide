@@ -143,6 +143,19 @@ impl Edit {
 /// Everything that belongs to one list of files. A window showing two folders keeps the one in use in
 /// the `App` itself and the other here, and swaps them when the other side is used.
 /// Where a path is after these moves: through itself or a folder it lies in. The outer `None`: nothing happened to it.
+/// Their names, with as much of the way there as it takes that no two look alike.
+fn tell_apart(v: &[&Path]) -> Vec<String> {
+    let end = |p: &Path, n: usize| { let c: Vec<_> = p.components().collect(); c[c.len().saturating_sub(n)..].iter().collect::<PathBuf>().to_string_lossy().into_owned() };
+    let mut long = vec![1; v.len()];
+    loop {
+        let names: Vec<String> = v.iter().zip(&long).map(|(p, n)| end(p, *n)).collect();
+        let mut seen: HashMap<String, usize> = Default::default();
+        for n in &names { *seen.entry(n.to_lowercase()).or_default() += 1; }
+        let mut more = false;
+        for (i, n) in names.iter().enumerate() { if seen[&n.to_lowercase()] > 1 && long[i] < v[i].components().count() { long[i] += 1; more = true; } }
+        if !more { return names; }
+    }
+}
 fn moves(v: &[(PathBuf, Option<PathBuf>)]) -> impl Fn(&Path) -> Option<Option<PathBuf>> + use<> {
     let key = |p: &Path| p.to_string_lossy().to_lowercase();
     let to: HashMap<String, Option<PathBuf>> = v.iter().map(|m| (key(&m.0), m.1.clone())).collect();
@@ -1069,10 +1082,11 @@ impl App {
     fn grew(&mut self, d: Done, v: Vec<shell::Grown>) {
         let redo = matches!(d, Done::Undone(..));
         let n = if redo { self.redo.borrow_mut().push(d); None } else { self.wait_on(); Some(self.can_undo(d)) };
-        let rows = v.iter().map(|g| (shell::place(&g.at), g.to.as_deref().and_then(Path::parent).map_or_else(|| crate::lang::tr("Recycle Bin").into_owned(), shell::place))).collect();
+        let named = tell_apart(&v.iter().map(|g| g.at.as_path()).collect::<Vec<_>>());
+        let rows = v.iter().zip(named).map(|(g, n)| (n, g.to.as_deref().and_then(Path::parent).map_or_else(|| crate::lang::tr("Recycle Bin").into_owned(), shell::place))).collect();
         let (title, help) = if v.iter().any(|g| g.sure) { ("Something has changed since", "What was added or changed goes along:") } else { ("Something may have changed since", "Tide can't tell. What was added or changed would go along:") };
         let named: Vec<PathBuf> = v.into_iter().map(|g| g.at).collect();
-        self.plan(title, help, rows, "Go on", move |a| {
+        self.plan(title, help, rows, if redo { "Redo anyway" } else { "Undo anyway" }, move |a| {
             let d = match n { Some(n) => { let mut u = a.undo.borrow_mut(); u.iter().position(|x| x.0 == n).map(|i| u.remove(i).1) } None => a.redo.borrow_mut().pop() };
             match d { Some(d) => { a.toast = None; a.work.push(Job::Op(Op::Sure(d, named.clone()))) } None => a.say("Something else was done meanwhile. Look at the list again") }
             After::None

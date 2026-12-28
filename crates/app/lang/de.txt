@@ -1179,3 +1179,6 @@ Something else has the other names now = Die übrigen Namen sind jetzt anderweit
 Something may have changed since = Seitdem hat sich vielleicht etwas geändert
 Tide can't tell. What was added or changed would go along: = Tide kann es nicht feststellen. Was hinzukam oder geändert wurde, ginge mit:
 The stash could not be saved: {} = Die Ablage konnte nicht gespeichert werden: {}
+{} of {} undone. {w} = {} von {} rückgängig gemacht. {w}
+Undo anyway = Trotzdem rückgängig machen
+Redo anyway = Trotzdem wiederholen

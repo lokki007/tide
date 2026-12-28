@@ -66,6 +66,8 @@ sys.excepthook = broke
 win = until(shown, 15)
 if not win: ok("a window opens", False, tide.poll()); finish()
 auto = comtypes.client.CreateObject(A.CUIAutomation8, interface=A.IUIAutomation5)
+# A busy PC answers later.
+auto.ConnectionTimeout = 15000; auto.TransactionTimeout = 30000
 root = auto.ElementFromHandle(win[0]); every = auto.CreateTrueCondition()
 def things(scope=A.TreeScope_Descendants):
     v = root.FindAll(scope, every); return [v.GetElement(i) for i in range(v.Length)]

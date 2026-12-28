@@ -1179,3 +1179,6 @@ Something else has the other names now = Outras coisas têm os demais nomes agor
 Something may have changed since = Algo pode ter mudado desde então
 Tide can't tell. What was added or changed would go along: = O Tide não consegue saber. O que foi adicionado ou alterado iria junto:
 The stash could not be saved: {} = Não foi possível salvar a bandeja: {}
+{} of {} undone. {w} = {} de {} ações desfeitas. {w}
+Undo anyway = Desfazer mesmo assim
+Redo anyway = Refazer mesmo assim

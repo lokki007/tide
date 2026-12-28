@@ -72,8 +72,10 @@ try:
     # Whoever holds a part of the program: nothing goes, and it says so.
     old = os.path.join(APP, r"Programs\Tide\tide.old1"); open(old, "w").write("x")
     for name, p in (("the program", at), ("its place in the Start menu", menu), ("an older program", old)):
-        held = hold(p, 3); r = run(at, "--uninstall", "--quiet", "--all"); all_there = all(os.path.exists(x) for x in (at, menu, old, os.path.join(store, "tide.txt"))) and entry() is not None; held()
-        ok(f"when another program has {name} open, all of it stays, and that is no success", r != 0 and all_there)
+      # A program that nobody else may read can't be started either.
+      for share in (3,) if p == at else (3, 0):
+        held = hold(p, share); r = run(at, "--uninstall", "--quiet", "--all"); all_there = all(os.path.exists(x) for x in (at, menu, old, os.path.join(store, "tide.txt"))) and entry() is not None; held()
+        ok(f"when another program has {name} open{'' if share else ' for itself alone'}, all of it stays, and that is no success", r != 0 and all_there)
     held = hold(os.path.join(store, "marks.txt")); r = run(at, "--uninstall", "--quiet", "--all"); kept = r != 0 and os.path.exists(at) and entry() is not None; held()
     ok("with the settings as well this time", run(at, "--uninstall", "--quiet", "--all") == 0 and wait(lambda: not os.path.exists(os.path.dirname(at))) and not os.path.exists(menu))
     ok("what another program has open keeps the rest here, and that is no success", kept)

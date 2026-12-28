@@ -430,7 +430,7 @@ impl App {
     pub fn put_back(&mut self) {
         let v = self.chosen();
         if v.is_empty() { return self.say("Select something first"); }
-        self.work.toil(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e) } a.reload_all() });
+        self.work.toil(move |w| crate::bin::put_back(&v).map(|(d, t, back)| { w.carry(&[], back); (d, t) }), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e) } a.reload_all() });
     }
     pub fn convert(&mut self, files: Vec<PathBuf>) { self.bring(Panel::Sheet(Sheet::Convert { files, size: 3, kind: 0, place: false })) }
     fn converted(&mut self, files: Vec<PathBuf>, size: Option<u32>, kind: usize, place: bool) {
@@ -597,8 +597,11 @@ fn sheets(a: &mut App, v: &mut V, s: &mut Sheet, w: f32, h: f32) {
                 let at = body.y + k as f32 * 28.0;
                 g.text(x, Font::Text, rect(body.x, at, half - 34.0, 28.0), Side::Left, v.d);
                 g.text("\u{E72A}", Font::Glyph, rect(body.x + half - 28.0, at, 20.0, 28.0), Side::Mid, v.d.a(0.6));
-                g.text(y, Font::Text, rect(body.x + half, at, body.w - half, 28.0), Side::Left, v.t);
+                g.text(y, Font::Text, rect(body.x + half, at, body.w - half - 12.0, 28.0), Side::Left, v.t);
             });
+            // How much there is above and below.
+            let fits = body.h / 28.0;
+            if rows.len() as f32 > fits { let (n, h) = (rows.len() as f32, (body.h * fits / rows.len() as f32).max(24.0)); g.fill(rect(r.right() - 10.0, body.y + (body.h - h) * (*top as f32 / (n - fits.floor())).min(1.0), 4.0, h), 2.0, v.d.a(0.6)); }
             foot(v, r, go, true);
         }
         Sheet::Locked { files, by, asking } => {

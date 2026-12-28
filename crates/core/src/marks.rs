@@ -32,6 +32,9 @@ pub struct Id { pub drive: u64, pub file: u128 }
 struct Entry { path: PathBuf, mark: Mark, id: Option<Id>, /// When it was deleted; 0 while it is there.
     gone: u32, /// What a newer version wrote about it.
     more: Vec<String> }
+/// Whether this is a place in the bin. What was deleted keeps its marks under the place it has there, so that nothing else
+/// that gets its old name can have them. The path of what is gone altogether is made up, and looks like such a place.
+fn in_bin(p: &Path) -> bool { low(&p.to_string_lossy()).get(3..).is_some_and(|r| r.starts_with("$recycle.bin\\")) }
 /// All marks. One of these is shared by all windows, as a `Mutex<Marks>`; `get` is quick enough for the drawing thread.
 #[derive(Default)]
 pub struct Marks { file: PathBuf, all: BTreeMap<String, Entry>, tags: Vec<Tag>, version: u32, more: Vec<String>, changed: bool, /// The file was there but could not be made sense of: it is kept beside the new one.
@@ -39,7 +42,7 @@ pub struct Marks { file: PathBuf, all: BTreeMap<String, Entry>, tags: Vec<Tag>, 
     blind: bool, /// What went elsewhere, or came back, while the file could not be read: what stands in it has yet to follow.
     waits: Vec<Step> }
 #[derive(Clone, Debug)]
-enum Step { Moved(Vec<(PathBuf, Option<PathBuf>)>, u32), Came(Vec<PathBuf>) }
+struct Step(Vec<(PathBuf, Option<PathBuf>)>, u32);
 
 fn low(s: &str) -> String { s.to_lowercase() }
 /// How a path is looked up: capitals, slashes and a slash at the end make no difference. A name that is no proper text has no key.
@@ -101,8 +104,8 @@ impl Marks {
             } else if let Some(r) = l.strip_prefix("went=") {
                 let v: Vec<&str> = r.split('\t').collect();
                 let p = |s: &str| Some(PathBuf::from(percent(s))).filter(|p| p.is_absolute());
-                if let (Some(from), Some(now)) = (p(v[0]), v.get(2).and_then(|n| n.parse().ok())) { m.waits.push(Step::Moved(vec![(from, p(v[1]))], now)) }
-            } else if let Some(p) = l.strip_prefix("came=") { m.waits.push(Step::Came(vec![percent(p).into()])) } else { m.more.push(l.into()) }
+                if let (Some(from), Some(now)) = (p(v[0]), v.get(2).and_then(|n| n.parse().ok())) { m.waits.push(Step(vec![(from, p(v[1]))], now)) }
+            } else { m.more.push(l.into()) }
         }
     }
     fn text(&self) -> String {
@@ -121,12 +124,12 @@ impl Marks {
         }
         for x in &self.more { o.push_str(x); o.push('\n'); }
         let p = |p: &Path| hide(&p.to_string_lossy());
-        for s in &self.waits { match s { Step::Moved(v, now) => for (a, b) in v { let _ = writeln!(o, "went={}\t{}\t{now}", p(a), b.as_deref().map(p).unwrap_or_default()); }, Step::Came(v) => for a in v { let _ = writeln!(o, "came={}", p(a)); } } }
+        for Step(v, now) in &self.waits { for (a, b) in v { let _ = writeln!(o, "went={}\t{}\t{now}", p(a), b.as_deref().map(p).unwrap_or_default()); } }
         o
     }
     /// What was marked elsewhere comes to what is known here about the same thing: nobody could take away what they did not see.
     fn join(&mut self, mut m: Marks) {
-        for s in std::mem::take(&mut m.waits) { self.follow(&s) }
+        for Step(v, now) in std::mem::take(&mut m.waits) { self.moved(&v, now) }
         for t in m.tags { if !self.tags.iter().any(|x| low(&x.name) == low(&t.name)) { self.tags.push(t) } }
         for (k, e) in m.all {
             match self.all.get_mut(&k).filter(|o| o.gone == 0) {
@@ -135,7 +138,6 @@ impl Marks {
             }
         }
     }
-    fn follow(&mut self, s: &Step) { match s { Step::Moved(v, now) => self.moved(v, *now), Step::Came(v) => self.came(v) } }
     /// What is noted about it, if anything. Fast.
     pub fn get(&self, p: &Path) -> Option<&Mark> { self.all.get(&key(p)?).filter(|e| e.gone == 0 && !e.mark.empty()).map(|e| &e.mark) }
     /// Changes what is noted about it. Fast; nothing is written until `save`. False when this path can't have marks.
@@ -203,25 +205,34 @@ impl Marks {
         let deep = format!("{}\\", k.trim_end_matches('\\'));
         self.all.contains_key(k).then(|| k.to_string()).into_iter().chain(self.all.range::<str, _>((Included(deep.as_str()), Unbounded)).take_while(|x| x.0.starts_with(&deep)).filter(|x| x.0 != k).map(|x| x.0.clone())).collect()
     }
-    /// Files that have another name or place now, or none: the marks go along, also those of everything below a folder.
+    /// Files that have another name or place now, or none: the marks go along, also those of everything below a folder, into
+    /// the bin and out of it as well.
     /// All of it counts as happening at once, so two files may change places. Fast for a few thousand moves.
     pub fn moved(&mut self, v: &[(PathBuf, Option<PathBuf>)], now: u32) {
-        if self.blind && !v.is_empty() { self.waits.push(Step::Moved(v.to_vec(), now)); self.changed = true; }
+        if self.blind && !v.is_empty() { self.waits.push(Step(v.to_vec(), now)); self.changed = true; }
         let mut on: Vec<(PathBuf, Entry)> = vec![];
         for (from, to) in v {
             let Some(k) = key(from) else { continue };
+            // Deleted by another program, so nothing is known of its place in the bin. Its number says whether it is that one.
+            if let (true, Some(k)) = (in_bin(from), to.as_deref().filter(|t| !in_bin(t)).and_then(key)) {
+                for i in self.below(&k) { if let Some(e) = self.all.get_mut(&i).filter(|e| e.gone > 0 && e.id.is_some() && id_of(&e.path) == e.id) { e.gone = 0; self.changed = true } }
+            }
             for i in self.below(&k) {
                 match to {
                     None => { if let Some(e) = self.all.get_mut(&i) { if e.gone == 0 { e.gone = now.max(1); self.changed = true } } }
                     // What was deleted there before stays where it was: it did not move.
-                    Some(to) => { if self.all[&i].gone > 0 { continue; } let Some(e) = self.all.remove(&i) else { continue }; let p = under(from, to, &e.path); on.push((p, e)) }
+                    Some(to) => {
+                        if self.all[&i].gone > 0 && !in_bin(from) { continue; }
+                        let Some(mut e) = self.all.remove(&i) else { continue };
+                        e.gone = if in_bin(to) { now.max(1) } else { 0 };
+                        let p = under(from, to, &e.path);
+                        on.push((p, e))
+                    }
                 }
             }
         }
         for (p, mut e) in on { self.changed = true; if let Some(k) = key(&p) { e.path = p; self.all.insert(k, e); } }
     }
-    /// Files that are back from the bin, as after an undo: their marks count again, also those below a folder.
-    pub fn came(&mut self, v: &[PathBuf]) { if self.blind && !v.is_empty() { self.waits.push(Step::Came(v.to_vec())); self.changed = true; } for k in v.iter().filter_map(|p| key(p)) { for i in self.below(&k) { if let Some(e) = self.all.get_mut(&i) { if e.gone > 0 { e.gone = 0; self.changed = true } } } } }
 }
 fn under(from: &Path, to: &Path, p: &Path) -> PathBuf { let n = from.components().count(); let rest: PathBuf = p.components().skip(n).collect(); if rest.as_os_str().is_empty() { to.into() } else { to.join(rest) } }
 /// A colour for a tag nobody chose one for: the plain word when it is one, else one that is always the same for this name.
@@ -292,13 +303,16 @@ pub fn heal(m: &Mutex<Marks>, now: u32, stop: &AtomicBool) -> Vec<(PathBuf, Opti
         let up = p.parent().unwrap_or(root);
         if !*near.entry(up.into()).or_insert_with(|| !dir::strays(up)) { continue; }
         let at = id_of(&p);
+        // Where the bin keeps it. What is somewhere else again was put back by another program.
+        if gone && in_bin(&p) { match (id, at) { (Some(i), None) if i.drive == d.no => if let Some(n) = d.find(i.file).filter(|n| !in_bin(n)) { moves.push((p, Some(n), true)) }, (None, Some(a)) => ids.push((p, a)), _ => {} } continue; }
         match (at, id) {
             // Another one with the same name is not the one that was deleted.
             (Some(a), i) if gone => if i == Some(a) { back.push(p) },
             // A program that saves by writing a new file: the marks belong to the name then, and the number is a new one.
-            (Some(a), i) => if i != Some(a) { ids.push((p, a)) },
+            // Unless the old one lies in the bin: then another program deleted it, and this is a new one.
+            (Some(a), i) => if i != Some(a) { match i.filter(|i| i.drive == d.no).and_then(|i| d.find(i.file)).filter(|n| in_bin(n)) { Some(n) => moves.push((p, Some(n), false)), None => ids.push((p, a)) } },
             (None, _) if dir::here(&p) => {}
-            (None, Some(i)) if i.drive == d.no => match d.find(i.file) { Some(n) => if !gone || key(&n) != key(&p) { moves.push((p, Some(n), gone)) }, None => if !gone { moves.push((p, None, false)) } },
+            (None, Some(i)) if i.drive == d.no => match d.find(i.file) { Some(n) => if !(gone && in_bin(&n)) { moves.push((p, Some(n), gone)) }, None => if !gone { moves.push((p, None, false)) } },
             // Known on another drive that had this letter: that one is not here.
             (None, Some(_)) => {}
             (None, None) => if !gone { moves.push((p, None, false)) },
@@ -307,15 +321,15 @@ pub fn heal(m: &Mutex<Marks>, now: u32, stop: &AtomicBool) -> Vec<(PathBuf, Opti
     let mut m = hold(m);
     for (p, i) in ids { if let Some(e) = key(&p).and_then(|k| m.all.get_mut(&k)) { e.id = Some(i); m.changed = true; } }
     // One by one, not with everything below: each was found by its own number.
-    for p in back.iter().chain(moves.iter().filter(|x| x.2).map(|x| &x.0)) { if let Some(e) = key(p).and_then(|k| m.all.get_mut(&k)) { if e.gone > 0 { e.gone = 0; m.changed = true } } }
+    for p in &back { if let Some(e) = key(p).and_then(|k| m.all.get_mut(&k)) { if e.gone > 0 { e.gone = 0; m.changed = true } } }
     let mut out = vec![];
     for (p, to, _) in moves {
         let Some(k) = key(&p) else { continue };
         match &to {
             None => { if let Some(e) = m.all.get_mut(&k) { if e.gone == 0 { e.gone = now.max(1); m.changed = true } } }
-            Some(n) => { let Some(kn) = key(n) else { continue }; if m.all.get(&kn).is_some_and(|e| e.gone == 0) { continue; } if let Some(mut e) = m.all.remove(&k) { e.path = n.clone(); m.all.insert(kn, e); m.changed = true; } }
+            Some(n) => { let Some(kn) = key(n) else { continue }; if m.all.get(&kn).is_some_and(|e| e.gone == 0) { continue; } if let Some(mut e) = m.all.remove(&k) { e.gone = if in_bin(n) { now.max(1) } else { 0 }; e.path = n.clone(); m.all.insert(kn, e); m.changed = true; } }
         }
-        out.push((p, to));
+        out.push((p, to.filter(|n| !in_bin(n))));
     }
     let n = m.all.len();
     m.all.retain(|_, e| e.gone == 0 || now.saturating_sub(e.gone) < KEPT);
@@ -335,7 +349,7 @@ impl Drive {
         if !matches!(name.trim_end_matches('\0'), "NTFS" | "ReFS") { return None; }
         Some(Drive { no: number(&h)?.drive, h })
     }
-    /// Where the file with this number is now, unless that is the bin, or the place where Windows keeps a deleted file until the last program lets go of it.
+    /// Where the file with this number is now, unless that is the place where Windows keeps a deleted file until the last program lets go of it.
     fn find(&self, file: u128) -> Option<PathBuf> {
         use windows_sys::Win32::{Foundation::INVALID_HANDLE_VALUE, Storage::FileSystem::*};
         use std::os::windows::io::FromRawHandle;
@@ -352,7 +366,7 @@ impl Drive {
             if n == 0 || n >= b.len() { return None; }
             let p = String::from_utf16(&b[..n]).ok()?;
             let p = p.strip_prefix(r"\\?\")?;
-            (p.as_bytes().get(1) == Some(&b':') && !["$recycle.bin\\", "$extend\\"].iter().any(|k| low(p).get(3..).is_some_and(|r| r.starts_with(k)))).then(|| p.into())
+            (p.as_bytes().get(1) == Some(&b':') && !low(p).get(3..).is_some_and(|r| r.starts_with("$extend\\"))).then(|| p.into())
         }
     }
 }

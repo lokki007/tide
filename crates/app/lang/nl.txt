@@ -1179,3 +1179,6 @@ Something else has the other names now = De andere namen zijn nu van iets anders
 Something may have changed since = Er is sindsdien misschien iets veranderd
 Tide can't tell. What was added or changed would go along: = Tide kan het niet nagaan. Wat is toegevoegd of gewijzigd zou meegaan:
 The stash could not be saved: {} = De plank kon niet worden opgeslagen: {}
+{} of {} undone. {w} = {} van {} ongedaan gemaakt. {w}
+Undo anyway = Toch ongedaan maken
+Redo anyway = Toch opnieuw doen

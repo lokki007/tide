@@ -88,9 +88,10 @@ fn may_go(id: &Path, from: &Path) -> bool {
 }
 /// Puts these back where they were. Where something else has the name by now, it gets a number: nothing is written over.
 /// A folder that is gone is made again. For a worker. What it gives back can be undone, which puts them in the bin again.
-pub fn put_back(ids: &[PathBuf]) -> std::result::Result<(Done, String), String> {
+/// Last: from where in the bin each came, and where it is.
+pub fn put_back(ids: &[PathBuf]) -> std::result::Result<(Done, String, Vec<(PathBuf, PathBuf)>), String> {
     let mine = mine();
-    let (mut back, mut wrong, mut other) = (vec![], None, None);
+    let (mut back, mut wrong, mut other, mut from_to) = (vec![], None, None, vec![]);
     for id in ids {
         let r = (|| {
             if !is_binned(id, &mine) { return Err("It is not in the Recycle Bin any more".to_string()); }
@@ -106,6 +107,7 @@ pub fn put_back(ids: &[PathBuf]) -> std::result::Result<(Done, String), String> 
             if let Err(e) = shell::move_exact(id, &to) { for d in made.iter().rev() { let _ = std::fs::remove_dir(dir::exact(d)); } return Err(e); }
             if let Some(n) = note_of(id) { let _ = std::fs::remove_file(dir::exact(&n)); }
             if to != from { other = to.file_name().map(|n| n.to_string_lossy().into_owned()); }
+            from_to.push((id.clone(), to.clone()));
             back.push((None, to));
             Ok(())
         })();
@@ -117,7 +119,7 @@ pub fn put_back(ids: &[PathBuf]) -> std::result::Result<(Done, String), String> 
     let what = if n == 1 { back[0].1.file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{n} items") };
     let said = format!("Put back {what}");
     let words = match (wrong, other) { (Some(e), _) => format!("Put back {n} of {}. {e}", ids.len()), (_, Some(o)) => format!("{said}. The name was taken, so it is {o} now"), _ => said.clone() };
-    Ok((Done::Steps { said, steps: vec![Done::Put(back)], name: None }, words))
+    Ok((Done::Steps { said, steps: vec![Done::Put(back)], name: None }.sealed(), words, from_to))
 }
 /// Lets these go for good. The person has been asked already: nothing brings them back. For a worker; it is in
 /// `shell::flows` meanwhile and can be held and stopped.
@@ -208,7 +210,7 @@ mod tests {
         assert!(size().unwrap().1 >= 3);
         // The name is taken by now: the one from the bin gets a number, and undo takes it back there.
         std::fs::write(&a, "new").unwrap();
-        let (done, words) = put_back(&[x.id.clone()]).unwrap();
+        let (done, words, _) = put_back(&[x.id.clone()]).unwrap();
         assert!(words.contains("a (2).txt") && std::fs::read(&a).unwrap() == b"new" && std::fs::read(d.0.join("a (2).txt")).unwrap() == b"one", "{words}");
         assert!(put_back(&[x.id]).is_err());
         shell::run_op(0, shell::Op::Undo(done)).unwrap();

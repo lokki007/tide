@@ -175,10 +175,19 @@ fn marks_go_along() {
     assert_eq!((said(&m, "x"), said(&m, "y")), ("y".into(), "x".into()), "two change places");
     m.moved(&[(p("x"), Some(p("X")))], 100);
     assert_eq!(m.with(|m| m.has("y")), [p("X")], "only a capital changes");
-    m.moved(&[(p(r"new\f"), None)], 100);
+    let bin = |n: &str| PathBuf::from(format!(r"C:\$Recycle.Bin\S-1\$R{n}"));
+    m.moved(&[(p(r"new\f"), Some(bin("1")))], 100);
     assert!(said(&m, r"new\f\one").is_empty() && m.with(|_| true).len() == 4);
-    m.came(&[p(r"new\f")]);
-    assert_eq!(said(&m, r"new\f\e\two"), r"d\e\two", "back from the bin");
+    // Another one of that name comes, goes and comes back: it has nothing of the first, and the first loses nothing by it.
+    for (a, b) in [(p(r"new\f"), bin("2")), (bin("2"), p(r"new\f"))] { m.moved(&[(a, Some(b))], 100); }
+    assert_eq!((said(&m, r"new\f"), said(&m, r"new\f\e\two")), Default::default());
+    note(&mut m, &p(r"new\f\one"), "other");
+    m.moved(&[(p(r"new\f"), Some(bin("3")))], 100);
+    m.moved(&[(bin("1"), Some(p(r"new\f")))], 100);
+    assert_eq!((said(&m, r"new\f\e\two"), said(&m, r"new\f\one")), (r"d\e\two".into(), r"d\one".into()), "back from the bin");
+    m.moved(&[(p(r"new\f"), Some(bin("4"))), (bin("3"), Some(p(r"new\f")))], 100);
+    assert_eq!(said(&m, r"new\f\one"), "other");
+    m.moved(&[(p(r"new\f"), Some(bin("3"))), (bin("4"), Some(p(r"new\f")))], 100);
     // Another file with the name of a deleted one starts with nothing.
     m.moved(&[(p("d2"), None)], 100);
     m.star(&p("d2"), true);

@@ -29,6 +29,7 @@ The first two install Tide as well, so that nothing breaks when you tidy up your
 ## Not the same as Explorer
 
 - **Shift+Delete** moves to the Recycle Bin as well. Windows asks when something can't go there.
+- **Pins** follow a folder that you move or rename in Tide. When it was joined with another one, the pin stays with the place, and shows whatever folder is there next.
 - **Typing** searches everywhere. *Settings, Files* can make it jump to a name in the folder instead.
 - **Ctrl+T** opens a new window; Tide has no tabs. **Ctrl+D** puts files on the stash; Delete deletes.
 - **F2 with several files** shows all the new names before anything happens.

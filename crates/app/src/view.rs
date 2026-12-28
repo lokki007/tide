@@ -562,7 +562,9 @@ fn drive(v: &mut V, r: Rect, y: f32, d: &tide_core::walk::Drive, here: bool) {
         v.g.text(&fr, Font::Small, rect(b.x, b.y + 4.0, b.w - 11.0, 22.0), Side::Right, if low { warn } else { v.d });
         // "Media - 8 TB disk": the part before the dash is the name.
         let label = d.label.split(" - ").next().unwrap_or("");
-        v.g.text(&format!("{} {}", &d.root[..1], label), Font::Text, rect(b.x + 11.0, b.y + 4.0, b.w - fw - 30.0, 22.0), Side::Left, v.t);
+        let (full, room) = (format!("{} {}", &d.root[..1], label), b.w - fw - 30.0);
+        v.g.text(&full, Font::Text, rect(b.x + 11.0, b.y + 4.0, room, 22.0), Side::Left, v.t);
+        if v.g.width(&full, Font::Text) > room { v.tips.push((b, full, String::new())); }
         let bar = rect(b.x + 11.0, b.y + 31.0, b.w - 22.0, 3.0);
         v.g.fill(bar, 1.5, v.s);
         v.g.fill(rect(bar.x, bar.y, bar.w * (1.0 - left), 3.0), 1.5, if low { warn } else { v.d.a(0.7) });

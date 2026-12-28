@@ -1,9 +1,9 @@
 #!/bin/bash
 # What comes late, or twice, or while something else is up, never lands on the wrong thing.
-# Usage: tools/check-late.sh <scratch folder> <any 32-bit .bmp>
+# Usage: [TIDE_OTHER=<folder on another drive>] tools/check-late.sh <scratch folder> <any 32-bit .bmp>
 export LC_ALL=C.UTF-8 MSYS2_ARG_CONV_EXCL='*'
 cd "$(dirname "$0")/.." || exit 1
-S="$(cygpath -u "$1")"; BMP="$(cygpath -w "$2")"; [ -d "$S" ] || { echo "no such folder: $1"; exit 1; }
+S="$(cygpath -ua "$1")"; BMP="$(cygpath -wa "$2")"; [ -d "$S" ] || { echo "no such folder: $1"; exit 1; }
 P="$S/late-$$"; mkdir -p "$P"; bad=0
 # T <own folder> <commands>: every part has settings and files of its own, so they can run side by side.
 T() { local d="$1"; shift; TIDE_STORE="$(cygpath -w "$P/$d/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1100x700@1 "$BMP" "$@" 2>&1; }
@@ -13,6 +13,8 @@ ok() { echo "ok   $1"; }; no() { echo "BAD  $1: $2"; touch "$P/bad"; }
 is() { [ "$2" = "$3" ] && ok "$1" || no "$1" "$3"; }
 says() { grep -qF -- "$2" <<<"$3" && ok "$1" || no "$1" "$3"; }
 never() { grep -qF -- "$2" <<<"$3" && no "$1" "$3" || ok "$1"; }
+# till <condition>: for half a minute at most.
+till() { for _ in $(seq 300); do eval "$1" && return; sleep 0.05; done; }
 
 late() {
     new late; echo x > "$P/late/a/p.jpg"; echo x > "$P/late/a/q.pdf"
@@ -73,10 +75,10 @@ gone_on() {
 since() {
     new since; mkdir -p "$P/since/b/Book"; echo x > "$P/since/b/Book/x.txt"
     # Something is put into the folder that was moved, and then the move is taken back.
-    ( while [ ! -e "$P/since/a/Book/x.txt" ]; do sleep 0.05; done; sleep 0.5; echo later > "$P/since/a/Book/later.txt" ) &
-    O=$(T since "go $W\\a" "wait 300" "move $W\\b\\Book|$W\\a" "done" "wait 2000" "key ctrl+5A" "wait 500" "panel" "key 1b" "wait 200" "undo" "key ctrl+5A" "wait 700" "panel" "key 0D" "done" "undo"); wait
+    ( till '[ -e "$P/since/c/done" ]'; echo later > "$P/since/a/Book/later.txt"; echo > "$P/since/c/later" ) &
+    O=$(T since "go $W\\a" "wait 300" "move $W\\b\\Book|$W\\a" "done" "backup $W\\c\\done" "wait $W\\c\\later" "key ctrl+5A" "wait 500" "panel" "key 1b" "wait 200" "undo" "key ctrl+5A" "wait 700" "panel" "key 0D" "done" "undo"); wait
     says "what came in since is asked about" "Something has changed since" "$O"; says "no leaves it as it is, and it can still be undone" 'undo ["Moved Book to a"] redo 0' "$O"
-    says "and yes takes it along" 'undo [] redo 1' "$O"; is "all of it is there" "b/Book/later.txt b/Book/x.txt " "$(there since)"
+    says "and yes takes it along" 'undo [] redo 1' "$O"; is "all of it is there" "b/Book/later.txt b/Book/x.txt c/done c/later " "$(there since)"
 }
 kept() {
     # Another program gets hold of the stash, the tags and the settings while Tide is open, and keeps them until after it ended.
@@ -93,22 +95,44 @@ kept() {
 partly() {
     # Two are deleted, one of them gets a namesake, and only the other one comes back.
     new partly; for n in map other; do echo $n > "$P/partly/a/$n.txt"; done; mkdir "$P/partly/b/Box"; echo in > "$P/partly/b/Box/in.txt"; echo o > "$P/partly/b/o.txt"
-    ( while [ -e "$P/partly/a/map.txt" ]; do sleep 0.05; done; sleep 0.3; echo stranger > "$P/partly/a/map.txt"; while [ -e "$P/partly/b/Box" ]; do sleep 0.05; done; sleep 0.3; mkdir "$P/partly/b/Box"; echo stranger > "$P/partly/b/Box/in.txt" ) &
-    O=$(T partly "go $W\\b\\Box" "wait 300" "pick in.txt" "run star" "wait 100" "go $W\\a" "wait 300" "pick map.txt" "run star" "wait 100" "key ctrl+41" "run delete" "done" "wait 900" "key ctrl+5A" "done" "wait 200" "say x" "go $W\\b" "wait 300" "key ctrl+41" "run delete" "done" "wait 900" "key ctrl+5A" "done" "wait 200" "say x" "close"); wait
+    ( till '[ ! -e "$P/partly/a/map.txt" ]'; echo stranger > "$P/partly/a/map.txt"; echo > "$P/partly/c/one"; till '[ ! -e "$P/partly/b/Box" ]'; mkdir "$P/partly/b/Box"; echo stranger > "$P/partly/b/Box/in.txt"; echo > "$P/partly/c/two" ) &
+    O=$(T partly "go $W\\b\\Box" "wait 300" "pick in.txt" "run star" "wait 100" "go $W\\a" "wait 300" "pick map.txt" "run star" "wait 100" "key ctrl+41" "run delete" "done" "wait $W\\c\\one" "key ctrl+5A" "done" "wait 200" "say x" "go $W\\b" "wait 300" "key ctrl+41" "run delete" "done" "wait $W\\c\\two" "key ctrl+5A" "done" "wait 200" "say x" "close"); wait
     says "one of two came back" "Put back 1 of 2. Something else has the other names now" "$O"; is "and the stranger was left alone" "stranger other" "$(cat "$P/partly/a/map.txt" "$P/partly/a/other.txt" | tr '\n' ' ' | sed 's/ $//')"
-    is "a star stays with what lies in the bin" 2 "$(grep -c 'star.*gone=' "$P/partly/store/marks.txt")"
+    is "and so was the other one" 2 "$(grep -c 'Put back 1 of 2' <<<"$O")"; is "a star stays with what lies in the bin" 2 "$(grep -c 'star.*gone=' "$P/partly/store/marks.txt")"
+}
+namesake() {
+    # A star belongs to the file, also while that lies in the bin, and never to the next one of that name.
+    new namesake; N="late$$.txt"; echo first > "$P/namesake/a/$N"; local M="$P/namesake/store/marks.txt"
+    live() { grep -a 'star' "$M" | grep -vc 'gone='; }
+    T namesake "go $W\\a" "wait 300" "pick $N" "run star" "wait 100" "run delete" "done" "wait 300" "close" > /dev/null; echo second > "$P/namesake/a/$N"
+    O=$(T namesake "go $W\\a" "wait 400" "pick $N" "run delete" "done" "wait 900" "key ctrl+5A" "done" "wait 300" "backup $W\\store\\one" "key ctrl+59" "done" "wait 900" "key ctrl+5A" "done" "wait 300" "say x" "close")
+    is "another file of that name came back" second "$(cat "$P/namesake/a/$N")"; is "without the star of the first" 0 "$(live)"
+    rm "$P/namesake/a/$N"
+    O=$(T namesake "run bin" "wait 2500" "pick $N" "run put-back" "wait 300" "done" "say x" "close"); says "it can be put back" "Put back $N" "$O"
+    is "the first one comes back from the bin" first "$(cat "$P/namesake/a/$N")"; is "with its star" 1 "$(live)"
+}
+across() {
+    # From one drive to another nothing that Windows does itself counts as a change. TIDE_OTHER: a folder on another drive.
+    [ -d "${TIDE_OTHER:-}" ] || return; new across; X="$(cygpath -u "$TIDE_OTHER")/late-$$"; V="$(cygpath -w "$X")"; mkdir -p "$X" "$P/across/a/Box/In"
+    for n in 1 2 3; do echo $n > "$P/across/a/Box/In/$n.txt"; echo $n > "$P/across/a/$n.txt"; done
+    for how in put move; do
+        O=$(T across "go $W\\a" "wait 300" "$how $W\\a\\Box;$W\\a\\1.txt;$W\\a\\2.txt|$V" "done" "wait 900" "key ctrl+5A" "done" "wait 900" "panel" "say x")
+        never "$how to another drive goes back without a question" "panel plan" "$O"; says "$how to another drive goes back" "Undone" "$O"
+        is "and all of it" "a/1.txt a/2.txt a/3.txt a/Box/In/1.txt a/Box/In/2.txt a/Box/In/3.txt " "$(there across)"
+    done
+    rm -rf "${X:?}"
 }
 open_question() {
     # While somebody reads the question, something else is changed as well.
     new open_question; mkdir "$P/open_question/b/Orders" "$P/open_question/b/Receipts"; for n in Orders Receipts; do echo x > "$P/open_question/b/$n/x.txt"; done; for n in $(seq 9); do mkdir "$P/open_question/b/F$n"; echo $n > "$P/open_question/b/F$n/x.txt"; done
-    ( while [ ! -e "$P/open_question/a/Receipts/x.txt" ]; do sleep 0.05; done; sleep 0.3; echo later > "$P/open_question/a/Orders/later.txt"; until [ -e "$P/open_question/store/asked" ]; do sleep 0.05; done; echo later > "$P/open_question/a/Receipts/later.txt" ) &
-    O=$(T open_question "go $W\\a" "wait 300" "put $W\\b\\Orders;$W\\b\\Receipts|$W\\a" "done" "wait 1500" "key ctrl+5A" "wait 700" "panel" "backup $W\\store\\asked" "wait 1500" "key 0D" "wait 700" "panel" "key 1b" "wait 100" "undo"); wait
+    ( cd "$P/open_question" || exit; till '[ -e c/done ]'; echo later > a/Orders/later.txt; echo > c/later; till '[ -e c/asked ]'; echo later > a/Receipts/later.txt; echo > c/again ) &
+    O=$(T open_question "go $W\\a" "wait 300" "put $W\\b\\Orders;$W\\b\\Receipts|$W\\a" "done" "backup $W\\c\\done" "wait $W\\c\\later" "key ctrl+5A" "wait 700" "panel" "backup $W\\c\\asked" "wait $W\\c\\again" "key 0D" "wait 700" "panel" "key 1b" "wait 100" "undo"); wait
     A=$(grep 'panel plan' <<<"$O" | head -1); Z=$(grep 'panel plan' <<<"$O" | tail -1)
     says "the question names what was changed" "Orders -> Recycle Bin" "$A"; never "and only that" "Receipts" "$A"; says "what was changed while it was open is asked about as well" "Orders -> Recycle Bin | Receipts -> Recycle Bin" "$Z"; is "until then nothing goes" "4" "$(ls "$P/open_question/a/"{Orders,Receipts}/* | wc -l)"
-    ( while [ ! -e "$P/open_question/c/F9/x.txt" ]; do sleep 0.05; done; sleep 0.3; for n in 1 2 3 4 5 6 7 8 9; do echo later > "$P/open_question/c/F$n/later.txt"; done ) &
-    O=$(T open_question "go $W\\c" "wait 300" "put $(for n in $(seq 9); do printf '%s' "$W\\b\\F$n;"; done | sed 's/;$//')|$W\\c" "done" "wait 2500" "key ctrl+5A" "wait 700" "panel" "key 1b"); wait
+    ( cd "$P/open_question" || exit; till '[ -e a/done ]'; for n in 1 2 3 4 5 6 7 8 9; do echo later > "c/F$n/later.txt"; done; echo > a/later ) &
+    O=$(T open_question "go $W\\c" "wait 300" "put $(for n in $(seq 9); do printf '%s' "$W\\b\\F$n;"; done | sed 's/;$//')|$W\\c" "done" "backup $W\\a\\done" "wait $W\\a\\later" "key ctrl+5A" "wait 700" "panel" "key 1b"); wait
     is "every one of them is named" 9 "$(grep 'panel plan' <<<"$O" | grep -o 'F[1-9] -> Recycle Bin' | wc -l)"
 }
-for f in late back colls words blocks gone held freed gone_on since kept partly open_question; do $f > "$P/$f.out" & done; wait
+for f in late back colls words blocks gone held freed gone_on since kept partly namesake across open_question; do $f > "$P/$f.out" & done; wait
 cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
 [ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

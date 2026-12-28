@@ -110,6 +110,8 @@ pub fn run(args: &[String]) -> Result<()> {
             "remove" => { let _ = a.act(Act::Coll(crate::set::CollDo::Remove(v.into())), false, false); }
             "over" => { let (x, y) = v.split_once(',').unwrap(); a.moved(x.parse().unwrap(), y.parse().unwrap()); }
             "wheel" => { let mut f: Vec<&str> = v.split(' ').collect(); let d = f.pop().unwrap().parse().unwrap(); a.wheel(d, f.contains(&"ctrl"), f.contains(&"shift")) }
+            // So long, or until this file is there.
+            "wait" if v.contains('\\') => { let t = Instant::now(); while !std::path::Path::new(v).exists() && t.elapsed().as_secs() < 20 { std::thread::sleep(Duration::from_millis(5)); } settle(&mut a, 50)? }
             "wait" => settle(&mut a, v.parse().unwrap_or(900))?,
             "ready" => { let t = Instant::now(); while (a.work.status().1 || !a.work.caught_up()) && t.elapsed().as_secs() < 40 { std::thread::sleep(Duration::from_millis(20)); } println!("ready after {:?}", t.elapsed()); a.reload(); }
             // What the window would do with these, without a window.

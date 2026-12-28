@@ -1179,3 +1179,6 @@ Something else has the other names now = Gli altri nomi ora appartengono ad altr
 Something may have changed since = Nel frattempo qualcosa potrebbe essere cambiato
 Tide can't tell. What was added or changed would go along: = Tide non può saperlo. Ciò che è stato aggiunto o modificato andrebbe insieme:
 The stash could not be saved: {} = Non è stato possibile salvare il deposito: {}
+{} of {} undone. {w} = Operazioni annullate: {} su {}. {w}
+Undo anyway = Annulla comunque
+Redo anyway = Ripeti comunque

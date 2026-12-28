@@ -143,9 +143,10 @@ pub fn remove(quiet: bool, all: bool) -> i32 {
     let no = |t: &str| { if !quiet { unsafe { MessageBoxW(None, &HSTRING::from(&*tr(t)), w!("Tide"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); } } 1 };
     if !stop_the_other(Duration::from_secs(30), false) { return no("Tide is still busy with your files. Let it finish, then remove it"); }
     // Whoever holds a part of the program would leave it behind for good, so all of it has to be free before anything goes.
-    let mine = link().filter(|l| crate::shell::shortcut(l).is_some_and(|(t, _)| tide_core::dir::same(Path::new(&t), &to)));
     let busy = "Another program has some of Tide's own files open. Close it and remove Tide again";
-    if !free(&parts(&to).chain(mine.clone()).collect::<Vec<_>>()) { return no(busy); }
+    // Where the entry in the Start menu leads can't be read either while somebody holds it.
+    if !free(&parts(&to).chain(link()).collect::<Vec<_>>()) { return no(busy); }
+    let mine = link().filter(|l| crate::shell::shortcut(l).is_some_and(|(t, _)| tide_core::dir::same(Path::new(&t), &to)));
     // First Windows gets its folders back. Without that the program has to stay, or folders would open with nothing.
     if crate::takeover::give_back().is_err() { return no("Windows did not allow to give the folders back, so Tide stays"); }
     // As long as something of it stays, the program does as well, so that it can be tried again.

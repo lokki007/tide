@@ -30,17 +30,18 @@ fn replace(new: &Path, p: &Path) -> Result<()> {
         match std::fs::rename(new, p) { Err(e) if n < 10 && matches!(e.raw_os_error(), Some(5 | 32)) => { n += 1; std::thread::sleep(std::time::Duration::from_millis(20 * n)) } r => return r }
     }
 }
-/// Where the newest goes as long as another program holds the file itself.
-fn kept(p: &Path) -> PathBuf { let mut n = p.as_os_str().to_owned(); n.push(".kept"); n.into() }
+/// Where the newest goes as long as another program holds the file itself, and where when it holds the first of these, too.
+fn kept(p: &Path) -> [PathBuf; 3] { ["", "2", "3"].map(|x| { let mut n = p.as_os_str().to_owned(); n.push(".kept"); n.push(x); n.into() }) }
 /// For what must not be lost: when the file can't be written, all of it goes beside it, and `own` finds it there.
 pub fn keep(p: &Path, b: &[u8]) -> Result<()> {
-    let k = kept(p);
-    match save(p, b) { Ok(()) => { if k.exists() { let _ = std::fs::remove_file(k); } Ok(()) } Err(e) => save(&k, b).map_err(|_| e) }
+    match save(p, b) {
+        Ok(()) => { for k in kept(p) { if k.exists() { let _ = std::fs::remove_file(k); } } Ok(()) }
+        Err(e) => if kept(p).iter().any(|k| save(k, b).is_ok()) { Ok(()) } else { Err(e) },
+    }
 }
-/// Which of the two is the newest. One that could not be taken away again is older than the file.
+/// Which of them is the newest. One that could not be taken away again is older than the file.
 pub fn newest(p: &Path) -> PathBuf {
-    let (k, at) = (kept(p), |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok());
-    match (at(&k), at(p)) { (Some(a), Some(b)) if a >= b => k, (Some(_), None) => k, _ => p.into() }
+    std::iter::once(p.to_path_buf()).chain(kept(p)).max_by_key(|p| std::fs::metadata(p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok())).unwrap_or(p.into())
 }
 /// Reads what `keep` wrote.
 pub fn own(p: &Path, most: u64) -> Result<Vec<u8>> { read(&newest(p), most) }
@@ -96,7 +97,7 @@ pub fn ours(n: &str) -> bool {
     matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "marks-not-read.txt" | "marks-more.txt" | "stash.txt" | "stash-more.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt")
         || n.strip_suffix(".idx").is_some_and(|l| l.len() == 1 && l.as_bytes()[0].is_ascii_uppercase())
         || n.strip_prefix("marks-not-read (").and_then(|n| n.strip_suffix(").txt")).is_some_and(digits)
-        || n.strip_suffix(".kept").is_some_and(|n| matches!(n, "tide.txt" | "marks.txt" | "stash.txt"))
+        || n.rsplit_once('.').filter(|n| matches!(n.1, "kept" | "kept2" | "kept3")).is_some_and(|(n, _)| matches!(n, "tide.txt" | "marks.txt" | "stash.txt"))
         || half(n)
 }
 /// One that was being written: "marks.txt.<program>-<number>.new", or as 0.3 called it.
@@ -130,10 +131,17 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let d = std::env::temp_dir().join(format!("tide-kept-{}", std::process::id()));
         let (f, k) = (d.join("stash.txt"), d.join("stash.txt.kept"));
+        let hold = |p: &Path| std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap();
         keep(&f, b"one").unwrap();
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
         keep(&f, b"two").unwrap();
         assert_eq!(own(&f, 9).unwrap(), b"two", "even now");
+        // The one beside it is held as well.
+        let both = hold(&k);
+        keep(&f, b"more").unwrap();
+        assert_eq!(own(&f, 9).unwrap(), b"more");
+        drop(both);
+        keep(&f, b"two").unwrap();
         drop(held);
         assert_eq!((own(&f, 9).unwrap(), std::fs::read(&f).unwrap()), (b"two".to_vec(), b"one".to_vec()));
         keep(&f, b"three").unwrap();
@@ -144,7 +152,7 @@ mod tests {
         assert_eq!(own(&f, 9).unwrap(), b"three");
         std::fs::remove_file(&k).unwrap();
         // Neither works: it is tried again later, unless there is something newer by then.
-        std::fs::create_dir(&k).unwrap();
+        for k in kept(&f) { std::fs::create_dir(k).unwrap(); }
         let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
         later(f.clone(), b"four".into());
         rest();
@@ -153,7 +161,7 @@ mod tests {
         again();
         rest();
         assert_eq!(read(&f, 9).unwrap(), b"four");
-        assert!(ours("stash.txt.kept") && ours("stash.txt.kept.1-2.new") && !ours("Report.txt.kept") && !ours("stash.txt.kept.kept"));
+        assert!(ours("stash.txt.kept") && ours("stash.txt.kept3") && ours("stash.txt.kept.1-2.new") && !ours("Report.txt.kept") && !ours("stash.txt.kept.kept"));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

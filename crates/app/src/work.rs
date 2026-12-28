@@ -303,6 +303,11 @@ impl Work {
         let w = self.clone();
         std::thread::spawn(move || w.write_marks());
     }
+    /// The marks go along with what moved, and with what came back out of the bin.
+    pub fn carry(&self, trail: &[(PathBuf, Option<PathBuf>)], back: Vec<(PathBuf, PathBuf)>) {
+        { let mut m = self.marks.hold(); m.moved(trail, now()); m.moved(&back.into_iter().map(|(b, p)| (b, Some(p))).collect::<Vec<_>>(), now()); }
+        self.write_marks();
+    }
     pub fn marked(&self) -> std::sync::MutexGuard<'_, Marks> { self.marks.hold() }
     fn write_marks(&self) {
         if marks::late(&self.marks) { self.all(|| News::Marks); }
@@ -352,13 +357,11 @@ impl Work {
                         let r = shell::run_op(id, o);
                         for g in w.glances.hold().values_mut() { g.at = None; }
                         // Known by name at once, not a second later: the list is read again right after this.
-                        let (moved, paths) = match &r { Ok((Some(d), _)) => (d.went(), d.paths()), _ => Default::default() };
+                        let (moved, paths, trail) = match &r { Ok((Some(d), _)) => (d.went(), d.paths(), d.trail()), _ => Default::default() };
                         w.notice(&paths);
                         if !moved.is_empty() || !paths.is_empty() {
                             // Only what really came back: something else may have that name now.
-                            let there: Vec<PathBuf> = returned.into_iter().filter(|p| paths.contains(p)).collect();
-                            { let mut m = w.marks.hold(); m.moved(&moved, now()); m.came(&there); }
-                            w.write_marks();
+                            w.carry(&trail, returned.into_iter().filter(|x| paths.contains(&x.1)).collect());
                         }
                         if !moved.is_empty() { w.all(|| News::Moved(moved.clone())); }
                         if let (Err(_), Some(d)) = (&r, again) { w.tell(id, News::Kept(d)) } w.tell(id, News::Did(r, back)); }
