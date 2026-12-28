@@ -345,6 +345,7 @@ impl Player {
     }
     /// 0 to 1.
     pub fn loud(&self, v: f32) { if v.is_finite() { self.ask(|w| w.loud = Some(v.clamp(0.0, 1.0))) } }
+    #[allow(dead_code)] // Checks are never heard.
     pub fn mute(&self, on: bool) { self.ask(|w| w.mute = Some(on)) }
     /// Lets go of the file, and of the rest a moment later. Waits for a read that is under way, but never longer than 50 ms.
     /// Also happens when the player is dropped.

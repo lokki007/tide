@@ -32,7 +32,7 @@ pub enum Act { Go(Place), Item(usize), Order(Sort), Views, View(View), Across(bo
     Bind(&'static str), Unbind(&'static str), RuleDo(&'static str, usize), Unskip(usize), Raise(&'static str, &'static str), Flip(&'static str, &'static str), OwnColour(u8, u32) }
 /// What a control is for somebody who can't see it.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub enum Role { #[default] Button, Row, Switch(bool), Slider, Text, Link }
+pub enum Role { #[default] Button, Row, Switch(bool), Slider, Text }
 #[derive(Clone)]
 pub struct Hot { pub r: Rect, pub act: Act, pub name: String, pub role: Role }
 /// Things that run their own message loop, and so must happen after the state is let go.

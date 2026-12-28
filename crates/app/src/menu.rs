@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use tide_core::kind::{self, Kind};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Own { Line, New, Side(bool), Cmd(&'static str), Path, Explorer, Terminal, Tool(&'static str), Coll(String) }
+pub enum Own { New, Side(bool), Cmd(&'static str), Path, Explorer, Terminal, Tool(&'static str), Coll(String) }
 const PARTS: [&str; 5] = ["Change", "Mark", "Copy as", "List", "Show in"];
 
 /// What fits what was clicked: files, or (when `v` is empty) the folder behind the list.
@@ -75,7 +75,6 @@ pub fn does(a: &mut App, w: Own, v: Vec<PathBuf>, bg: Option<PathBuf>) -> After 
     let chosen = v.is_empty() || v == a.chosen();
     if chosen && !v.is_empty() { a.meant = true; }
     match w {
-        Own::Line => {}
         Own::New => return After::New(Place::Dir(one), None),
         Own::Side(cut) => a.send(v, cut),
         Own::Path => a.copy_paths(if v.is_empty() { std::slice::from_ref(&one) } else { &v }),

@@ -393,7 +393,7 @@ pub fn title(p: &Place) -> String {
     match p { Place::Clear(n) => ["Old installers", "Exact copies", "Leftover logs", "Large old files", "Empty folders", "Pictures that look alike"][(*n).min(5) as usize].into(), Place::Bin => "Recycle Bin".into(), Place::Starred => "Starred".into(), Place::Tag(t) => t.clone(), Place::Agents => "Made by agents today".into(), Place::Home => "Home".into(), Place::Dir(d) | Place::Copies(d) => d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| d.to_string_lossy().trim_end_matches('\\').into()), Place::Coll(_) => "Collection".into(), Place::Projects => "Projects".into(), Place::Landed => "Just landed".into() }
 }
 /// One line of the side bar below the fixed ones.
-enum Line { Row { glyph: String, name: String, own: bool, act: Act, here: bool, deep: usize, colour: Option<Col>, pin: Option<PathBuf>, tip: String }, Head(String, String, bool, Option<String>), Drive(tide_core::walk::Drive), Twig { name: String, path: PathBuf, deep: usize, open: bool, here: bool } }
+enum Line { Row { glyph: String, name: String, own: bool, act: Act, here: bool, colour: Option<Col>, pin: Option<PathBuf>, tip: String }, Head(String, String, bool, Option<String>), Drive(tide_core::walk::Drive), Twig { name: String, path: PathBuf, deep: usize, open: bool, here: bool } }
 impl Line { fn high(&self) -> f32 { match self { Line::Head(..) => 32.0, Line::Drive(_) => 44.0, Line::Twig { .. } => 28.0, _ => 34.0 } } }
 fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     v.island(th, r);
@@ -412,14 +412,14 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let mut drives: Vec<tide_core::walk::Drive> = vec![];
     let parts: Vec<String> = a.prefs.parts.split(',').map(String::from).collect();
     for (n, part) in parts.iter().enumerate() { match part.as_str() {
-        "colls" => for c in &a.prefs.colls { let p = Place::Coll(c.id.clone()); lines.push(Line::Row { glyph: crate::colls::ICONS[c.icon % crate::colls::ICONS.len()].into(), name: a.title(&p), own: true, here: here(&p), act: Act::Go(p), deep: 0, colour: None, pin: None, tip: String::new() }) },
-        "bin" => lines.push(Line::Row { glyph: "\u{E74D}".into(), name: "Recycle Bin".into(), own: false, here: here(&Place::Bin), act: Act::Go(Place::Bin), deep: 0, colour: None, pin: None, tip: String::new() }),
+        "colls" => for c in &a.prefs.colls { let p = Place::Coll(c.id.clone()); lines.push(Line::Row { glyph: crate::colls::ICONS[c.icon % crate::colls::ICONS.len()].into(), name: a.title(&p), own: true, here: here(&p), act: Act::Go(p), colour: None, pin: None, tip: String::new() }) },
+        "bin" => lines.push(Line::Row { glyph: "\u{E74D}".into(), name: "Recycle Bin".into(), own: false, here: here(&Place::Bin), act: Act::Go(Place::Bin), colour: None, pin: None, tip: String::new() }),
         "recent" => {
             let v = a.recent_now(5);
             if !v.is_empty() {
                 let shut = folded(a, "recent");
                 lines.push(Line::Head("Recent".into(), "recent".into(), shut, None));
-                if !shut { for p in v { let (colour, g) = paint(a, &p); let pl = Place::Dir(p.clone()); lines.push(Line::Row { glyph: g.map_or("\u{E8B7}".into(), String::from), name: title(&pl), own: true, here: false, act: Act::Go(pl), deep: 0, colour, pin: None, tip: p.to_string_lossy().into_owned() }) } }
+                if !shut { for p in v { let (colour, g) = paint(a, &p); let pl = Place::Dir(p.clone()); lines.push(Line::Row { glyph: g.map_or("\u{E8B7}".into(), String::from), name: title(&pl), own: true, here: false, act: Act::Go(pl), colour, pin: None, tip: p.to_string_lossy().into_owned() }) } }
             }
         }
         "pins" => {
@@ -436,7 +436,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                     // Two folders called the same are told apart by where they are.
                     let n = if let Some(c) = a.prefs.called(&p) { c.clone() } else if names.iter().filter(|x| **x == n).count() > 1 { format!("{n}, {}", p.parent().map(|u| title(&Place::Dir(u.to_path_buf()))).unwrap_or_default()) } else { n };
                     let (colour, g) = paint(a, &p);
-                    lines.push(Line::Row { glyph: g.map_or("\u{E8B7}".into(), String::from), name: n, own: true, here: here(&pl), act: Act::Go(pl), deep: 0, colour, tip: p.to_string_lossy().into_owned(), pin: Some(p) });
+                    lines.push(Line::Row { glyph: g.map_or("\u{E8B7}".into(), String::from), name: n, own: true, here: here(&pl), act: Act::Go(pl), colour, tip: p.to_string_lossy().into_owned(), pin: Some(p) });
                 }
             }
         }
@@ -460,7 +460,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     if !tags.is_empty() {
         let shut = folded(a, "tags");
         lines.push(Line::Head("Tags".into(), "tags".into(), shut, None));
-        if !shut { for t in tags.into_iter().take(40) { let p = Place::Tag(t.name.clone()); lines.push(Line::Row { glyph: String::new(), name: t.name, own: true, here: here(&p), act: Act::Go(p), deep: 0, colour: Some(Col(t.colour, 1.0)), pin: None, tip: String::new() }) } }
+        if !shut { for t in tags.into_iter().take(40) { let p = Place::Tag(t.name.clone()); lines.push(Line::Row { glyph: String::new(), name: t.name, own: true, here: here(&p), act: Act::Go(p), colour: Some(Col(t.colour, 1.0)), pin: None, tip: String::new() }) } }
     }
     let below = drives.len() as f32 * 44.0;
     let top = y + main.len() as f32 * 34.0;

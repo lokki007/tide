@@ -27,7 +27,7 @@ use windows::Win32::Graphics::DirectWrite::IDWriteTextLayout;
 /// The words of a file, as a worker read them.
 #[derive(Default)]
 pub struct Page { pub lines: Vec<String>, /// For each line, how many bytes are what. Empty for plain words.
-    pub inks: Vec<Vec<(usize, code::Ink)>>, pub lang: Lang, /// Only for notes.
+    pub inks: Vec<Vec<(usize, code::Ink)>>, /// Only for notes.
     pub blocks: Vec<Block>, /// Only for tables.
     pub table: Option<Table> }
 pub enum Look { Picture(Pixels, Option<Facts>), Moving(Vec<(Pixels, u32)>, Option<Facts>), Text(Page), Folder(Vec<Item>, usize), Pack(Vec<Entry>), Pdf(Arc<Pdf>), Fonts(Vec<Face>), Media(Option<Pixels>), /// It could not be read, and why.
@@ -87,7 +87,7 @@ pub fn fetch(p: &Path, k: Kind, px: i32) -> Look {
             if lang != Lang::Plain { let mut s = Default::default(); for l in &lines { let (v, n) = code::colour(lang, l, s); s = n; inks.push(v); } }
             let blocks = if lang == Lang::Md { notes::read(&t) } else { vec![] };
             if cut { for l in [String::new(), tr("The file goes on. Open it to see the rest.").into_owned()] { if !inks.is_empty() { inks.push(vec![(l.len(), code::Ink::Plain)]); } lines.push(l); } }
-            return Look::Text(Page { lines, inks, lang, blocks, table: None });
+            return Look::Text(Page { lines, inks, blocks, table: None });
         }
     }
     picture().map_or(Look::Nothing, |p| Look::Picture(p, None))
@@ -114,7 +114,7 @@ pub struct Read {
 }
 /// Things that can be pointed at inside the preview.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Peek { Text, Cell(usize, usize), Row(usize), Dir(String), Link(String), Sheet(usize), Side }
+pub enum Peek { Text, Cell(usize, usize), Row(usize), Dir(String), Sheet(usize), Side }
 
 fn units(s: &str) -> u32 { s.encode_utf16().count() as u32 }
 fn slice(s: &str, from: u32, to: u32) -> String { let u: Vec<u16> = s.encode_utf16().skip(from as usize).take(to.saturating_sub(from) as usize).collect(); String::from_utf16_lossy(&u) }
@@ -347,7 +347,6 @@ impl App {
             Peek::Cell(r, c) => self.read.cell = Some((r, c)),
             Peek::Row(i) => { if double { self.take_out(vec![i]) } else { self.read.picked = BTreeSet::from([i]) } }
             Peek::Dir(d) => { self.read.inner = d; self.read.picked.clear(); self.read.y = Spring::default() }
-            Peek::Link(l) => self.link(&l),
             Peek::Sheet(n) => if let Some((p, _)) = &self.look { let p = p.clone(); let q = p.clone(); self.work.later(move |_| tide_core::sheet::read(&p, n), move |a, r| match r { Ok(g) => { if a.look.as_ref().is_some_and(|l| l.0 == q) { a.look = Some((q, Seen::Text(Page { table: Some(Table { rows: g.rows, cut: g.cut, sheet: g.sheet, sheets: g.sheets }), ..Default::default() }))); a.read.key = Default::default(); a.read.cell = None; (a.read.y, a.read.x) = (Spring::default(), 0.0); } } Err(e) => a.say(&e, false) }) }
         }
     }
@@ -394,7 +393,6 @@ impl App {
         let (p, h) = (self.read.found[self.read.at].0, self.look_at.h);
         self.read.show(p, h);
     }
-    pub fn found_words(&self) -> usize { self.read.found.len() }
     /// Keys that belong to the preview while it is in use. True when the key was one of them.
     pub fn read_key(&mut self, k: u16, ctrl: bool, shift: bool) -> bool {
         let some = self.read.span().is_some();

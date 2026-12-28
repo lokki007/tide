@@ -345,7 +345,7 @@ impl Gfx {
             }
             let mut m = DWRITE_TEXT_METRICS::default();
             l.GetMetrics(&mut m).ok()?;
-            Some(Rich { w: m.widthIncludingTrailingWhitespace, h: m.height, l })
+            Some(Rich { h: m.height, l })
         }
     }
     pub fn draw_rich(&self, r: &Rich, x: f32, y: f32, c: Col) { let snap = |v: f32| (v * self.scale).round() / self.scale; unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &r.l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
@@ -385,7 +385,7 @@ impl Gfx {
 /// One stretch of a `Rich` text, counted in UTF-16 units.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Ink { pub from: u32, pub len: u32, pub col: Option<Col>, pub bold: bool, pub slant: bool, pub under: bool, pub struck: bool, pub mono: bool }
-pub struct Rich { l: IDWriteTextLayout, pub w: f32, pub h: f32 }
+pub struct Rich { l: IDWriteTextLayout, pub h: f32 }
 impl Rich {
     /// The place in the text nearest to this point.
     pub fn at(&self, x: f32, y: f32) -> u32 { unsafe { let (mut trail, mut within) = (Default::default(), Default::default()); let mut m = DWRITE_HIT_TEST_METRICS::default(); if self.l.HitTestPoint(x, y, &mut trail, &mut within, &mut m).is_err() { return 0; } m.textPosition + if trail.as_bool() { m.length } else { 0 } } }

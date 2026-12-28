@@ -682,6 +682,7 @@ fn makers() -> std::result::Result<&'static Makers, String> { MAKERS.get().ok_or
 
 /// Something under way, as it is this moment.
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // The checks look at all of it.
 pub struct Flow {
     pub id: u64, /// The window it was asked for in.
     pub owner: isize, /// "Moving 3 files to Photos"

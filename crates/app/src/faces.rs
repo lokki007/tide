@@ -17,6 +17,7 @@ const SPANS: u32 = 20_000;
 
 /// One style in a font file, ready to draw with. Free to use on any thread, also after the file is gone.
 #[derive(Clone)]
+#[allow(dead_code)] // The checks look at all of it.
 pub struct Face {
     /// "Aptos Display"
     pub family: String,
