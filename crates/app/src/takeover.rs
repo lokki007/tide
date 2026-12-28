@@ -274,6 +274,7 @@ mod tests {
     /// All of it in a corner of the registry that is made for this and removed again.
     #[test]
     fn everything_is_handed_back_as_it_was() {
+        let _alone = crate::shell::tests::alone();
         const CORNER: &str = r"Software\TideCheck";
         unsafe {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(CORNER));
@@ -322,6 +323,7 @@ mod tests {
     }
     #[test]
     fn a_new_program_takes_the_place_of_the_old_one() {
+        let _alone = crate::shell::tests::alone();
         let d = std::env::temp_dir().join(format!("tide-settle-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (me, to) = (d.join("me.exe"), d.join("tide.exe"));
