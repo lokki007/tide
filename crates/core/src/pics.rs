@@ -1,5 +1,6 @@
 //! What a picture file says about itself, turning one without touching its pixels,
 //! and the steps of moving ones. All of it is read by this file alone, from files that strangers made.
+use crate::cal::{days, long};
 use crate::dir;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -467,13 +468,8 @@ fn clock(t: &str) -> Option<u32> {
     if b.len() < 19 { return None; }
     let n = |a: usize, z: usize| b[a..z].iter().try_fold(0i64, |v, c| c.is_ascii_digit().then(|| v * 10 + (c - b'0') as i64));
     let (y, m, d, h, i, s) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
-    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    let long = match m { 2 => 28 + leap as i64, 4 | 6 | 9 | 11 => 30, 1..=12 => 31, _ => return None };
-    if !(1970..2106).contains(&y) || !(1..=long).contains(&d) || h > 23 || i > 59 || s > 60 { return None; }
-    // Years that begin in March, so that the odd day comes last.
-    let (y, m) = if m < 3 { (y - 1, m + 9) } else { (y, m - 3) };
-    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d - 1 - 719_468;
-    u32::try_from(days * 86_400 + h * 3600 + i * 60 + s).ok()
+    if !(1970..2106).contains(&y) || !(1..=12).contains(&m) || !(1..=long(y, m as u32) as i64).contains(&d) || h > 23 || i > 59 || s > 60 { return None; }
+    u32::try_from(days(y, m as u32, d as u32) * 86_400 + h * 3600 + i * 60 + s).ok()
 }
 
 // Turning.

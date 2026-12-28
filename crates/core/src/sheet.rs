@@ -3,7 +3,7 @@
 //!
 //! Both kinds are zips with XML in them, made by strangers. The XML is read once from front to back by a small reader of
 //! its own, which knows no definitions and so can't be made to grow. All of it belongs on a worker: a large file takes a second or two.
-use crate::pack::{day, Pack};
+use crate::{cal::ymd, pack::Pack};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -237,7 +237,7 @@ fn said(v: &str, how: Show, mac: bool) -> String {
     let date = || {
         // It believes that 1900 had a 29th of February, so the days before are one off.
         let d = if mac { d + 1462 } else if d < 60 { d + 1 } else { d };
-        let (y, m, d) = day(d - 25_569);
+        let (y, m, d) = ymd(d - 25_569);
         format!("{y:04}-{m:02}-{d:02}")
     };
     match how { Show::Date => date(), Show::Both => format!("{} {}", date(), clock(s)), Show::Long => clock(secs), _ => clock(s) }

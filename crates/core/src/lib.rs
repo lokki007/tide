@@ -1,5 +1,6 @@
 //! Everything about files that has nothing to do with drawing.
 pub mod ask;
+pub mod cal;
 pub mod clear;
 pub mod code;
 pub mod dir;

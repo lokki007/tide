@@ -7,6 +7,7 @@ use crate::look::Seen;
 use crate::prefs::{has, Field, Sheet, Theme, View};
 use crate::shell;
 use crate::work::Place;
+use tide_core::cal::{ymd, MONTHS};
 use tide_core::dir::{size_words, Item, Sort};
 use tide_core::kind::{Group, Kind};
 use std::path::{Path, PathBuf};
@@ -1037,7 +1038,6 @@ pub fn bar_height(a: &App) -> f32 {
 pub struct Clock { mid: u32, shift: i64 }
 #[derive(Clone, Copy, PartialEq)]
 enum Day { Span(&'static str), Day(i64), Month(i64, u32) }
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 impl Clock {
     fn now() -> Clock {
         let mid = crate::work::midnight();
@@ -1049,7 +1049,7 @@ impl Clock {
     fn local(&self, t: u32) -> i64 { t as i64 + self.shift }
     fn day(&self, t: u32) -> Day {
         let (d, today) = (self.local(t).div_euclid(86_400), self.local(self.mid + 60).div_euclid(86_400));
-        if today - d < 7 { Day::Day(d) } else { let (y, m, _) = civil(d); Day::Month(y, m) }
+        if today - d < 7 { Day::Day(d) } else { let (y, m, _) = ymd(d); Day::Month(y, m) }
     }
     fn said(&self, d: Day) -> String {
         let today = self.local(self.mid + 60).div_euclid(86_400);
@@ -1058,7 +1058,7 @@ impl Clock {
             Day::Day(d) if d >= today => "Today".into(),
             Day::Day(d) if d == today - 1 => "Yesterday".into(),
             Day::Day(d) => ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][d.rem_euclid(7) as usize].into(),
-            Day::Month(y, m) => { let n = MONTHS[m as usize - 1]; if y == civil(today).0 { n.into() } else { format!("{} {y}", month(m as usize)) } }
+            Day::Month(y, m) => { let n = MONTHS[m as usize - 1]; if y == ymd(today).0 { n.into() } else { format!("{} {y}", month(m as usize)) } }
         }
     }
     fn time(&self, t: u32) -> String {
@@ -1083,17 +1083,6 @@ fn stamp(t: u32) -> (u16, u16, u16, u16, u16) {
     let (mut u, mut l) = (SYSTEMTIME::default(), SYSTEMTIME::default());
     unsafe { let _ = FileTimeToSystemTime(&FILETIME { dwLowDateTime: n as u32, dwHighDateTime: (n >> 32) as u32 }, &mut u); let _ = SystemTimeToTzSpecificLocalTime(None, &u, &mut l); }
     (l.wYear, l.wMonth.clamp(1, 12), l.wDay, l.wHour, l.wMinute)
-}
-/// Days since 1970 as year, month and day.
-fn civil(d: i64) -> (i64, u32, u32) {
-    let z = d + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + (m <= 2) as i64, m, (doy - (153 * mp + 2) / 5 + 1) as u32)
 }
 fn cell(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect) {
     let sel = a.sel.contains(&i);

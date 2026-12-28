@@ -1,4 +1,5 @@
 //! New names for many files at once, worked out before anything is touched.
+use crate::cal::{ymd, MONTHS};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -92,8 +93,7 @@ fn signs(with: &str) -> Vec<Sign> {
 /// `t`: seconds since 1970 by the clock on the wall. `form`: yyyy yy, mmmm (March) mmm (Mar) mm, dd, hh, mi, ss.
 /// `mm` right after `hh` and one more sign means minutes, as people write it.
 pub fn dated(t: u32, form: &str) -> String {
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    let (y, m, d) = civil((t / 86_400) as i64);
+    let (y, m, d) = ymd((t / 86_400) as i64);
     let (h, mi, s) = (t / 3600 % 24, t / 60 % 60, t % 60);
     let mut out = String::new();
     let mut rest = form;
@@ -110,16 +110,6 @@ pub fn dated(t: u32, form: &str) -> String {
         rest = &rest[n..];
     }
     out
-}
-/// Year, month and day of a number of days since 1970.
-fn civil(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (d, m) = ((doy - (153 * mp + 2) / 5 + 1) as u32, if mp < 10 { mp + 3 } else { mp - 9 } as u32);
-    (yoe + era * 400 + (m <= 2) as i64, m, d)
 }
 /// What the clock on the wall showed at that moment, summer time of that day included. Fast.
 pub fn local(t: u32) -> u32 {

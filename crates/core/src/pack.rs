@@ -8,6 +8,7 @@
 //! bz2, xz and zst it only takes the packing off. It never writes a file itself, so there is one way to the disk for all of them.
 //!
 //! Everything here reads or writes files and belongs on a worker, apart from `opens`, `entries` and `safe`.
+use crate::cal::{days, ymd};
 use crate::dir;
 use miniz_oxide::deflate::core::{compress, create_comp_flags_from_zip_params, CompressorOxide, TDEFLFlush, TDEFLStatus};
 use miniz_oxide::inflate::stream::{inflate, InflateState};
@@ -490,30 +491,13 @@ const CP437: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£�
 
 // ---- Dates
 
-/// The day, counted from 1970, as year, month and day.
-pub(crate) fn day(n: i64) -> (i64, u32, u32) {
-    let z = n + 719_468;
-    let era = z.div_euclid(146_097);
-    let d = z.rem_euclid(146_097);
-    let y = (d - d / 1460 + d / 36_524 - d / 146_096) / 365;
-    let doy = d - (365 * y + y / 4 - y / 100);
-    let m = (5 * doy + 2) / 153;
-    (y + era * 400 + (m >= 10) as i64, (if m < 10 { m + 3 } else { m - 9 }) as u32, (doy - (153 * m + 2) / 5 + 1) as u32)
-}
-fn days(y: i64, m: i64, d: i64) -> i64 {
-    let y = y - (m <= 2) as i64;
-    let era = y.div_euclid(400);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let yoe = y.rem_euclid(400);
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
-}
 use windows_sys::Win32::Foundation::SYSTEMTIME;
 fn civil(t: i64) -> SYSTEMTIME {
-    let (y, m, d) = day(t.div_euclid(86_400));
+    let (y, m, d) = ymd(t.div_euclid(86_400));
     let s = t.rem_euclid(86_400);
     SYSTEMTIME { wYear: y as u16, wMonth: m as u16, wDayOfWeek: 0, wDay: d as u16, wHour: (s / 3600) as u16, wMinute: (s / 60 % 60) as u16, wSecond: (s % 60) as u16, wMilliseconds: 0 }
 }
-fn unix(s: &SYSTEMTIME) -> u32 { (days(s.wYear as i64, s.wMonth as i64, s.wDay as i64) * 86_400 + s.wHour as i64 * 3600 + s.wMinute as i64 * 60 + s.wSecond as i64).clamp(0, u32::MAX as i64) as u32 }
+fn unix(s: &SYSTEMTIME) -> u32 { (days(s.wYear as i64, s.wMonth as u32, s.wDay as u32) * 86_400 + s.wHour as i64 * 3600 + s.wMinute as i64 * 60 + s.wSecond as i64).clamp(0, u32::MAX as i64) as u32 }
 /// The date and time in a zip: the clock on the wall where it was made, in steps of two seconds.
 fn dos(d: u32, t: u32) -> u32 {
     let s = SYSTEMTIME { wYear: (1980 + (d >> 9)) as u16, wMonth: (d >> 5 & 15) as u16, wDayOfWeek: 0, wDay: (d & 31) as u16, wHour: (t >> 11) as u16, wMinute: (t >> 5 & 63) as u16, wSecond: (t & 31) as u16 * 2, wMilliseconds: 0 };

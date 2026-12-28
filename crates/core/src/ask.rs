@@ -2,6 +2,7 @@
 //!
 //! Some words may be meant two ways: "march" is a month and a name. Those give a second reading in `also`, so
 //! that understanding a word never hides the files that are called that.
+use crate::cal::{days, ymd, MONTHS};
 use crate::kind::{Group, Kind};
 use std::path::PathBuf;
 
@@ -142,22 +143,11 @@ fn size(w: &[String]) -> Option<(u64, u64, String, usize)> {
     Some(if more { (if same { b } else { b.saturating_add(1) }, u64::MAX, format!("{} {}", if same { "at least" } else { "over" }, m.said()), i + m.used) } else { (0, if same { b } else { b.saturating_sub(1) }, format!("{} {}", if same { "at most" } else { "under" }, m.said()), i + m.used) })
 }
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /// The month, and whether the word says so by itself. "may" and "dec" need a year or an "in" beside them.
 fn month(s: &str) -> Option<(u32, bool)> {
     if let Some(i) = MONTHS.iter().position(|m| m.eq_ignore_ascii_case(s)) { return Some((i as u32 + 1, i != 4)); }
     let s = if s == "sept" { "sep" } else { s };
     MONTHS.iter().position(|m| s.len() == 3 && m[..3].eq_ignore_ascii_case(s)).map(|i| (i as u32 + 1, false))
-}
-fn leap(y: i64) -> bool { y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) }
-fn long(y: i64, m: u32) -> i64 { match m { 2 => 28 + leap(y) as i64, 4 | 6 | 9 | 11 => 30, _ => 31 } }
-/// Days from 1970 to this one. Years before that are never asked for.
-fn day(y: i64, m: u32, d: i64) -> i64 { (1970..y).map(|y| 365 + leap(y) as i64).sum::<i64>() + (1..m).map(|m| long(y, m)).sum::<i64>() + d - 1 }
-fn date(mut days: i64) -> (i64, u32, i64) {
-    let (mut y, mut m) = (1970, 1);
-    while days >= 365 + leap(y) as i64 { days -= 365 + leap(y) as i64; y += 1; }
-    while days >= long(y, m) { days -= long(y, m); m += 1; }
-    (y, m, days + 1)
 }
 /// What this PC's clock calls midnight on that day. Summer time makes it differ from today's by an hour.
 fn windows(y: i64, m: u32, d: i64) -> Option<u32> {
@@ -166,7 +156,7 @@ fn windows(y: i64, m: u32, d: i64) -> Option<u32> {
     let mut u = l;
     (l.wYear, l.wMonth, l.wDay) = (y as u16, m as u16, d as u16);
     if unsafe { TzSpecificLocalTimeToSystemTimeEx(std::ptr::null(), &l, &mut u) } == 0 || u.wYear < 1970 || !(1..=12).contains(&u.wMonth) { return None; }
-    u32::try_from(day(u.wYear as i64, u.wMonth as u32, u.wDay as i64) * DAY as i64 + u.wHour as i64 * 3600 + u.wMinute as i64 * 60).ok()
+    u32::try_from(days(u.wYear as i64, u.wMonth as u32, u.wDay as u32) * DAY as i64 + u.wHour as i64 * 3600 + u.wMinute as i64 * 60).ok()
 }
 /// Where days begin here.
 struct Clock<'a> { today: (i64, u32, i64), ahead: i64, zone: Option<&'a dyn Fn(i64, u32, i64) -> Option<u32>> }
@@ -176,14 +166,15 @@ impl<'a> Clock<'a> {
         let r = (midnight % DAY) as i64;
         let ahead = if r <= 36_000 { -r } else { DAY as i64 - r };
         // The middle of the day, so that an hour of summer time more or less does not matter.
-        let today = date((midnight as i64 + ahead + DAY as i64 / 2) / DAY as i64);
+        let (y, m, d) = ymd((midnight as i64 + ahead + DAY as i64 / 2) / DAY as i64);
+        let today = (y, m, d as i64);
         // Only believed when it agrees about today.
         let same = zone(today.0, today.1, today.2).is_some_and(|z| z.abs_diff(midnight) <= 3600);
         Clock { today, ahead, zone: same.then_some(zone) }
     }
     fn begins(&self, y: i64, m: u32) -> u32 {
         let (y, m) = if m > 12 { (y + 1, 1) } else { (y, m) };
-        self.zone.and_then(|z| z(y, m, 1)).unwrap_or_else(|| (day(y, m, 1) * DAY as i64 - self.ahead).clamp(0, u32::MAX as i64) as u32)
+        self.zone.and_then(|z| z(y, m, 1)).unwrap_or_else(|| (days(y, m, 1) * DAY as i64 - self.ahead).clamp(0, u32::MAX as i64) as u32)
     }
     /// A month, a year, or both, at `i`: from, until, how it is said, and how many words that took.
     fn when(&self, w: &[String], i: usize) -> Option<(u32, u32, String, usize)> {
