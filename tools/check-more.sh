@@ -137,7 +137,7 @@ hands() { part hands
     T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Beta.md" "key 0D" "done" >/dev/null; is "another ending is asked about first" "$ALL"
     T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Beta.md" "key 0D" "key 0D" "done" >/dev/null; is "and done when that is confirmed" "a/Alpha.txt a/Beta.md a/Bravo.txt a/Zebra.txt a/sub/in.txt "; mv "$D/a/Beta.md" "$D/a/Beta.txt"
     T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Alpha.txt" "click 700,600" "done" >/dev/null; is "a click beside a name that is taken replaces nothing" "$ALL"
-    O=$(T "${IN[@]}" "hot Go(Bin" "hot Drag"); XY() { sed -n "s/^hot $1.* \([0-9]*,[0-9]*\)\$/\1/p" <<<"$O" | tail -1; }; B=$(XY "Go(Bin"); G=$(XY "Drag"); O=$(T "${IN[@]}" "view 1" "wait 100" "pick Alpha.txt" "land $B" "land $G" "land 1200,300" "land 500,600"); says "the Recycle Bin takes what is dropped on it" 'lands Some("tide:bin")' "$(sed -n 1p <<<"$O")"; [ "$(sed -n 2,3p <<<"$O" | grep -c None)" = 2 ] && ok "beside the files nothing can be dropped" || bad "drops beside" "$O"; says "among them it can" "hands" "$(sed -n 4p <<<"$O")"
+    O=$(T "${IN[@]}" "hot Go(Bin"); XY() { sed -n "s/^hot $1.* \([0-9]*,[0-9]*\)\$/\1/p" <<<"$O" | tail -1; }; B=$(XY "Go(Bin"); O=$(T "${IN[@]}" "view 1" "wait 100" "pick Alpha.txt" "land $B" "land 1080,31" "land 1200,300" "land 500,600"); says "the Recycle Bin takes what is dropped on it" 'lands Some("tide:bin")' "$(sed -n 1p <<<"$O")"; [ "$(sed -n 2,3p <<<"$O" | grep -c None)" = 2 ] && ok "beside the files nothing can be dropped" || bad "drops beside" "$O"; says "among them it can" "hands" "$(sed -n 4p <<<"$O")"
 }
 # The same with a drive that is known by name: a small one, made for this.
 known() { part known
