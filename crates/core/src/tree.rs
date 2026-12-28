@@ -102,7 +102,7 @@ pub fn bundle(files: &[PathBuf], most_bytes: usize) -> (String, Vec<PathBuf>) {
     (out, not)
 }
 /// All the words of a file that is text, lies on this PC and has at most `most` bytes.
-fn whole(p: &Path, most: usize) -> Option<String> {
+pub fn whole(p: &Path, most: usize) -> Option<String> {
     use std::io::Read;
     if dir::leads_out(p) || dir::online(p) { return None; }
     // A link inside this PC may still end at a folder or at something that is no file at all.

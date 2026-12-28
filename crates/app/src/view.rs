@@ -399,7 +399,6 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     // These come up once there is something in them.
     let (stars, tags) = if v.marks { let m = a.work.marks.lock().unwrap(); (!m.with(|m| m.star).is_empty(), m.tags().to_vec()) } else { (false, vec![]) };
     if stars || a.place == Place::Starred { main.push(("\u{E734}", Place::Starred)); }
-    if a.place == Place::Bin { main.push(("\u{E74D}", Place::Bin)); }
     let free = a.hits.is_none();
     let place = a.place.clone();
     let here = |p: &Place| free && place == *p;
@@ -410,6 +409,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let parts: Vec<String> = a.prefs.parts.split(',').map(String::from).collect();
     for (n, part) in parts.iter().enumerate() { match part.as_str() {
         "colls" => for c in &a.prefs.colls { let p = Place::Coll(c.id.clone()); lines.push(Line::Row { glyph: crate::colls::ICONS[c.icon % crate::colls::ICONS.len()].into(), name: a.title(&p), own: true, here: here(&p), act: Act::Go(p), deep: 0, colour: None, pin: None, tip: String::new() }) },
+        "bin" => lines.push(Line::Row { glyph: "\u{E74D}".into(), name: "Recycle Bin".into(), own: false, here: here(&Place::Bin), act: Act::Go(Place::Bin), deep: 0, colour: None, pin: None, tip: String::new() }),
         "recent" => {
             let v = a.recent_now(5);
             if !v.is_empty() {

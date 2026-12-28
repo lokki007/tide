@@ -167,6 +167,8 @@ fn named(b: &[u8], f: &mut dyn FnMut(&str)) {
             if c == b'\\' && !matches!(b.get(k + 1), Some(b'\\')) { break; }
             if c < b' ' || matches!(c, b'"' | b'<' | b'>' | b'|' | b'*' | b'?') { break; }
             if matches!(c, b' ' | b')' | b'\'' | b'`' | b',' | b':' | b';' | b']') && s.len() > 4 { if let Ok(t) = std::str::from_utf8(&s) { f(&t.to_lowercase()) } }
+            // After the drive no name can hold one: something else begins here.
+            if c == b':' { break; }
             if slash { if s.last() != Some(&b'\\') { s.push(b'\\') } } else { s.push(c) }
             k += if c == b'\\' { 2 } else { 1 };
         }

@@ -104,7 +104,7 @@ pub struct Read {
     pub key: (PathBuf, u32, u32, bool, u32), pub paras: Vec<Para>, rich: HashMap<usize, Rich>, tall: f32,
     pub sel: Option<(At, At)>, pub find: Option<Edit>, found: Vec<(usize, u32, u32)>, pub at: usize, asked: String,
     pub y: Spring, pub room: f32, pub x: f32, wide: f32,
-    pub cell: Option<(usize, usize)>, cols: Vec<f32>,
+    pub cell: Option<(usize, usize)>, cols: Vec<f32>, nums: Vec<bool>,
     /// The folder inside an archive, and what is chosen there.
     pub inner: String, pub picked: BTreeSet<usize>,
     pub page: u32, pages: HashMap<u32, (u32, ID2D1Bitmap1)>, asks: Option<(u32, u32)>, turn: f32,
@@ -194,7 +194,7 @@ fn noted(g: &Gfx, b: &[Block], k: f32, wide: f32, th: &Theme, col: &[Col; 8], ri
         match b {
             Block::Head(l, r) => { let (text, inks, links) = runs(r, true); let s = [1.75, 1.45, 1.22, 1.08, 1.0, 0.95][(*l as usize - 1).min(5)]; put(Para { text, inks, links, k: k * s, ..Default::default() }, 20.0 * first, &mut y); if *l < 3 { put(Para { rule: true, ..Default::default() }, 5.0, &mut y); } }
             Block::Para(r) => { let (text, inks, links) = runs(r, false); put(Para { text, inks, links, k, ..Default::default() }, 11.0 * first, &mut y) }
-            Block::Item { depth, mark, runs: r } => { let (text, inks, links) = runs(r, false); let sign = match mark { Mark::Dot => "\u{2022}".into(), Mark::Number(n) => format!("{n}."), Mark::Box(on) => if *on { "\u{2611}" } else { "\u{2610}" }.into(), Mark::On => String::new() }; put(Para { text, inks, links, k, x: (26.0 + *depth as f32 * 22.0) * k, sign: Some(sign), ..Default::default() }, 5.0 * first, &mut y) }
+            Block::Item { depth, mark, runs: r } => { let (text, inks, links) = runs(r, false); let sign = match mark { Mark::Dot => "\u{2022}".into(), Mark::Number(n) => format!("{n}."), Mark::Box(on) => if *on { "\u{2713}" } else { "\u{25CB}" }.into(), Mark::On => String::new() }; put(Para { text, inks, links, k, x: (26.0 + *depth as f32 * 22.0) * k, sign: Some(sign), ..Default::default() }, 5.0 * first, &mut y) }
             Block::Quote(d, r) => { let (text, inks, links) = runs(r, false); put(Para { text, inks, links, k, x: 16.0 * *d as f32 * k, bar: *d, ..Default::default() }, 9.0 * first, &mut y) }
             Block::Code(w, lines) => { let (lang, mut s) = (code::tongue(w), Default::default()); y += 10.0 * k; for l in lines.iter().take(4000) { let (v, n) = code::colour(lang, l, s); s = n; let mut at = 0; let ink = v.into_iter().map(|(len, w)| { let i = Ink { from: units(&l[..at]), len: units(&l[at..at + len]), col: Some(col[w as usize]), ..Default::default() }; at += len; i }).collect(); put(Para { text: l.clone(), inks: ink, font: Some(Font::Mono), k, x: 12.0 * k, back: true, ..Default::default() }, 0.0, &mut y); } y += 8.0 * k; }
             Block::Table { rows, .. } => {
@@ -611,7 +611,11 @@ fn grid(a: &mut App, v: &mut V, t: &Table, area: Rect) {
     let g = v.g;
     g.fill(area, 12.0, v.well);
     if a.read.cols.is_empty() || a.read.key.0 != a.read_of.clone().unwrap_or_default() {
-        a.read.cols = table::widths(t, 300).into_iter().map(|n| (n as f32 * 7.4 + 24.0).clamp(46.0, 340.0)).collect();
+        let heads: Vec<f32> = t.rows.first().into_iter().flatten().map(|h| g.width(h.lines().next().unwrap_or(""), Font::Strong) + 22.0).collect();
+        a.read.cols = table::widths(t, 300).into_iter().enumerate().map(|(i, n)| (n as f32 * 7.4 + 24.0).max(heads.get(i).copied().unwrap_or(0.0)).clamp(46.0, 340.0)).collect();
+        // A column stands to the right when what is in it are amounts; its heading goes along.
+        let amount = |s: &str| { let s = s.trim_start_matches(['-', '+', '$', '\u{20ac}', '\u{a3}']).trim(); s.starts_with(|c: char| c.is_ascii_digit()) && !s.chars().any(|c| matches!(c, '-' | '/' | ':') || c.is_alphabetic() && c != 'e' && c != 'E') };
+        a.read.nums = (0..a.read.cols.len()).map(|c| { let v: Vec<&String> = t.rows.iter().skip(1).take(200).filter_map(|r| r.get(c)).filter(|s| !s.is_empty()).collect(); !v.is_empty() && v.iter().filter(|s| amount(s)).count() * 10 >= v.len() * 8 }).collect();
         a.read.key.0 = a.read_of.clone().unwrap_or_default();
     }
     let foot = if t.sheets.len() > 1 { 40.0 } else { 0.0 };
@@ -634,7 +638,7 @@ fn grid(a: &mut App, v: &mut V, t: &Table, area: Rect) {
             if x + w > area.x + nw {
                 let b = rect(x, y, *w, LINE);
                 let text = r.get(c).map(|s| s.lines().next().unwrap_or("")).unwrap_or("");
-                let num = !head && !text.is_empty() && text.trim_start_matches(['-', '+', '$', '€', '£']).starts_with(|c: char| c.is_ascii_digit()) && text.chars().filter(|c| c.is_alphabetic()).count() < 2;
+                let num = a.read.nums.get(c).copied().unwrap_or(false);
                 if a.read.cell == Some((n, c)) { g.fill(b, 5.0, v.acc.a(0.22)); g.line(b, 5.0, v.acc); }
                 g.text(text, if head { Font::Strong } else { Font::Small }, b.pad(9.0, 0.0), if num { Side::Right } else { Side::Left }, if head { v.t } else { v.t.a(0.88) });
                 v.on(b.clip(&clip), Act::Peek(Peek::Cell(n, c)));

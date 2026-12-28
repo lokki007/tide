@@ -124,7 +124,7 @@ opts! {
     /// Another look by day than by night, as Windows has it.
     auto: bool = false, day: String = "paper".into(), night: String = "tint".into(), own: String = String::new(), font: String = String::new(),
     /// What stands on the first screen, and in the side bar, in this order. What is not named is hidden.
-    blocks: String = "landed,downloads,clear,shots".into(), parts: String = "colls,recent,pins,drives".into(), folded: String = String::new(),
+    blocks: String = "landed,downloads,clear,shots".into(), parts: String = "colls,pins,recent,bin,drives".into(), folded: String = "recent".into(),
     sums: bool = false, counts: bool = false, bars: bool = false, git: bool = false, binzip: bool = false,
     /// Tell when a drive has less than so many GB left; 0 is never. And the drives it was told about.
     full: f32 = 0.0, warned: String = String::new(),
@@ -134,7 +134,7 @@ opts! {
     wcame: f32 = 150.0, wend: f32 = 70.0, wtags: f32 = 120.0, wplace: f32 = 180.0,
 }
 pub const BLOCKS: [(&str, &str); 6] = [("landed", "Just landed"), ("downloads", "Downloads"), ("clear", "To clear out"), ("shots", "Screenshots"), ("agents", "Made by agents today"), ("starred", "Starred")];
-pub const PARTS: [(&str, &str); 5] = [("colls", "Collections"), ("recent", "Recent folders"), ("pins", "Pinned folders"), ("tree", "Folder tree"), ("drives", "Drives")];
+pub const PARTS: [(&str, &str); 6] = [("bin", "Recycle Bin"), ("colls", "Collections"), ("recent", "Recent folders"), ("pins", "Pinned folders"), ("tree", "Folder tree"), ("drives", "Drives")];
 pub fn has(list: &str, w: &str) -> bool { list.split(',').any(|x| x == w) }
 /// The same list with `w` in it, or without it.
 pub fn flip(list: &str, w: &str) -> String { let v: Vec<&str> = list.split(',').filter(|x| !x.is_empty()).collect(); if v.contains(&w) { v.into_iter().filter(|x| *x != w).collect::<Vec<_>>() } else { v.into_iter().chain([w]).collect() }.join(",") }
@@ -381,7 +381,7 @@ mod tests {
         let q = Prefs::read(&p.write());
         assert_eq!((q.o.clone(), &q.pins, &q.colls), (p.o.clone(), &p.pins, &p.colls));
         let r = Rule { on: true, folder: r"C:\in".into(), name: "*.pdf;a".into(), kind: Some(Kind::Pdf), bigger: Some(7), smaller: None, to: r"D:\out".into() };
-        let mut p = Prefs { skip: vec![r"C:\cache".into()], asked: vec!["over 1 GB = big".into()], moves: vec![r], binds: vec![("undo".into(), "Ctrl+U".into())], pins: vec![r"C:\a".into()], shown: vec![Shown { at: [-5, 1, 900, 700], view: View::Wall, path: r"C:\a|b".into() }], ..Default::default() };
+        let mut p = Prefs { skip: vec![r"C:\cache".into()], asked: vec!["over 1 GB = big".into()], moves: vec![r], binds: vec![("undo".into(), "Ctrl+U".into())], pins: vec![r"C:\a".into()], shown: vec![Shown { at: [-5, 1, 900, 700], view: View::Wall, max: true, path: r"C:\a|b".into() }], ..Default::default() };
         p.colls = vec![Coll { ask: "pdf last week".into(), ..Coll::new("own2".into(), "Found", 1) }];
         p.label.insert(r"C:\a".into(), "Mine".into());
         p.group.insert(r"C:\a".into(), "Work".into());

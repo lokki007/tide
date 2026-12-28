@@ -412,7 +412,7 @@ impl App {
     }
     pub fn copy_inside(&mut self, v: Vec<PathBuf>) {
         let n = v.len();
-        self.work.later(move |_| if v.len() == 1 { let one = tide_core::tree::bundle(&v, 8 << 20); if one.1.is_empty() { (std::fs::read(dir::exact(&v[0])).map(|b| table::words(&b).trim_start_matches('\u{feff}').to_string()).unwrap_or(one.0), one.1) } else { one } } else { tide_core::tree::bundle(&v, 8 << 20) }, move |a, (t, not)| {
+        self.work.later(move |_| if v.len() == 1 { let one = tide_core::tree::bundle(&v, 8 << 20); if one.1.is_empty() { (tide_core::tree::whole(&v[0], 8 << 20).map(|t| t.trim_start_matches('\u{feff}').to_string()).unwrap_or(one.0), one.1) } else { one } } else { tide_core::tree::bundle(&v, 8 << 20) }, move |a, (t, not)| {
             if t.trim().is_empty() { return a.say("There is no text in there to copy", false); }
             let words = t.len() / 4;
             let mut s = if n == 1 { "What is in the file is copied".to_string() } else { format!("What is in {} files is copied, each under its path", n - not.len()) };
@@ -510,9 +510,9 @@ impl App {
         self.work.later(move |_| {
             let read = |p: &Path| -> Result<Vec<String>, String> {
                 if dir::online(p) { return Err(format!("{} is not on this PC", file_name(p))); }
-                let b = std::fs::read(dir::exact(p)).map_err(|e| shell::words(&e))?;
-                if b.len() > 8 << 20 || !table::texty(&b) { return Err(format!("{} is not a text file, or it is too large", file_name(p))); }
-                Ok(table::words(&b).trim_start_matches('\u{feff}').lines().map(|l| l.replace('\t', "    ")).collect())
+                // Looked at before it is read: how large it is, and that no link in the way leads to another computer.
+                let Some(t) = tide_core::tree::whole(p, 8 << 20) else { return Err(format!("{} is not a text file, or it is too large", file_name(p))) };
+                Ok(t.trim_start_matches('\u{feff}').lines().map(|l| l.replace('\t', "    ")).collect())
             };
             let (a, b) = (read(&files[0])?, read(&files[1])?);
             let rows = diff::diff(&a, &b);

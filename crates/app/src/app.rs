@@ -1010,7 +1010,9 @@ impl App {
         } else if let (false, Some((p, _))) = (l.contains(':') || l.starts_with(['\\', '/', '#']), &self.look) {
             // To a file beside it.
             let t = l.split(['#', '?']).next().unwrap_or("").replace("%20", " ").replace('/', "\\");
-            let to = p.parent().and_then(|d| std::path::absolute(d.join(t)).ok());
+            // A document may come from anybody. Where a link of it goes is looked at from the drive down before anything is asked
+            // for there, so that it can't send this PC to another computer.
+            let to = p.parent().and_then(|d| dir::within(d, Path::new(&t)).filter(|_| !t.contains("..")).or_else(|| std::path::absolute(d.join(&t)).ok().filter(|t| !dir::strays(t) && !dir::leads_out(t))));
             match to.filter(|t| dir::here(t)) { Some(t) => self.reach(t), None => self.say("There is no such file beside this one", false) }
         } else { self.say("Only links to web pages and to files beside this one are followed", false) }
     }

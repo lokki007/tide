@@ -13,6 +13,12 @@ pub fn text(p: &Path) -> Result<String, String> {
     match std::fs::metadata(p) { Ok(m) if m.is_file() && m.len() <= MOST => {} Ok(_) => return Err("This is not a file from Tide".into()), Err(e) => return Err(crate::shell::words(&e)) }
     std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| crate::shell::words(&e))
 }
+/// A plain path that begins with a drive letter. All the other ways to write one can name another computer.
+fn on_drive(p: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let mut c = p.components();
+    matches!(c.next(), Some(Component::Prefix(d)) if matches!(d.kind(), Prefix::Disk(_))) && c.next() == Some(Component::RootDir) && c.all(|c| matches!(c, Component::Normal(_)))
+}
 /// Everything that was chosen, and nothing of what was done: no search, no folder that was only opened.
 pub fn backup(p: &Prefs) -> String {
     let mut q = p.clone();
@@ -35,7 +41,7 @@ pub fn compare(now: &Prefs, t: &str) -> Result<(Prefs, Vec<(String, String)>), S
     // and a folder on another computer would be asked for at once, which tells that computer who asks.
     for r in &mut p.moves { if !now.moves.contains(r) { r.on = false; } }
     let ours: Vec<PathBuf> = now.pins.iter().chain(&now.skip).cloned().chain(now.colls.iter().flat_map(|c| c.paths())).chain(now.moves.iter().flat_map(|r| [r.folder.clone(), r.to.clone()])).collect();
-    let fine = |d: &PathBuf| { let s = d.to_string_lossy().replace('/', "\\"); !s.starts_with("\\\\") || ours.contains(d) };
+    let fine = |d: &PathBuf| on_drive(d) || ours.contains(d);
     p.pins.retain(fine);
     p.skip.retain(fine);
     p.moves.retain(|r| fine(&r.folder) && fine(&r.to));
@@ -161,7 +167,7 @@ mod tests {
     #[test]
     fn a_strange_file_changes_nothing() {
         assert!(compare(&full(), "look=black").is_err() && compare(&full(), "").is_err());
-        let (q, _) = compare(&full(), &format!("{HEAD}\npin=\\\\evil\\share\npin=//evil/share\npin=D:\\x\nzoom=99999\nlook=<b>\n")).unwrap();
+        let (q, _) = compare(&full(), &format!("{HEAD}\npin=\\\\evil\\share\npin=//evil/share\npin=\\??\\UNC\\evil\\share\npin=\\\\?\\UNC\\evil\\s\npin=\\\\.\\pipe\\x\npin=\\x\npin=C:x\npin=C:\\a\\..\\b\npin=D:\\x\nzoom=99999\nlook=<b>\n")).unwrap();
         assert_eq!(q.pins, vec![PathBuf::from(r"D:\x")]);
         assert!(q.zoom == 200.0 && q.look == "tint");
     }
