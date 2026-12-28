@@ -472,6 +472,30 @@ def _(t):
     o = t.run("wait 200", f"right {p[0]}", "wait 60", "panel", f"right {p[1]}", "panel"); r = rows(o)
     t.ok("a pinned folder", len(r) == 2 and all(x in r[0] for x in ("Unpin from the side", "Another name here", "Open in >")) and "Delete" not in r[0] and "Cut" not in r[0], r); t.ok("the Recycle Bin", "Empty the Recycle Bin" in r[-1], r)
     os.makedirs(t.at("s"), exist_ok=True); t.run("wait 200", f"right {p[0]}", "choose Unpin from the side", "wait 100"); t.ok("Unpin", "pin=" not in open(os.path.join(t.store, "tide.txt"), encoding="utf8").read().replace("spin=", ""))
+# Bugs that testers found once.
+@f(111)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); o = t.go("pick a.txt", "key 71", "key ctrl+41", "type b.txt", "key 0D", "wait 60", "say x", "type 2.txt", "key 0D", "done", "say x")
+    t.has("a name that is taken is said", o, "Something with that name is already there"); t.ok("and what was typed can be changed", "b.txt2.txt" in t.there() and "a.txt" not in t.there(), (t.there(), o))
+    o = t.go("pick b.txt", "key 71", "key ctrl+41", "type b.txt2.txt", "key 09", "wait 60", "say x", "type 3", "key 0D", "done", "say x"); t.ok("Tab does not leave it either", "b.txt2.txt3" in t.there(), (t.there(), o))
+    o = t.go("pick b.txt2.txt", "key 71", "key ctrl+41", "type end.txt.", "key 0D", "done", "say x"); t.has("a dot at the end is not dropped in silence", o, "because Windows can't keep a dot at the end"); t.ok("without it", "end.txt" in t.there(), t.there())
+@f(112)
+def _(t):
+    t.put("a.txt"); t.put("c.txt")
+    def meanwhile():
+        for _ in range(300):
+            if os.path.exists(t.at("d.txt")): t.put("a.txt", "somebody else"); return
+            time.sleep(0.02)
+    w = threading.Thread(target=meanwhile); w.start()
+    o = t.go("pick a.txt", "key 71", "key ctrl+41", "type b.txt", "key 0D", "done", "wait 200", "pick c.txt", "key 71", "key ctrl+41", "type d.txt", "key 0D", "done", "wait 900", "key ctrl+alt+5A", "wait 100", "key 28", "key 0D", "wait 60", "panel", "key 0D", "done", "done", "wait 300", "say x", "undo"); w.join()
+    t.has("one is one", o, "One newer thing is undone first"); t.ok("the way back stays when it could not be gone", "Renamed a.txt to b.txt" in o[o.rfind("undo ["):] and t.there() == ["a.txt", "b.txt", "c.txt"], (t.there(), o))
+@f(113)
+def _(t):
+    t.put("Köln/Straße.txt"); t.put("Köln/other.txt"); o = t.run("type koln strasse", "wait 500", "names", live=True); t.ok("found without the marks", names(o) == ["Straße.txt"], o)
+    o = t.run("type inside:", "wait 900", "names", live=True); t.ok("no word, nothing found", names(o) == [], o)
+@f(114)
+def _(t):
+    o = t.run("go C:\\", "wait 350", "run skip", "wait 60", "panel", "key 1B", "wait 60", "save", "say x"); t.has("a whole drive is asked about", o, "Leave all of C: out of the search?"); t.ok("and stays", "skip=" not in open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(), o)
 def one(n):
     t = T(n)
     try: LIST[n](t)
