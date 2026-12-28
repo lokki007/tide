@@ -1380,45 +1380,42 @@ pub fn menu_message(msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
     Some(r)
 }
 #[derive(Debug, PartialEq)]
-pub enum Chosen { Nothing, Ours(usize), Copy, Cut, Paste, Delete, Rename, Theirs }
-/// The full Windows menu with our own lines on top. Lines for things Tide does itself come back to it,
-/// so that they can be undone; the rest are carried out here.
-///
-/// Each line of ours has the number of the part of `subs` it lies in; 0 is the menu itself. An empty one is a line between.
-pub fn menu(paths: &[PathBuf], background: Option<&Path>, ours: &[(String, usize)], subs: &[String], hwnd: HWND, at: POINT) -> Result<Chosen> {
+pub enum Chosen { Nothing, Copy, Cut, Paste, Delete, Rename, Theirs }
+/// The full menu of Windows, with what other programs put into it. What Tide does itself, so that it can be undone,
+/// comes back to it; the rest is carried out here.
+pub fn menu(paths: &[PathBuf], background: Option<&Path>, hwnd: HWND, at: POINT) -> Result<Chosen> {
     unsafe {
-        let m: Option<IContextMenu> = match background {
-            Some(d) => (|| { let f: IShellFolder = item(d)?.BindToHandler(None, &BHID_SFObject)?; f.CreateViewObject(hwnd) })().ok(),
-            None => many(paths).and_then(|a| a.BindToHandler(None, &BHID_SFUIObject)).ok(),
+        let m: IContextMenu = match background {
+            Some(d) => { let f: IShellFolder = item(d)?.BindToHandler(None, &BHID_SFObject)?; f.CreateViewObject(hwnd)? }
+            None => many(paths)?.BindToHandler(None, &BHID_SFUIObject)?,
         };
         let h = CreatePopupMenu()?;
-        if let Some(m) = &m { let _ = m.QueryContextMenu(h, 0, 1, 0x6fff, CMF_NORMAL | if windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 { CMF_EXTENDEDVERBS } else { 0 }); }
-        let (mut n, mut parts) = (0u32, vec![None; subs.len()]);
-        for (i, (t, sub)) in ours.iter().enumerate() {
-            // An ampersand in a name is no key to press.
-            let t = HSTRING::from(t.replace('&', "&&"));
-            if *sub == 0 { if t.is_empty() { InsertMenuW(h, n, MF_BYPOSITION | MF_SEPARATOR, 0, None)?; } else { InsertMenuW(h, n, MF_BYPOSITION | MF_STRING, 0x7000 + i, &t)?; } n += 1; continue; }
-            let m = match parts[sub - 1] { Some(m) => m, None => { let m = CreatePopupMenu()?; InsertMenuW(h, n, MF_BYPOSITION | MF_POPUP, m.0 as usize, &HSTRING::from(subs[sub - 1].as_str()))?; n += 1; parts[sub - 1] = Some(m); m } };
-            AppendMenuW(m, if t.is_empty() { MF_SEPARATOR } else { MF_STRING }, if t.is_empty() { 0 } else { 0x7000 + i }, &t)?;
-        }
-        if n > 0 { InsertMenuW(h, n, MF_BYPOSITION | MF_SEPARATOR, 0, None)?; }
-        MENU.with(|c| *c.borrow_mut() = m.as_ref().and_then(|m| m.cast().ok()));
+        m.QueryContextMenu(h, 0, 1, 0x7fff, CMF_NORMAL | if windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 { CMF_EXTENDEDVERBS } else { 0 }).ok()?;
+        MENU.with(|c| *c.borrow_mut() = m.cast().ok());
         let id = TrackPopupMenuEx(h, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, hwnd, None).0 as usize;
         MENU.with(|c| *c.borrow_mut() = None);
         let mut chosen = Chosen::Nothing;
-        if id >= 0x7000 { chosen = Chosen::Ours(id - 0x7000) } else if let (true, Some(m)) = (id > 0, &m) {
+        if id > 0 {
             let mut b = [0u16; 64];
             let named = m.GetCommandString(id - 1, GCS_VERBW, None, PSTR(b.as_mut_ptr() as _), 64).is_ok();
             let v = if named { String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(0)]).to_lowercase() } else { String::new() };
             chosen = match v.as_str() { "copy" => Chosen::Copy, "cut" => Chosen::Cut, "paste" => Chosen::Paste, "delete" => Chosen::Delete, "rename" => Chosen::Rename, _ => Chosen::Theirs };
-            if chosen != Chosen::Theirs { let _ = DestroyMenu(h); return Ok(chosen); }
-            let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, hwnd, lpVerb: PCSTR((id - 1) as *const u8), nShow: SW_SHOWNORMAL.0, ..Default::default() };
-            let _ = m.InvokeCommand(&i);
+            if chosen == Chosen::Theirs {
+                let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, hwnd, lpVerb: PCSTR((id - 1) as *const u8), nShow: SW_SHOWNORMAL.0, ..Default::default() };
+                let _ = m.InvokeCommand(&i);
+            }
         }
         let _ = DestroyMenu(h);
         Ok(chosen)
     }
 }
+/// The window of Windows that asks which program shall open it.
+pub fn open_with(p: &Path, hwnd: HWND) {
+    let f = HSTRING::from(p);
+    let _ = unsafe { SHOpenWithDialog(Some(hwnd), &OPENASINFO { pcszFile: PCWSTR(f.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC }) };
+}
+/// The window with everything Windows knows about them.
+pub fn properties(v: &[PathBuf]) -> Result<()> { unsafe { let d: windows::Win32::System::Com::IDataObject = many(v)?.BindToHandler(None, &BHID_DataObject)?; SHMultiFileProperties(&d, 0) } }
 pub fn clip_text(set: Option<&str>) -> Option<String> {
     use windows::Win32::System::{DataExchange::*, Memory::*};
     unsafe {

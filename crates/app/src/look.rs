@@ -221,7 +221,7 @@ impl Read {
         let p = &self.paras[i];
         Some((i, self.rich.get(&i).map_or(0, |r| r.at(x - p.x, (y - p.y).clamp(0.0, p.h - 0.5)))))
     }
-    fn span(&self) -> Option<(At, At)> { self.sel.map(|(a, b)| if a <= b { (a, b) } else { (b, a) }).filter(|(a, b)| a != b) }
+    pub fn span(&self) -> Option<(At, At)> { self.sel.map(|(a, b)| if a <= b { (a, b) } else { (b, a) }).filter(|(a, b)| a != b) }
     /// The words that are marked.
     pub fn chosen(&self) -> Option<String> {
         let (a, b) = self.span()?;

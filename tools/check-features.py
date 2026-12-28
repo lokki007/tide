@@ -250,7 +250,7 @@ def _(t):
 def _(t):
     os.makedirs(t.at("ugly_name")); t.first(f"pin={t.at('ugly_name')}\n"); o = t.run("wait 200", "hot Go(Dir"); m = re.search(r"(\d+),(\d+)\r?$", o.strip().splitlines()[0]) if "hot " in o else None
     if not m: return t.ok("the pin is there", False, o)
-    o = t.run("wait 200", f"right {m[1]},{m[2]}", "wait 100", "panel", "key 0D", "panel", "type Nice name", "key 0D", "wait 200", "hot Go(Dir"); t.has("another name", o, '"Nice name"'); t.ok("the folder keeps its own", os.path.isdir(t.at("ugly_name")))
+    o = t.run("wait 200", f"right {m[1]},{m[2]}", "wait 100", "panel", "choose Another name here", "panel", "type Nice name", "key 0D", "wait 200", "hot Go(Dir"); t.has("another name", o, '"Nice name"'); t.ok("the folder keeps its own", os.path.isdir(t.at("ugly_name")))
 @f(36)
 def _(t):
     for n in ("p1", "p2"): os.makedirs(t.at(n))
@@ -425,6 +425,53 @@ def _(t):
 for c in "CDEFGHIJKLMNOPQRSTUVWXYZ": os.path.exists(c + ":\\$Recycle.Bin")
 LETTER = next(c for c in "QRUVWNOPXYZ" if not os.path.exists(c + ":\\") and not subprocess.run(["subst", c + ":", ROOT], capture_output=True, creationflags=0x08000000).returncode)
 began = time.time()
+# ---- the menu of the right click: 101 and up ----
+def rows(o): return re.findall(r"^panel menu .*", o, re.M)
+@f(101)
+def _(t):
+    for n in ("a.txt", "b.txt", "z.zip", "pic.png", "sub/x.txt"): t.put(n, pack({"in.txt": "x"}) if n == "z.zip" else scene() if n == "pic.png" else "x")
+    o = t.go(*[x for n in ("a.txt", "z.zip", "pic.png", "sub") for x in (f"pick {n}", "menu", "panel", "key 1B")], "pick a.txt", "ctrl b.txt", "menu", "panel", "key 1B", "right 500,600", "panel"); r = rows(o)
+    if len(r) != 6: return t.ok("a menu for each", False, o)
+    has = lambda what, r, yes, no: t.ok(what, all(x in r for x in yes) and not any(x in r for x in no), r)
+    has("a file", r[0], ["Cut (Ctrl+X)", "rows: Open (Enter) | Open with", "Copy the path (", "Properties (Alt+Enter) | More from Windows"], ["Unpack", "Picture >", "Open in >", "New folder ("])
+    has("a zip", r[1], ["Unpack here"], ["Picture >"]); has("a picture", r[2], ["Picture > [Turn to the right"], ["Unpack"])
+    has("a folder", r[3], ["Open in > [New window, Terminal", "Pin to the side", "Copy the folder's layout"], ["Open with", "Copy what is in the file"])
+    has("several", r[4], ['"2 items"', "Copy the paths", "New folder with what is selected"], ["Open (", "Open with", "Copy the picture"])
+    has("the empty room", r[5], ["New folder (Ctrl+Shift+N) | New text file", "View > [List and preview *", "Order > [Name *"], ["Cut", "Delete", "Tags", " - | -"])
+    t.ok("short", all(x.count(" | ") <= 19 for x in r), [x.count(" | ") for x in r])
+@f(102)
+def _(t):
+    for n in ("a.txt", "b.txt", "c.txt"): t.put(n)
+    m = lambda n, *a: [f"pick {n}", "menu", *a, "done"]
+    t.go(*m("a.txt", "choose Duplicate")); t.ok("Duplicate", len(t.there()) == 4, t.there())
+    t.go(*m("b.txt", "choose Delete")); t.ok("Delete", "b.txt" not in t.there(), t.there())
+    t.go(*m("c.txt", "choose Rename", "type d", "key 0D")); t.ok("Rename", "d.txt" in t.there() and "c.txt" not in t.there(), t.there())
+    t.go("right 500,600", "choose New folder", "done"); t.ok("New folder", os.path.isdir(t.at("New folder")), os.listdir(t.d))
+    o = t.go("pick a.txt", "menu", "choose Star", "wait 200", "menu", "panel"); t.has("Star, and what takes it away", o, "Take the star away")
+    o = t.go("pick a.txt", "menu", "choose Properties", "menu", "choose Open with", "menu", "choose More from Windows"); t.has("what belongs to Windows is handed over", o, "after Props([", "after With(", "after Menu([")
+    o = t.go("right 500,600", "choose Full list", "wait 100", "looks", "right 300,600", "choose Largest", "right 300,600", "choose Size", "right 300,600", "panel"); t.has("a view and an order", o, "looks List", "Size *")
+@f(103)
+def _(t):
+    for n in ("a.txt", "b.txt"): t.put(n)
+    o = t.go("pick a.txt", "key 5D", "panel", "key 28", "panel", "key 26", "panel", "key 27", "panel", "key 1B", "panel"); r = rows(o)
+    t.ok("arrows", [re.search(r"Windows at (.*) open", x)[1] for x in r] == ["None", "Some((1, 0))", "Some((0, 0))", "Some((0, 1))"] and "panel none" in o, r)
+    o = t.go("pick a.txt", "key shift+79", "type m", "key 27", "panel", "key 28", "panel", "key 25", "panel"); r = rows(o)
+    t.ok("into a line with more, and back", [re.search(r"at (.*)", x)[1].strip() for x in r][-1].endswith("open None") and "at Some((2, 0))" in o or "at Some((1" in r[0], r)
+    t.go("pick b.txt", "key 5D", "key ctrl+shift+44", "done"); t.ok("a key works while the menu is open", len(t.there()) == 3, t.there())
+    o = t.go("pick a.txt", "key 5D", "wait 60", "click 20,600", "panel", "say x"); t.has("a click beside it only closes it", o, "panel none", 'sel ["a.txt"]')
+    o = t.go("right 400,167", "wait 60", "panel", "right 400,600", "panel"); r = rows(o); t.ok("a right click beside it opens the next one", len(r) == 2 and r[0] != r[1], r)
+@f(104)
+def _(t):
+    t.put("a.txt"); o = t.run(f"go {t.d}", "wait 350", "pick a.txt", "key 5D", "wait 250", "hot Panel(Entry", "wheel -9", "wait 60", "hot Panel(Entry", size="420x360@1"); v = [(int(a), int(b)) for a, b in re.findall(r"hot Panel\(Entry.*? (\d+),(\d+)\r?$", o, re.M)]
+    t.ok("a small window holds all of it", v and all(0 < x < 420 and 0 < y < 360 for x, y in v) and "More from Windows" in o, o)
+@f(105)
+def _(t):
+    t.put("s/a.txt"); t.first(f"pin={t.at('s')}\ncoll=mine\tMine\t0\t0\t0\n"); o = t.run("wait 200", "hot Go(")
+    at = lambda w: next((f"{m[1]},{m[2]}" for m in re.finditer(rf"hot Go\({w}.*? (\d+),(\d+)\r?$", o, re.M)), None); p = [at(r"Dir\("), at("Bin")]
+    if None in p: return t.ok("a pin and the Recycle Bin are there", False, o)
+    o = t.run("wait 200", f"right {p[0]}", "wait 60", "panel", f"right {p[1]}", "panel"); r = rows(o)
+    t.ok("a pinned folder", len(r) == 2 and all(x in r[0] for x in ("Unpin from the side", "Another name here", "Open in >")) and "Delete" not in r[0] and "Cut" not in r[0], r); t.ok("the Recycle Bin", "Empty the Recycle Bin" in r[-1], r)
+    os.makedirs(t.at("s"), exist_ok=True); t.run("wait 200", f"right {p[0]}", "choose Unpin from the side", "wait 100"); t.ok("Unpin", "pin=" not in open(os.path.join(t.store, "tide.txt"), encoding="utf8").read().replace("spin=", ""))
 def one(n):
     t = T(n)
     try: LIST[n](t)

@@ -76,6 +76,7 @@ impl Snap {
             let k = if matches!(h.act, Act::Setup(Some(_))) && a.setting.is_some() { "" } else { crate::view::says(&h.act).1 };
             if let (Act::Panel(On::Line(i)), Some(Panel::List(l))) = (&h.act, &a.panel) { if let Some(l) = l.line(*i) { if !l.note.is_empty() { n.name = format!("{}, {}", n.name, tr(&l.note)) } if let Some(on) = l.on { n.kind = Kind::Switch(on) } } }
             n.key = if k.is_empty() { String::new() } else { crate::cmds::key_of(&a.prefs, k) };
+            if let (Act::Panel(On::Entry(p, i)), Some(Panel::Menu(m))) = (&h.act, &a.panel) { if let Some(e) = m.entry((*p, *i)) { n.key = e.key.clone(); if matches!(e.does, crate::menu::Does::More(_)) { n.name = format!("{}, {}", n.name, tr("opens more")) } } }
             covered.push(h.r);
             s.nodes.push(n);
         }
@@ -108,6 +109,7 @@ impl Snap {
         match &a.panel {
             Some(Panel::Ask(q)) => s.news.push(format!("{} {}", tr(&q.title), tr(&q.help)).trim().into()),
             Some(Panel::List(l)) => s.news.push(tr(l.heading()).into_owned()),
+            Some(Panel::Menu(m)) => s.news.push(m.about.clone()),
             Some(Panel::Sheet(_)) => if let Some(b) = body { s.news.push(s.nodes.iter().filter(|n| n.kind == Kind::Words && b.has(n.r.x + 1.0, n.r.y + n.r.h / 2.0)).take(3).map(|n| n.name.clone()).collect::<Vec<_>>().join(". ")) },
             None => {}
         }
@@ -120,6 +122,7 @@ impl Snap {
         let edit = self.nodes.iter().rev().find(|n| matches!(n.kind, Kind::Edit(_)) && n.act.is_none()).or(self.nodes.iter().rev().find(|n| matches!(&n.kind, Kind::Edit(t) if !t.is_empty()))).map(|n| n.id);
         match &a.panel {
             Some(Panel::List(l)) => return act(&|x| *x == Act::Panel(On::Line(l.at))).or(edit),
+            Some(Panel::Menu(m)) => return m.at.and_then(|(p, i)| act(&|x| *x == Act::Panel(On::Entry(p, i)))),
             Some(Panel::Ask(q)) => return if q.edit.is_some() { edit } else { act(&|x| *x == Act::Panel(On::Go)) },
             Some(Panel::Sheet(_)) => return a.focused().and_then(|i| { let h = &a.hot[i]; self.nodes.iter().find(|n| n.r == h.r && n.act.as_ref() == Some(&h.act)).map(|n| n.id) }).or(act(&|x| *x == Act::Panel(On::Go))),
             None => {}
@@ -165,7 +168,7 @@ impl App {
     }
     /// The name of a control, and what it answers: "Go on" under one question is not the one under the next.
     fn asked_of(&self, h: &Hot) -> Mine {
-        match &self.panel { Some(Panel::Ask(q)) => format!("{}\n{}\n{}", h.name, q.title, q.help), Some(Panel::List(l)) => format!("{}\n{}", h.name, l.heading()), Some(Panel::Sheet(_)) => format!("{}\n{}", h.name, self.panel_words()), None => h.name.clone() }
+        match &self.panel { Some(Panel::Ask(q)) => format!("{}\n{}\n{}", h.name, q.title, q.help), Some(Panel::List(l)) => format!("{}\n{}", h.name, l.heading()), Some(Panel::Sheet(_)) => format!("{}\n{}", h.name, self.panel_words()), Some(Panel::Menu(m)) => format!("{}\n{}", h.name, m.about), None => h.name.clone() }
     }
     /// Does what was asked for, as if it had been clicked.
     pub fn wish(&mut self, w: Wish) -> After {

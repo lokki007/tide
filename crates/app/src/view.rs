@@ -125,7 +125,7 @@ pub fn kinds(k: Kind) -> &'static str { match k { Kind::Folder => "Folders", Kin
 pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let th = a.theme.clone();
     g.heard.replace(a.listens.then(Default::default));
-    let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: a.mouse, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marks.lock().unwrap().is_empty(), cut: shell::cut_now() };
+    let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marks.lock().unwrap().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
     let (m, gap) = (8.0, th.gap);
     if th.one {
@@ -236,7 +236,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     }
     (a.hot_from, a.tips) = (0, vec![]);
     if a.field && a.query.s.is_empty() && !a.prefs.asked.is_empty() && a.setting.is_none() && !a.picking && a.panel.is_none() && a.batch.is_none() && a.rename.is_none() { asked(a, &mut v, &th) }
-    let over = |a: &mut App, v: &mut V| { a.hot_from = v.hot.len(); v.tips.clear(); if let Some(h) = &mut *v.g.heard.borrow_mut() { *h = Default::default() } };
+    let over = |a: &mut App, v: &mut V| { v.mouse = a.mouse; a.hot_from = v.hot.len(); v.tips.clear(); if let Some(h) = &mut *v.g.heard.borrow_mut() { *h = Default::default() } };
     if a.picking { over(a, &mut v); picker(a, &mut v, &th, w, h); }
     if a.batch.is_some() { over(a, &mut v); crate::set::batch(a, &mut v, &th, w, h); }
     if a.panel.is_some() { over(a, &mut v); crate::panel::draw(a, &mut v, w, h); }

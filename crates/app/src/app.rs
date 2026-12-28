@@ -37,7 +37,8 @@ pub enum Role { #[default] Button, Row, Switch(bool), Slider, Text }
 pub struct Hot { pub r: Rect, pub act: Act, pub name: String, pub role: Role }
 /// Things that run their own message loop, and so must happen after the state is let go.
 #[derive(Debug, Clone, PartialEq)]
-pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<PathBuf>), Drag(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook }
+pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<PathBuf>), Drag(Vec<PathBuf>), /// The window Windows has for picking a program, and the one about a file.
+    With(PathBuf), Props(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook }
 
 /// The lines between the pieces, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,7 +187,7 @@ pub struct App {
     pub focus: Option<(Act, f32, f32)>,
     /// From here on lies what covers the window now.
     pub hot_from: usize,
-    ate: bool,
+    pub ate: bool,
     pub tips: Vec<(Rect, String, String)>,
     pressed_at: Instant,
     /// Where the pinned folders and their headings stand, and the one that is being moved.
@@ -926,7 +927,7 @@ impl App {
         self.scroll = Spring::default();
         if paths::read(&q).is_none() { let d = match &self.place { Place::Dir(d) if self.within => vec![d.clone()], Place::Coll(id) if self.within => self.prefs.coll(id).map(|c| c.paths()).unwrap_or_default(), _ => vec![] }; self.work.search(Quest { q, within: d, group: self.group, sort: self.hit_order }); }
     }
-    fn open_at(&mut self, i: usize) {
+    pub fn open_at(&mut self, i: usize) {
         let Some(it) = self.rows().get(i).cloned() else { return };
         if self.in_bin() { return self.say("Put it back first, then it opens", false); }
         if self.hits.is_some() { let q = self.query.text(); self.prefs.searched(&q); }
@@ -1206,7 +1207,7 @@ impl App {
             if k == 0x09 { self.step_focus(shift); return After::None; }
             if let Some(r) = self.focus_key(k, shift).filter(|_| self.focus.is_some() || k != 0x1B) { return r; }
         }
-        if let Some(r) = self.panel_key(k, ctrl, shift) { self.focus = None; return r; }
+        if let Some(r) = self.panel_key(k, ctrl, shift, alt) { self.focus = None; return r; }
         if let Some(b) = &mut self.batch {
             match k { 0x0D => return self.act(Act::Batch(true), false, false), 0x1B => self.batch = None, 0x09 => b.second = !b.second, _ => { let e = if b.second { &mut b.with } else { &mut b.find }; if k == 0x56 && ctrl { if let Some(t) = shell::clip_text(None) { e.put(t.lines().next().unwrap_or("")) } } else { e.key(k, ctrl, shift); } } }
             return After::None;
@@ -1302,7 +1303,8 @@ impl App {
                 } }
             0x1B => if self.big { self.big = false } else if typing { self.query = Edit::default(); self.field = false; self.asks() } else { self.sel.clear(); self.cur = None; self.see() },
             0x08 => self.up(),
-            0x5D => { let v = self.chosen(); return if self.in_bin() { self.bin_menu(); After::None } else if v.is_empty() { After::Menu(vec![], self.here()) } else { After::Menu(v, None) } }
+            0x5D => return self.context_key(),
+            0x79 if shift => return self.context_key(),
             0x41 if ctrl && !self.unseen => { self.sel = if self.place == Place::Home && self.hits.is_none() { self.fit.iter().copied().collect() } else { (0..n).collect() }; self.meant = true; if self.cur.is_none() { self.cur = self.sel.first().copied() } }
             _ => {}
         }
@@ -1403,25 +1405,37 @@ impl App {
     }
     pub fn context(&mut self, x: f32, y: f32) -> After {
         self.mouse = (x, y);
-        if self.panel.is_some() { return if self.hit(x, y) == Some(Act::Panel(panel::On::Shade)) { self.shut() } else { After::None }; }
+        if self.panel.is_some() {
+            // Beside a menu it asks for another one, as everywhere in Windows.
+            let again = matches!(self.panel, Some(Panel::Menu(_))) && self.hit(x, y) == Some(Act::Panel(panel::On::Shade));
+            if again { self.panel = None; self.hot.truncate(self.hot_from); self.hot_from = 0 } else { return if self.hit(x, y) == Some(Act::Panel(panel::On::Shade)) { self.shut() } else { After::None } }
+        }
         if self.beyond(x, y) { self.flip(); }
         match self.hit(x, y) {
-            Some(Act::Item(i)) if self.in_bin() => { if !self.sel.contains(&i) { self.pick(i, false, false) } self.bin_menu(); After::None }
-            Some(Act::Back) => { self.past(true); After::None }
-            Some(Act::Forward) => { self.past(false); After::None }
-            Some(Act::Order(_)) => { self.columns_menu(); After::None }
-            Some(Act::Undo) => { self.history(); After::None }
-            Some(Act::Go(Place::Tag(_))) => { self.tag_list(); After::None }
-            Some(Act::Go(Place::Bin)) => { self.empty_bin(); After::None }
-            Some(Act::Go(Place::Dir(p))) if self.pin_spots.iter().any(|s| s.1 == p && s.0.has(x, y)) => { self.pin_menu(p); After::None }
-            Some(Act::Item(i)) => { if !self.sel.contains(&i) { self.pick(i, false, false) } After::Menu(self.chosen(), None) }
-            Some(Act::Go(Place::Dir(p)) | Act::Reach(p) | Act::Take(p)) => After::Menu(vec![p], None),
-            Some(Act::Go(Place::Coll(id))) => { self.setting = None; self.setup(Some(Sec::Colls)); self.opened = Some(id); After::None }
-            None if self.batch.is_some() || self.setting.is_some() && self.pane_at.has(x, y) => After::None,
-            Some(Act::StashItem(i)) => After::Menu(self.stash.borrow().get(i).cloned().into_iter().collect(), None),
-            None => { self.sel.clear(); self.cur = None; self.see(); match self.here() { Some(d) => After::Menu(vec![], Some(d)), None => After::None } }
-            _ => After::None,
+            Some(Act::Item(i)) => { if !self.sel.contains(&i) { self.pick(i, false, false) } if self.in_bin() { self.bin_menu() } else { let v = self.chosen(); self.files_menu(v) } }
+            Some(Act::Back) => self.past(true),
+            Some(Act::Forward) => self.past(false),
+            Some(Act::Order(_)) => self.columns_menu(),
+            Some(Act::Undo) => self.history(),
+            Some(Act::Go(Place::Dir(p))) => { let pinned = self.pin_spots.iter().any(|s| s.1 == p && s.0.has(x, y)); self.place_menu(Place::Dir(p), pinned) }
+            Some(Act::Go(p)) => self.place_menu(p, false),
+            Some(Act::Reach(p) | Act::Take(p)) => self.files_menu(vec![p]),
+            Some(Act::StashItem(i)) => self.stash_menu(i),
+            Some(Act::Peek(Peek::Text)) => self.words_menu(),
+            None if self.batch.is_some() || self.setting.is_some() && self.pane_at.has(x, y) => {}
+            None => { self.sel.clear(); self.cur = None; self.see(); if !self.in_bin() { self.here_menu() } }
+            _ => {}
         }
+        After::None
+    }
+    /// The same for the keyboard, beside what it is on.
+    fn context_key(&mut self) -> After {
+        if let Some(i) = self.focused() { let r = self.hot[i].r; return self.context(r.x + r.w / 2.0, r.y + r.h / 2.0); }
+        let v = self.chosen();
+        let r = self.cur.and_then(|c| self.hot.iter().find(|h| h.act == Act::Item(c))).map(|h| h.r);
+        self.mouse = r.map_or((self.area.x + 40.0, self.area.y + 60.0), |r| (r.x + 40.0, r.bottom()));
+        if self.in_bin() { self.bin_menu() } else if v.is_empty() { self.here_menu() } else { self.files_menu(v) }
+        After::None
     }
     /// The folder that would receive something dropped here, and where to show it.
     pub fn landing(&mut self, x: f32, y: f32) -> Option<(PathBuf, Rect)> {
@@ -1508,6 +1522,7 @@ impl App {
             for p in &v { self.sums.entry(p.clone()).or_insert(None); }
             self.work.later(move |w| w.fill(&v), |a, v| { for (p, s) in v { a.sums.insert(p, s); } if a.order() == Sort::Largest && a.prefs.sums { a.arrange(); a.over_there(|a| a.arrange()); } });
         }
+        if let Some(Panel::Menu(x)) = &mut self.panel { m |= x.grow.step(dt, (t * 0.4).min(0.16), 1.0) }
         let glide = |a: &mut App| {
             a.scroll.to = a.scroll.to.clamp(0.0, a.room);
             let mut m = a.enter.step(dt, t, d);
@@ -1541,13 +1556,6 @@ impl App {
         if busy && n == 0 { let s = self.work.seen.load(std::sync::atomic::Ordering::Relaxed); if s > 0 { format!("Reading your drives, {} files so far", num(s)) } else { "Getting ready".into() } } else { format!("{} files{}", num(n), if busy { ", still reading" } else { "" }) }
     }
     pub fn ago(&self, t: u32) -> String { if t == 0 { String::new() } else if self.prefs.dates == "date" { crate::view::day_words(t) } else { tr(&dir::age_words(t, now())).into_owned() } }
-    /// What can be done with something in the Recycle Bin.
-    fn bin_menu(&mut self) {
-        if self.chosen().is_empty() { return; }
-        let from = Some(self.mouse);
-        let n = self.chosen().len();
-        self.list("bin", &if n == 1 { "In the Recycle Bin".to_string() } else { format!("{n} items") }, "", from, |_, _| vec![panel::Line::new("\u{E7A7}", "Put back", |a| { a.put_back(); After::None }), panel::Line::new("\u{E74D}", "Delete for good", |a| { let v = a.chosen(); a.for_good(v); After::None })]);
-    }
     fn shell_at(&mut self, d: &Path) { if !crate::tools::terminal(d) { self.say("Could not open a terminal here", false) } }
 }
 /// The name a place is remembered under.

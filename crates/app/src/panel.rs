@@ -43,10 +43,10 @@ pub enum Sheet {
     Convert { files: Vec<PathBuf>, size: usize, kind: usize, place: bool },
     Tour(usize),
 }
-pub enum Panel { List(List), Ask(Ask), Sheet(Sheet) }
+pub enum Panel { List(List), Ask(Ask), Sheet(Sheet), Menu(crate::menu::Menu) }
 /// What can be clicked on it.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum On { Shade, Body, Line(usize), Go, No, Pick(u8, usize), Step(i32) }
+pub enum On { Shade, Body, Line(usize), Go, No, Pick(u8, usize), Step(i32), Entry(u8, usize) }
 
 const SIZES: [(&str, Option<u32>); 6] = [("As it is", None), ("4096", Some(4096)), ("2560", Some(2560)), ("1920", Some(1920)), ("1280", Some(1280)), ("640", Some(640))];
 const KINDS: [&str; 3] = ["As it is", "JPG", "PNG"];
@@ -59,8 +59,8 @@ const TOUR: [(&str, &str); STEPS] = [
     ("Nothing is lost", "Ctrl+Z takes things back, also many at once, and deleting goes to the Recycle Bin. The wheel at the top has all settings. Windows itself is not changed until you say so there."),
 ];
 
-fn file_name(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().trim_end_matches('\\').into()) }
-fn many(v: &[PathBuf]) -> String { if v.len() == 1 { file_name(&v[0]) } else { format!("{} items", v.len()) } }
+pub fn file_name(p: &Path) -> String { p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().trim_end_matches('\\').into()) }
+pub fn many(v: &[PathBuf]) -> String { if v.len() == 1 { file_name(&v[0]) } else { format!("{} items", v.len()) } }
 
 impl App {
     /// What stands on the panel now, for checks.
@@ -68,6 +68,7 @@ impl App {
         match &self.panel {
             None => "none".into(),
             Some(Panel::List(l)) => format!("list {} {:?}: {}", l.id, l.title, l.lines.iter().chain(&l.extra).map(|x| if x.note.is_empty() { x.text.clone() } else { format!("{} ({})", x.text, x.note) }).collect::<Vec<_>>().join(" | ")),
+            Some(Panel::Menu(m)) => m.words(),
             Some(Panel::Ask(q)) => format!("ask {:?} {:?} [{}] {}", q.title, q.help, q.edit.as_ref().map(|e| e.text()).unwrap_or_default(), q.go),
             Some(Panel::Sheet(s)) => match s {
                 Sheet::Plan { title, help, rows, .. } => format!("plan {title:?} {help:?}: {}", rows.iter().map(|r| format!("{} -> {}", r.0, r.1)).collect::<Vec<_>>().join(" | ")),
@@ -124,6 +125,7 @@ impl App {
         match (o, &mut self.panel) {
             (On::Shade | On::No, _) => return self.shut(),
             (On::Line(i), _) => return self.run_line(i),
+            (On::Entry(p, i), _) => return self.menu_do((p, i)),
             (On::Go, Some(Panel::Ask(q))) => { let (d, t) = (q.done.clone(), q.edit.as_ref().map(|e| e.text()).unwrap_or_default()); self.panel = None; return d(self, t.trim()); }
             (On::Go, Some(Panel::Sheet(Sheet::Plan { done, .. }))) => { let d = done.clone(); self.panel = None; return d(self); }
             (On::Go, Some(Panel::Sheet(Sheet::Locked { files, by: Some(by), asking }))) => {
@@ -145,7 +147,8 @@ impl App {
         After::None
     }
     /// `None`: nothing is up, so the key is about the window.
-    pub fn panel_key(&mut self, k: u16, ctrl: bool, shift: bool) -> Option<After> {
+    pub fn panel_key(&mut self, k: u16, ctrl: bool, shift: bool, alt: bool) -> Option<After> {
+        if matches!(self.panel, Some(Panel::Menu(_))) { return Some(self.menu_key(k, ctrl, shift, alt)); }
         match self.panel.as_mut()? {
             Panel::List(l) => {
                 let n = l.lines.len() + l.extra.len();
@@ -160,6 +163,7 @@ impl App {
                     _ => { let was = l.edit.text(); l.edit.key(k, ctrl, shift); if l.edit.text() != was { self.relist(false) } }
                 }
             }
+            Panel::Menu(_) => {}
             Panel::Ask(q) => match k { 0x1B => return Some(self.shut()), 0x0D => return Some(self.panel_do(On::Go)), 0x56 if ctrl => { if let (Some(t), Some(e)) = (shell::clip_text(None), &mut q.edit) { e.put(&t.lines().collect::<Vec<_>>().join(" ")) } } _ => { if let Some(e) = &mut q.edit { e.key(k, ctrl, shift); } } },
             Panel::Sheet(s) => match (k, s) {
                 (0x1B, _) => return Some(self.shut()),
@@ -178,12 +182,14 @@ impl App {
             Some(Panel::List(l)) => { l.edit.put(&c.to_string()); self.relist(false) }
             Some(Panel::Ask(q)) => if let Some(e) = &mut q.edit { e.put(&c.to_string()) },
             Some(Panel::Sheet(_)) => {}
+            Some(Panel::Menu(_)) => self.menu_char(c),
         }
         true
     }
     pub fn panel_wheel(&mut self, d: f32) -> bool {
         match &mut self.panel {
             None => return false,
+            Some(Panel::Menu(m)) => m.wheel(d),
             Some(Panel::List(l)) => { let n = l.lines.len() + l.extra.len(); l.top = (l.top as f32 - d * 3.0).clamp(0.0, n.saturating_sub(l.fits) as f32) as usize; l.at = l.at.clamp(l.top, (l.top + l.fits).saturating_sub(1)).min(n.saturating_sub(1)) }
             Some(Panel::Sheet(Sheet::Plan { rows, top, .. })) => *top = (*top as f32 - d * 3.0).clamp(0.0, rows.len().saturating_sub(4) as f32) as usize,
             _ => {}
@@ -327,20 +333,6 @@ impl App {
         self.wants();
     }
     pub fn pin(&mut self, d: PathBuf) { if self.prefs.pins.contains(&d) { self.prefs.pins.retain(|p| p != &d); self.say(&format!("{} is no longer pinned", file_name(&d)), false) } else { self.say(&format!("{} is pinned to the side", file_name(&d)), false); self.prefs.pins.push(d) } self.prefs.save() }
-    /// What a right click on a pinned folder offers besides the menu of Windows.
-    pub fn pin_menu(&mut self, p: PathBuf) {
-        let from = Some((self.mouse.0, self.mouse.1));
-        self.list("pin", &file_name(&p), "", from, move |a, _| {
-            let (p1, p2, p4) = (p.clone(), p.clone(), p.clone());
-            let named = a.prefs.called(&p).is_some();
-            let mut v = vec![Line::new("\u{E70F}", "Another name here", move |a| { let old = a.prefs.called(&p1).cloned().unwrap_or_else(|| file_name(&p1)); let p = p1.clone(); a.ask("What to call it here", "Only in the side bar. The folder keeps its name. Leave it empty for the real one.", Some(&old), "Keep", move |a, t| { if t.is_empty() || t == file_name(&p) { a.prefs.label.remove(&p); } else { a.prefs.label.insert(p.clone(), t.into()); } a.prefs.save(); After::None }); After::None })];
-            if named { v.push(Line::new("\u{E777}", "Its real name", move |a| { a.prefs.label.remove(&p2); a.prefs.save(); After::None })) }
-            v.push(Line::new("\u{E77A}", "Unpin", move |a| { a.pin(p4.clone()); After::None }));
-            let p = p.clone();
-            v.push(Line::new("\u{E712}", "More", move |_| After::Menu(vec![p.clone()], None)));
-            v
-        })
-    }
 
     // ---- what they do ----
     pub fn clip(&mut self, t: &str, ok: &str) { if shell::clip_text(Some(t)).is_some() { self.say(ok, false) } else { self.say("The clipboard is busy, try again", false) } }
@@ -460,8 +452,8 @@ impl App {
     pub fn next_undo(&mut self) { if let Some(d) = self.queue.pop() { if let Done::Coll(..) = d { self.uncoll(d); self.next_undo() } else { self.work.push(Job::Op(Op::Undo(d))) } } }
 }
 
-fn shade(v: &mut V, w: f32, h: f32, k: f32) { v.g.fill(rect(0.0, 0.0, w, h), 0.0, Col(0, k)); v.on(rect(0.0, 0.0, w, h), Act::Panel(On::Shade)); }
-fn sheet(v: &mut V, a: &App, r: Rect) {
+pub fn shade(v: &mut V, w: f32, h: f32, k: f32) { v.g.fill(rect(0.0, 0.0, w, h), 0.0, Col(0, k)); v.on(rect(0.0, 0.0, w, h), Act::Panel(On::Shade)); }
+pub fn sheet(v: &mut V, a: &App, r: Rect) {
     for i in 1..9 { let e = i as f32 * 1.6; v.g.line(rect(r.x - e, r.y - e, r.w + 2.0 * e, r.h + 2.0 * e), v.rad + e, Col(0, 0.12 / i as f32)); }
     v.g.fill(r, v.rad, Col(a.theme.tint.0, 1.0));
     v.g.line(r, v.rad, a.theme.rim);
@@ -477,7 +469,7 @@ fn foot(v: &mut V, r: Rect, go: &str, able: bool) {
 }
 pub fn draw(a: &mut App, v: &mut V, w: f32, h: f32) {
     let Some(mut p) = a.panel.take() else { return };
-    match &mut p { Panel::List(l) => list(a, v, l, w, h), Panel::Ask(q) => ask(a, v, q, w, h), Panel::Sheet(s) => sheets(a, v, s, w, h) }
+    match &mut p { Panel::List(l) => list(a, v, l, w, h), Panel::Ask(q) => ask(a, v, q, w, h), Panel::Sheet(s) => sheets(a, v, s, w, h), Panel::Menu(m) => crate::menu::draw(a, v, m, w, h) }
     if a.panel.is_none() { a.panel = Some(p) }
 }
 fn list(a: &mut App, v: &mut V, l: &mut List, w: f32, h: f32) {

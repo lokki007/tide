@@ -63,7 +63,9 @@ pub fn run(args: &[String]) -> Result<()> {
             "hot" => for h in a.hot.iter().filter(|h| h.r.w > 0.0 && h.r.h > 0.0 && format!("{:?}", h.act).starts_with(v)) { println!("hot {:?} {:?} {:?} {:.0},{:.0}", h.act, h.name, h.role, h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) },
             "run" => { let r = a.run(v); finish(&mut a, r) }
             // What the right-click menu would offer for what is selected, and doing one of it.
-            "menu" => { let v2 = a.chosen(); let (l, s) = crate::menu::lines(&a, &v2); for x in l { println!("menu {}{:?} {:?}", if x.2 > 0 { format!("[{}] ", s[x.2 - 1]) } else { String::new() }, x.0, x.1) } }
+            "menu" => a.files_menu(a.chosen()),
+            // Does the line of the menu that is called this.
+            "choose" => { let m = match &a.panel { Some(crate::panel::Panel::Menu(m)) => m, _ => { println!("no menu"); i += 1; continue } }; let find = |v2: &[crate::menu::Entry]| v2.iter().find(|e| e.text == v).map(|e| e.does.clone()); let d = find(&m.strip).or(find(&m.rows)).or_else(|| m.rows.iter().find_map(|e| match &e.does { crate::menu::Does::More(l) => find(l), _ => None })); match d { Some(crate::menu::Does::Go(o)) => { let r = a.menu_goes(o); finish(&mut a, r) } _ => println!("not in the menu: {v}") } }
             "undo" => println!("undo {:?} redo {}", a.undo.borrow().iter().map(|u| u.1.said()).collect::<Vec<_>>(), a.redo.borrow().len()),
             "backup" => std::fs::write(v, crate::keep::backup(&a.prefs)).unwrap(),
             "restore" => a.take_settings(&crate::keep::text(std::path::Path::new(v)).unwrap()),

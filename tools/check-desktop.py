@@ -71,7 +71,7 @@ try:
     ok("starting it changes nothing in Windows", [tree(k) for k in KEYS] == before)
     r = box(h[0]); x, y = r.left, r.top; s = u.GetDpiForWindow(h[0]) / 96
     click(x + 305 * s, y + 167 * s); shot("1-chosen")
-    click(x + 305 * s, y + 167 * s, right=True); m = until(lambda: shown("#32768"), 15); time.sleep(.5); shot("2-menu"); ok("a right click opens the menu of Windows", bool(m)); key(0x1B); key(0x1B)
+    click(x + 305 * s, y + 167 * s, right=True); time.sleep(.6); shot("2-own"); key(0x1B); u.keybd_event(0x10, 0, 0, 0); click(x + 305 * s, y + 167 * s, right=True); u.keybd_event(0x10, 0, 2, 0); m = until(lambda: shown("#32768"), 15); time.sleep(.5); shot("2-menu"); ok("Shift and a right click open the menu of Windows", bool(m)); key(0x1B); key(0x1B)
     ok("and Esc closes it", bool(until(lambda: not shown("#32768"), 5)))
     # The picker for the folders of a new collection.
     click(x + 728 * s, y + 31 * s); click(x + 316 * s, y + 245 * s); click(x + 506 * s, y + 233 * s)

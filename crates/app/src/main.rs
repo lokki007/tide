@@ -449,22 +449,25 @@ fn after(hwnd: HWND, x: After) {
             }
             After::Paste(d) => { let (v, cut) = shell::clip_files(); if !v.is_empty() { if cut { shell::clip_clear(); } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Put(v, d, cut)))); } }
             After::Drag(v) => { modal(&mut || { let _ = ReleaseCapture(); let _ = shell::drag(&v, hwnd); }); with(hwnd, |a| { a.press = None; a.band = None; a.drop = None; a.stash.borrow_mut().retain(|p| tide_core::dir::here(p)); a.reload_all() }); }
+            After::With(p) => modal(&mut || shell::open_with(&p, hwnd)),
+            After::Props(v) => modal(&mut || if shell::properties(&v).is_err() { with(hwnd, |a| a.say("Windows can't show the properties of this", false)); }),
             After::Menu(v, bg) => {
-                let mut p = POINT::default();
-                let _ = GetCursorPos(&mut p);
-                let Some((ours, subs)) = with(hwnd, |a| menu::lines(a, &v)) else { return };
-                let lines: Vec<(String, usize)> = ours.iter().map(|l| (l.1.clone(), l.2)).collect();
+                // Where our own menu was, or at the pointer.
+                let s = scale(hwnd);
+                let mut p = with(hwnd, |a| a.mouse).map_or(POINT::default(), |m| POINT { x: (m.0 * s) as i32, y: (m.1 * s) as i32 });
+                let _ = ClientToScreen(hwnd, &mut p);
                 let mut got = Ok(shell::Chosen::Nothing);
-                modal(&mut || got = shell::menu(&v, bg.as_deref(), &lines, &subs, hwnd, p));
+                modal(&mut || got = shell::menu(&v, bg.as_deref(), hwnd, p));
                 use shell::Chosen;
-                // Everything here is about what was clicked, which need not be what is selected.
+                // Everything here is about what was clicked, which need not be what is selected. What Tide can do itself it does, so that it can be undone.
                 match got.unwrap_or(Chosen::Nothing) {
+                    Chosen::Nothing => {}
                     Chosen::Copy => return after(hwnd, After::Clip(v, false)),
                     Chosen::Cut => return after(hwnd, After::Clip(v, true)),
                     Chosen::Paste => if let Some(d) = v.first().cloned().or(bg) { return after(hwnd, After::Paste(d)) },
-                    Chosen::Nothing => {}
-                    Chosen::Ours(i) => { let r = with(hwnd, |a| menu::does(a, ours[i].0.clone(), v, bg)).unwrap_or(After::None); if r != After::None { return after(hwnd, r) } }
-                    c => { with(hwnd, |a| menu::theirs(a, &c, &v)); }
+                    Chosen::Delete => { with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Bin(v)))); }
+                    Chosen::Rename => { with(hwnd, |a| a.rename_these(&v)); }
+                    Chosen::Theirs => { with(hwnd, |a| a.outside()); }
                 }
                 with(hwnd, |a| a.reload_all());
             }
@@ -566,7 +569,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             // Letting go of the mouse counts as an interrupted press, so the press is dealt with first.
             WM_LBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.released(x, y, down(VK_CONTROL), down(VK_SHIFT))).unwrap_or(After::None); let _ = ReleaseCapture(); after(hwnd, r); return LRESULT(0); }
             WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if matches!(hit, Some(Act::Item(_))) { let r = with(hwnd, |a| a.double(x, y)).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
-            WM_RBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.context(x, y)).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
+            WM_RBUTTONUP => { let (x, y) = dip(pt()); let more = GetKeyState(0x10) < 0; let r = with(hwnd, |a| { let r = a.context(x, y); if more { a.natively().unwrap_or(r) } else { r } }).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
             WM_XBUTTONUP => { let b = (w.0 >> 16) & 3; let r = with(hwnd, |a| a.act(if b == 1 { Act::Back } else { Act::Forward }, false, false)).unwrap_or(After::None); after(hwnd, r); return LRESULT(1); }
             WM_MOUSEWHEEL => { with(hwnd, |a| a.wheel((w.0 >> 16) as i16 as f32 / 120.0, w.0 & 8 != 0, w.0 & 4 != 0)); return LRESULT(0); }
             WM_MOUSEHWHEEL => { with(hwnd, |a| a.wheel(-((w.0 >> 16) as i16 as f32 / 120.0), false, true)); return LRESULT(0); }
@@ -579,7 +582,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 let signs = down(VK_RMENU) && down(VK_LCONTROL);
                 let (ctrl, shift, alt) = (down(VK_CONTROL) && !signs, down(VK_SHIFT), down(VK_MENU) && !signs);
                 // With Alt alone only keys that mean something here; the rest is for Windows.
-                let mine = msg == WM_KEYDOWN || with(hwnd, |a| a.binding.is_some() && w.0 != VK_F4.0 as usize || cmds::chord(w.0 as u16, ctrl, shift, alt).is_some_and(|c| cmds::by_key(&a.prefs, &c).is_some())).unwrap_or(false);
+                let mine = msg == WM_KEYDOWN || with(hwnd, |a| w.0 == 0x79 && shift || a.binding.is_some() && w.0 != VK_F4.0 as usize || cmds::chord(w.0 as u16, ctrl, shift, alt).is_some_and(|c| cmds::by_key(&a.prefs, &c).is_some())).unwrap_or(false);
                 if mine { let r = with(hwnd, |a| a.key(w.0 as u16, ctrl, shift, alt)).unwrap_or(After::None); after(hwnd, r); return LRESULT(0); }
             }
             // Windows would sound a warning for a letter with Alt that opens no menu.
