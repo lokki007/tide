@@ -19,6 +19,8 @@ use windows_numerics::{Vector2, Vector3};
 pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
 /// A text as Windows wants it. A sign that turns the direction of writing would make a name read as another one, so something else is drawn for it.
 fn units(s: &str) -> Vec<u16> { let mut u: Vec<u16> = s.encode_utf16().collect(); for c in &mut u { if matches!(*c, 0x202a..=0x202e | 0x2066..=0x2069) { *c = 0xfffd } } u }
+/// What a text of this kind and width goes by, so that looking for it makes no copy of it.
+fn key(s: &str, f: Font, w: f32, long: bool) -> u64 { use std::hash::{DefaultHasher, Hash, Hasher}; let mut h = DefaultHasher::new(); (s, f, w.to_bits(), long).hash(&mut h); h.finish() }
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
 impl Rect {
     pub fn has(&self, x: f32, y: f32) -> bool { x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h }
@@ -59,7 +61,7 @@ pub struct Gfx {
     fonts: HashMap<Font, IDWriteTextFormat>,
     brush: ID2D1SolidColorBrush,
     dots: IDWriteInlineObject,
-    layouts: RefCell<HashMap<(String, Font, u32), (IDWriteTextLayout, f32)>>,
+    layouts: RefCell<HashMap<u64, (IDWriteTextLayout, f32)>>,
     /// The words that were drawn, kept only while somebody has the screen read out.
     pub heard: RefCell<Option<Heard>>,
     /// The text fields of this frame: where, how far their text is pushed to the left, the font, and which one it is.
@@ -272,7 +274,7 @@ impl Gfx {
         v
     }
     fn layout(&self, s: &str, f: Font, w: f32) -> Option<(IDWriteTextLayout, f32)> {
-        let k = (s.to_string(), f, w.to_bits());
+        let k = key(s, f, w, false);
         if let Some(l) = self.layouts.borrow().get(&k) { return Some(l.clone()); }
         let made = unsafe {
             let u = units(s);
@@ -325,7 +327,7 @@ impl Gfx {
     /// How tall that would be.
     pub fn tall(&self, s: &str, f: Font, w: f32) -> f32 { self.lines(s, f, w).map_or(0.0, |l| l.1) }
     fn lines(&self, s: &str, f: Font, w: f32) -> Option<(IDWriteTextLayout, f32)> {
-        let k = (format!("\u{1}{s}"), f, w.to_bits());
+        let k = key(s, f, w, true);
         let had = self.layouts.borrow().get(&k).cloned();
         had.or_else(|| unsafe {
             let u = units(s);

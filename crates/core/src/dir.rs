@@ -180,13 +180,17 @@ pub fn strays(p: &Path) -> bool {
     for a in v.into_iter().rev().skip(1) { if !here(a) { return slippery(p); } if leads_out(a) { return true; } }
     false
 }
-/// Whether a link on the way to `p`, or `p` itself, leads to another computer or can't be followed. What is written with the name of
-/// that computer is no secret, and what is not there leads nowhere.
-pub fn abroad(p: &Path) -> bool {
-    if p.to_string_lossy().starts_with(r"\\") { return false; }
-    let v: Vec<&Path> = p.ancestors().collect();
-    for a in v.into_iter().rev().skip(1) { match itself(a) { Err(_) => return false, Ok(m) => if m.file_type().is_symlink() && leads_out(a) { return true; } } }
-    false
+/// The link on the way to `p`, or `p` itself, that leads to another computer or can't be followed. What is written with the name of that
+/// computer is no secret, and what is not there leads nowhere. Nothing behind the link is asked for.
+pub fn abroad(p: &Path) -> Option<PathBuf> {
+    use std::path::{Component, Prefix::*};
+    match p.components().next() {
+        Some(Component::Prefix(d)) => match d.kind() { UNC(..) | VerbatimUNC(..) => return None, Disk(_) | VerbatimDisk(_) => {} _ => return Some(p.into()) },
+        _ => return None,
+    }
+    let v: Vec<&Path> = p.ancestors().filter(|a| a.file_name().is_some()).collect();
+    for a in v.into_iter().rev() { match itself(a) { Err(_) => return None, Ok(m) => if m.file_type().is_symlink() && leads_out(a) { return Some(a.into()); } } }
+    None
 }
 /// Whether it is written with the letter of a drive that belongs to this PC: a stick, a disk, a disc or memory. The letter of a
 /// place on another computer looks just the same. Nothing is asked for on the drive.
@@ -267,6 +271,23 @@ mod tests {
         assert!(!on_this_pc(&Path::new(&win).join("..").join("x")) && !on_this_pc(&Path::new(&win).join("x.")));
         // A letter nobody has.
         if let Some(l) = (b'D'..=b'Z').rev().find(|l| unsafe { GetDriveTypeW([*l as u16, 58, 92, 0].as_ptr()) } == 1) { assert!(!on_this_pc(Path::new(&format!("{}:\\x", l as char)))); }
+    }
+    #[test]
+    fn a_link_is_found_however_its_path_is_written() {
+        let d = std::env::temp_dir().join(format!("tide-abroad-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("real")).unwrap();
+        // One that leads nowhere can't be followed, which counts the same.
+        std::fs::create_dir_all(d.join("gone")).unwrap();
+        for (l, to) in [("near", "real"), ("away", "gone")] { assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join(l)).arg(d.join(to)).output().unwrap().status.success()); }
+        std::fs::remove_dir(d.join("gone")).unwrap();
+        let long = |p: PathBuf| PathBuf::from(format!(r"\\?\{}", p.display()));
+        for f in [|p: PathBuf| p, long] {
+            assert_eq!(abroad(&f(d.join("away").join("x").join("y"))), Some(f(d.join("away"))));
+            assert!(abroad(&f(d.join("near"))).is_none() && abroad(&f(d.join("real").join("x"))).is_none());
+        }
+        assert!(abroad(Path::new(r"\\.\C:\x")).is_some() && abroad(Path::new(r"\\pc\share\x")).is_none() && abroad(Path::new(r"\\?\UNC\pc\share")).is_none());
+        for l in ["near", "away"] { std::fs::remove_dir(d.join(l)).unwrap(); }
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn only_files_of_this_pc_are_missed() {

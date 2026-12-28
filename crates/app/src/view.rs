@@ -669,7 +669,7 @@ fn mark(a: &mut App, v: &V, area: Rect, y: f32, h: f32, scroll: f32) {
     v.g.fill(rect(area.x, s.x - scroll, area.w, k.x), 10.0, v.s.a(1.25));
 }
 fn listing(a: &mut App, v: &mut V, r: Rect) {
-    let rows: Vec<Item> = a.rows().to_vec();
+    let rows = a.held_rows();
     let sheet = a.sheet();
     let searching = a.hits.is_some();
     let name = if searching { tr(if a.close { "Close to that" } else { "Found" }).into_owned() } else { a.called() };

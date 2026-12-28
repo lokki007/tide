@@ -143,7 +143,7 @@ impl App {
             "groups" => self.groups_menu(),
             "columns" => self.columns_menu(),
             "hidden" => { let h = !self.prefs.hidden; self.set("hidden", if h { "yes" } else { "no" }, true); self.say(if h { "Showing hidden files" } else { "Hidden files are out of sight" }, false) }
-            "refresh" => { self.drives = tide_core::walk::drives(); self.sums.clear(); self.reload_all() }
+            "refresh" => { self.look_drives(); self.sums.clear(); self.reload_all() }
             "terminal" => return self.act(Act::Terminal, false, false),
             "editor" => if let Some(t) = crate::tools::editor() { return self.act(Act::OpenIn(t.name), false, false) },
             "t3" => if crate::tools::found().iter().any(|t| t.name == "T3 Code") { return self.act(Act::OpenIn("T3 Code"), false, false) },

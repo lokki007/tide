@@ -269,7 +269,7 @@ impl App {
             let mut had: Vec<PathBuf> = v.iter().filter_map(|p| p.parent()).map(Path::to_path_buf).collect();
             had.dedup();
             let mut out = vec![];
-            if let Some(p) = paths::read(t).filter(|p| p.is_absolute() && !p.to_string_lossy().starts_with(r"\\") && if dir::own_drive(p) { !dir::abroad(p) && p.is_dir() } else { matches!(a.work.seen(p), Some(Some(i)) if i.dir) }) { let p = shell::spelled(&p); had.push(p.clone()); let mut l = App::folder_line(p.clone(), send.clone()); l.note = format!("{t} {}", l.note); out.push(l); }
+            if let Some(p) = paths::read(t).filter(|p| p.is_absolute() && !p.to_string_lossy().starts_with(r"\\") && if dir::own_drive(p) { dir::abroad(p).is_none() && p.is_dir() } else { matches!(a.work.seen(p), Some(Some(i)) if i.dir) }) { let p = shell::spelled(&p); had.push(p.clone()); let mut l = App::folder_line(p.clone(), send.clone()); l.note = format!("{t} {}", l.note); out.push(l); }
             let other = a.over_there(|a| a.here()).flatten();
             let colls: Vec<PathBuf> = a.prefs.colls.iter().flat_map(|c| c.paths()).collect();
             for p in other.into_iter().chain(a.recent_now(20)).chain(a.prefs.pins.clone()).chain(colls) { if had.contains(&p) || v.contains(&p) { continue; } had.push(p.clone()); out.push(App::folder_line(p, send.clone())); }

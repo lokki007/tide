@@ -216,10 +216,11 @@ impl Work {
     }
     pub fn marked(&self) -> std::sync::MutexGuard<'_, Marks> { shell::sure(&self.marks) }
     fn write_marks(&self) { if let Err(e) = marks::save(&self.marks) { self.all(|| News::Say(format!("The tags could not be saved: {e}"))) } }
-    /// Whether a link leads to another computer that nobody said yes to.
-    fn away(&self, p: &Path) -> bool { !shell::sure(&self.passed).iter().any(|d| dir::inside(p, d)) && dir::abroad(p) }
-    pub fn pass(&self, p: PathBuf) { shell::sure(&self.passed).push(p) }
-    fn folder(&self, f: &paths::Found) -> bool { match f { paths::Found::Here(p) | paths::Found::Moved(p) => if self.away(p) { Item::at(p.clone()).is_some_and(|i| i.dir) } else { p.is_dir() }, _ => false } }
+    /// Whether a link leads to another computer that nobody said yes to. Then nothing at `p` may be asked for.
+    fn away(&self, p: &Path) -> bool { dir::abroad(p).is_some_and(|l| !shell::sure(&self.passed).iter().any(|d| dir::same(&l, d))) }
+    /// Somebody said yes.
+    pub fn pass(&self, p: &Path) { if let Some(l) = dir::abroad(p) { shell::sure(&self.passed).push(l) } }
+    fn folder(&self, f: &paths::Found) -> bool { match f { paths::Found::Here(p) | paths::Found::Moved(p) => self.away(p) || p.is_dir(), _ => false } }
     pub fn forget_words(&self) { self.words.forget() }
     /// Whether Windows is still doing something this window asked for.
     pub fn working(&self, id: isize) -> bool { self.desks.lock().unwrap().get(&id).is_some_and(|d| d.busy > 0) }
@@ -331,7 +332,7 @@ impl Work {
                 Job::Look(p, k, px) => { let l = crate::look::fetch(&p, k, px); self.tell(id, News::Look(p, l)) }
                 Job::Locate(q, asis, p, n) => {
                     // A folder may really be called "100%TEMP%" or end in a comma: as it was written comes first.
-                    let f = if asis.is_absolute() && (self.away(&asis) || asis.exists()) { spelled(paths::Found::Here(asis)) } else { spelled(if self.away(&p) { paths::Found::Here(p) } else { self.vols(|v| paths::locate(&p, v)) }) };
+                    let f = if self.away(&asis) { paths::Found::Here(asis) } else if asis.is_absolute() && asis.exists() { spelled(paths::Found::Here(asis)) } else if self.away(&p) { paths::Found::Here(p) } else { spelled(self.vols(|v| paths::locate(&p, v))) };
                     let dir = self.folder(&f);
                     self.tell(id, News::Located(f, q, dir, n)) }
                 Job::To(p, n) => { let f = paths::Found::Here(p); let dir = self.folder(&f); self.tell(id, News::Go(f, false, dir, n)) }
@@ -354,8 +355,7 @@ impl Work {
                 Job::Reach(t, n) => {
                     let (t, point) = match t.strip_prefix("select:") { Some(t) => (t.to_string(), true), None => (t, false) };
                     let p = PathBuf::from(&t);
-                    let f = if p.is_absolute() && (self.away(&p) || p.exists()) { paths::Found::Here(p) } else { match paths::read(&t) { Some(p) if self.away(&p) => paths::Found::Here(p), Some(p) => self.vols(|v| paths::locate(&p, v)), None => paths::Found::Gone } };
-                    let f = spelled(f);
+                    let f = if self.away(&p) { paths::Found::Here(p) } else if p.is_absolute() && p.exists() { spelled(paths::Found::Here(p)) } else { match paths::read(&t) { Some(p) if self.away(&p) => paths::Found::Here(p), Some(p) => spelled(self.vols(|v| paths::locate(&p, v))), None => paths::Found::Gone } };
                     let dir = self.folder(&f);
                     self.tell(id, News::Go(f, point, dir, n))
                 }
@@ -698,7 +698,7 @@ impl Work {
         for d in want.into_iter().filter(|d| !self.slots.iter().any(|s| d.to_string_lossy().to_lowercase().starts_with(&s.root.to_lowercase()))) {
             let w = self.clone();
             std::thread::spawn(move || {
-                let when = || std::fs::metadata(dir::exact(&d)).and_then(|m| m.modified()).ok();
+                let when = || if w.away(&d) { None } else { std::fs::metadata(dir::exact(&d)).and_then(|m| m.modified()).ok() };
                 let mut last = when();
                 while !w.stop.load(Relaxed) && w.desks.lock().unwrap().get(&id).is_some_and(|d| d.no == no) {
                     std::thread::sleep(std::time::Duration::from_secs(2));

@@ -118,8 +118,8 @@ fn main() -> Result<()> {
     match args.first().map(|a| a.as_str()) {
         // Its own folder, the Start menu and the list of installed apps. Folders stay with Explorer until somebody says so,
         // here with --folders: then they open with Tide, and it starts with Windows.
-        Some("--install") => { unsafe { let _ = OleInitialize(None); } install::keep_to_the_corner(); let mut r = install::install(); if let (true, Ok(to)) = (args.iter().any(|a| a == "--folders"), r.clone()) { r = takeover::take(&to).and_then(|_| takeover::start_with(&to)).map_err(|e| e.message()).and_then(|_| std::process::Command::new(&to).arg("--quiet").spawn().map(|_| to).map_err(|e| shell::words(&e))); } if let Err(e) = &r { eprintln!("{e}"); } std::process::exit(r.is_err() as i32); }
-        Some("--uninstall") => { install::keep_to_the_corner(); let has = |n: &str| args.iter().any(|a| a == n); std::process::exit(install::remove(has("--quiet"), has("--all"))); }
+        Some("--install") => { unsafe { let _ = OleInitialize(None); } install::keep_to_the_corner(); let mut r = install::install(); if let (true, Ok(to)) = (args.iter().any(|a| a == "--folders"), r.clone()) { r = takeover::take(&to).and_then(|_| takeover::start_with(&to)).map_err(|e| e.message()).and_then(|_| std::process::Command::new(&to).arg("--quiet").spawn().map(|_| to).map_err(|e| shell::words(&e))); } if let Err(e) = &r { eprintln!("{e}"); } shell::leave(r.is_err() as i32); }
+        Some("--uninstall") => { install::keep_to_the_corner(); let has = |n: &str| args.iter().any(|a| a == n); shell::leave(install::remove(has("--quiet"), has("--all"))); }
         Some("--swept") => { install::swept(); return Ok(()); }
         Some("--give-back") => { install::keep_to_the_corner(); takeover::forget_start(); return takeover::give_back(); }
         _ => {}
@@ -222,7 +222,7 @@ fn reopen(back: bool) -> bool {
     for s in v.into_iter().take(20) {
         let Some(p) = work::Place::read(&s.path) else { continue };
         // A drive that is always there answers at once; any other is left to the window itself.
-        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && !tide_core::dir::abroad(d) && !d.is_dir())).unwrap_or(false) { continue; } }
+        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && tide_core::dir::abroad(d).is_none() && !d.is_dir())).unwrap_or(false) { continue; } }
         if let work::Place::Coll(id) = &p { if !windows().first().and_then(|&h| with(h, |a| a.prefs.coll(id).is_some())).unwrap_or(false) { continue; } }
         let Some(h) = fresh(None, |a| { a.go(p, None); a.back.clear(); a.view_to(s.view); }) else { continue };
         any = true;
@@ -446,7 +446,9 @@ fn frame(hwnd: HWND) -> bool {
         if let Err(e) = ok {
             // The driver restarted or the PC slept: make everything on the card anew.
             if matches!(e.code().0 as u32, 0x887A0005 | 0x887A0007 | 0x8899000C) {
-                if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.icons.clear(); a.look = None; a.see(); } }
+                if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.icons.clear(); a.read.anew(); a.look = None; a.paint(false); a.see(); } }
+                // Not ready yet: once more in a moment.
+                a.again = Some(250);
             }
         }
         // A film, a message or a hint wants to be drawn again a little later although nothing moves.
@@ -528,6 +530,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
         dirty(hwnd);
         match msg {
             // Another picture on the desktop, light or dark, or a contrast theme.
+            // A drive came or went.
+            WM_DEVICECHANGE if matches!(w.0, 0x8000 | 0x8004) => { with(hwnd, |a| a.look_drives()); return LRESULT(1); }
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => { let wall = msg == WM_SETTINGCHANGE && w.0 == 0x14; with(hwnd, |a| a.paint(wall)); return LRESULT(0); }
             WM_NCCALCSIZE if w.0 != 0 => return LRESULT(0),
             WM_NCACTIVATE => return LRESULT(1),
@@ -687,7 +691,7 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_CLOSE if w.0 != 7 => LRESULT(0),
             // Quitting in the middle of a copy would cut a file in half: go out of sight, finish, then stop.
             WM_CLOSE if busy() => { for f in shell::flows() { if f.paused { shell::hold(f.id, false) } } remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
-            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); tide_core::store::rest(); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
+            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); shell::leave(0) }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }
@@ -744,7 +748,7 @@ fn front(hwnd: HWND) {
 }
 fn show(hwnd: HWND) {
     let was = unsafe { IsWindowVisible(hwnd).as_bool() };
-    with(hwnd, |a| { a.leaving = false; if !was { a.open = Spring::at(0.0); a.drives = tide_core::walk::drives(); a.reload_all(); } a.open.to = 1.0; });
+    with(hwnd, |a| { a.leaving = false; if !was { a.open = Spring::at(0.0); a.look_drives(); a.reload_all(); } a.open.to = 1.0; });
     used(hwnd);
     dirty(hwnd);
     unsafe {
