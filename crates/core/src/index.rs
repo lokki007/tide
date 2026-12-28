@@ -4,11 +4,13 @@
 //! capitals, so the original comes back without storing it twice.
 use crate::ask::{like, Ask};
 use crate::kind::{self, Kind};
+use crate::walk;
 use memchr::memmem;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 pub const DIR: u8 = 1;
 pub const HIDDEN: u8 = 2;
@@ -30,12 +32,19 @@ pub struct Volume {
     pub scanned: u32,
     /// What was added after the drive was read, and what lies at its root. Everything else is found
     /// through its folder: a scan puts the contents of one folder side by side, and `size` of a
-    /// folder holds where they start and how many there are.
+    /// folder holds where they start and how many there are. They stand in the order of their small letters.
     fresh: HashMap<u64, u32>,
     base: u32,
     building: bool,
-    /// Those with a letter that is not on every keyboard, so that "strasse" finds "Straße".
+    /// Those that read differently without the marks on their letters, so that "strasse" finds "Straße".
     odd: Vec<u32>,
+    sums: OnceLock<Totals>,
+    /// The number Windows gave this disk when it was formatted: another one may get the same letter.
+    disk: u32,
+    /// Everything that `walk::mark` had seen by then is in here.
+    pub mark: (u64, u64),
+    /// `QUIET` when all of it lies in such a folder.
+    pub(crate) within: u8,
 }
 fn key(parent: u32, lower: &[u8]) -> u64 {
     let mut h = 0xcbf29ce484222325u64 ^ parent as u64;
@@ -72,15 +81,85 @@ pub fn plain(name: &[u8]) -> Vec<u8> {
 }
 /// Whether the word is in the name, or in what the name is without the marks on its letters.
 fn has(name: &[u8], w: &memmem::Finder) -> bool { w.find(name).is_some() || !name.is_ascii() && w.find(&plain(name)).is_some() }
-/// A path below the root, and what is there now.
-pub type Seen = (String, Option<std::fs::Metadata>);
-/// Asks the disk, which may be slow, so do it before taking hold of the volume.
-pub fn seen(root: &str, rels: Vec<String>) -> Vec<Seen> { rels.into_iter().map(|r| { let m = crate::dir::itself(&Path::new(root).join(&r)).ok(); (r, m) }).collect() }
+/// It is there now, and is spelled as on the disk.
+pub const CAME: u8 = 1;
+/// It was taken away. With `CAME`, what is there now is another one, and holds other things.
+pub const WENT: u8 = 2;
+/// A path below the root, what was said about it, what is there now, and all that is in it when that is not known yet.
+pub struct Seen { rel: String, how: u8, now: Option<Now>, all: Option<Volume> }
+struct Now { attrs: u32, size: u64, landed: u32,
+    /// A folder to look into.
+    open: bool }
+fn split(rel: &str) -> (&str, &str) { match rel.rfind('\\') { Some(i) => (&rel[..i], &rel[i + 1..]), None => ("", rel) } }
+/// Asks the disk about each of these.
+pub fn ask(root: &str, rels: impl IntoIterator<Item = (String, u8)>) -> Vec<Seen> {
+    use std::os::windows::fs::MetadataExt;
+    let u = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
+    let mut out: Vec<Seen> = rels.into_iter().filter_map(|(rel, how)| {
+        let now = match crate::dir::itself(&Path::new(root).join(&rel)) {
+            Ok(m) => Some(Now { attrs: m.file_attributes(), size: m.len(), landed: u(m.modified()).max(u(m.created())), open: walk::enters(m.file_attributes(), || m.file_type().is_symlink()) }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // Nobody may look just now, which says nothing.
+            Err(_) => return None,
+        };
+        Some(Seen { rel, how, now, all: None })
+    }).collect();
+    // Everything is missing from a drive that was pulled out, and yet nothing was deleted.
+    if out.iter().any(|s| s.now.is_none()) && !crate::dir::here(Path::new(root)) { out.clear(); }
+    out
+}
+/// What became of all that is in these folders. `came`: folders that were somewhere else before.
+fn listed(list: &RwLock<Option<Volume>>, root: &str, folders: Vec<String>, came: &HashSet<String>) -> Vec<Seen> {
+    let read = || list.read().unwrap_or_else(PoisonError::into_inner);
+    let at: Vec<(u32, String)> = read().iter().flat_map(|v| folders.iter().filter_map(|f| Some((v.dir(f).filter(|&d| d == NONE || !v.shut(d))?, f.clone())))).collect();
+    let (mut out, mut there) = (Vec::new(), HashMap::new());
+    // Never with the list in hand: somebody may wait for it.
+    walk::quietly(|| for (id, f) in at {
+        let (from, full, mut names) = (out.len(), Path::new(root).join(&f), HashSet::new());
+        let r = crate::dir::each(&full, |r| {
+            let name = String::from_utf16_lossy(r.name);
+            names.insert(fold(&name).0);
+            let rel = if f.is_empty() { name.clone() } else { format!("{f}\\{name}") };
+            out.push(Seen { how: if came.contains(&rel) { CAME | WENT } else { CAME }, rel, now: Some(Now { attrs: r.attrs, size: r.size, landed: r.written.max(r.created), open: walk::enters(r.attrs, || crate::dir::is_link(&full.join(&name))) }), all: None });
+        });
+        // One that can't be listed stays as it is.
+        if r.is_ok() { there.insert(id, (f, names)); } else { out.truncate(from); }
+    });
+    let gone: Vec<(String, u8)> = read().iter().flat_map(|v| (0..v.len() as u32).filter_map(|i| {
+        let (f, names) = there.get(&v.parent[i as usize])?;
+        (v.flags[i as usize] & DEAD == 0 && !names.contains(v.lower(i))).then(|| (if f.is_empty() { v.name(i) } else { format!("{f}\\{}", v.name(i)) }, WENT))
+    })).collect();
+    out.extend(ask(root, gone));
+    out
+}
+/// A folder that was moved here arrives as one name, so its insides are read now, before anybody has to wait for the list.
+/// `haste`: a person does.
+pub fn deepen(list: &RwLock<Option<Volume>>, root: &str, mut seen: Vec<Seen>, haste: bool, stop: &std::sync::atomic::AtomicBool) -> Vec<Seen> {
+    // A folder comes before what is in it.
+    seen.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let lacks: Vec<Option<u8>> = { let g = list.read().unwrap_or_else(PoisonError::into_inner); let Some(v) = g.as_ref() else { return vec![] }; seen.iter().map(|s| v.lacks(s)).collect() };
+    let mut whole: HashSet<String> = HashSet::new();
+    seen.into_iter().zip(lacks).filter_map(|(mut s, lacks)| {
+        // Read along with the folder above it a moment ago.
+        if !whole.is_empty() && s.rel.match_indices('\\').any(|(i, _)| whole.contains(&s.rel[..i])) { return None; }
+        if let Some(q) = lacks { s.all = walk::read(&Path::new(root).join(&s.rel).to_string_lossy(), q, if haste { 4 } else { 1 }, &Default::default(), stop); if s.all.is_some() { whole.insert(s.rel.clone()); } }
+        Some(s)
+    }).collect()
+}
+/// What changed on the drive since the list was last in line with it, by Windows' own record of changes, and up to where
+/// that goes. `None`: nobody can say, so the drive has to be read again.
+pub fn missed(list: &RwLock<Option<Volume>>, root: &str, stop: &std::sync::atomic::AtomicBool) -> Option<(Vec<Seen>, (u64, u64))> {
+    let old = list.read().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|v| !v.tired())?.mark;
+    let (now, folders, came) = walk::quietly(|| walk::since(root, old))?;
+    let seen = deepen(list, root, listed(list, root, folders, &came), false, stop);
+    // Pulled out or told to stop meanwhile, not everything was asked.
+    (crate::dir::here(Path::new(root)) && !stop.load(std::sync::atomic::Ordering::Relaxed)).then_some((seen, now))
+}
 pub struct New<'a> { pub name: &'a str, pub flags: u8, pub size: u64, pub landed: u32 }
 
 impl Volume {
     pub fn new(root: &str) -> Volume {
-        Volume { root: root.to_string(), ..Default::default() }
+        Volume { root: root.to_string(), disk: walk::serial(root), ..Default::default() }
     }
     pub fn len(&self) -> usize { self.parent.len() }
     pub fn is_empty(&self) -> bool { self.parent.is_empty() }
@@ -111,14 +190,15 @@ impl Volume {
     }
     pub fn add(&mut self, parent: u32, n: New) -> u32 {
         let (l, caps) = fold(n.name);
+        self.sums.take();
         let start = self.names.len();
         if start + l.len() > u32::MAX as usize || self.parent.len() >= NONE as usize - 1 { return NONE; }
         self.names.extend_from_slice(&l);
         self.caps.resize(self.names.len().div_ceil(8), 0);
         for c in caps { let p = start + c; self.caps[p / 8] |= 1 << (p % 8); }
         let id = self.parent.len() as u32;
-        if !l.is_ascii() { self.odd.push(id); }
-        let up = if parent == NONE { 0 } else { self.flags[parent as usize] & QUIET };
+        if !l.is_ascii() && plain(&l) != l { self.odd.push(id); }
+        let up = if parent == NONE { self.within } else { self.flags[parent as usize] & QUIET };
         self.ends.push(self.names.len() as u32);
         self.parent.push(parent);
         self.size.push(n.size);
@@ -142,55 +222,91 @@ impl Volume {
         if let Some(&i) = self.fresh.get(&key(parent, l)) { if here(i) { return Some(i); } }
         if parent == NONE { return None; }
         let (from, n) = block(self.size[parent as usize]);
-        (from..from + n).find(|&i| here(i))
+        let (mut at, mut end) = (from, from + n);
+        while at < end { let mid = at + (end - at) / 2; if self.lower(mid) < l { at = mid + 1 } else { end = mid } }
+        // Some folders tell capitals apart, so there may be more than one.
+        (at..from + n).take_while(|&i| self.lower(i) == l).find(|&i| here(i))
     }
     pub fn size(&self, i: u32) -> u64 { if self.flags[i as usize] & DIR != 0 { 0 } else { self.size[i as usize] } }
     /// Folders that are listed but not looked into.
-    pub fn shut(&self, i: u32) -> bool {
-        let l = String::from_utf8_lossy(self.lower(i));
-        kind::pruned(&l) || self.flags[i as usize] & QUIET != 0 && kind::cache(&l)
+    pub fn shut(&self, i: u32) -> bool { closed(&String::from_utf8_lossy(self.lower(i)), self.flags[i as usize]) }
+    /// Whether this folder has to be read because it is not in the list, or is another one now. With what `within` is for it.
+    fn lacks(&self, s: &Seen) -> Option<u8> {
+        let n = s.now.as_ref().filter(|n| n.open)?;
+        let (up, name) = split(&s.rel);
+        let p = self.dir(up).filter(|&p| p == NONE || !self.shut(p))?;
+        let l = fold(name).0;
+        let q = flags_for(name, true, n.attrs) & QUIET | if p == NONE { 0 } else { self.flags[p as usize] & QUIET };
+        if closed(&String::from_utf8_lossy(&l), q) || s.how != CAME | WENT && self.child(p, &l).is_some_and(|i| self.flags[i as usize] & DIR != 0) { return None; }
+        Some(q)
     }
     pub fn begin(&mut self) { self.building = true; }
     /// The last `n` names added are everything in `folder`.
     pub fn holds(&mut self, folder: u32, n: u32) { if folder != NONE { self.size[folder as usize] = (self.len() as u32 - n) as u64 | (n as u64) << 32; } }
     pub fn finish(&mut self) { self.building = false; self.base = self.len() as u32; self.scanned = crate::now(); }
     /// Bring one path in line with what is on disk now. Returns false when nothing had to change.
-    pub fn refresh(&mut self, rel: &str) -> bool { let s = seen(&self.root, vec![rel.to_string()]); self.refresh_all(s) > 0 }
-    pub fn refresh_all(&mut self, mut seen: Vec<Seen>) -> usize {
-        // A folder comes before what is in it.
-        seen.sort_by(|a, b| a.0.cmp(&b.0));
-        fn split(rel: &str) -> (&str, &str) { match rel.rfind('\\') { Some(i) => (&rel[..i], &rel[i + 1..]), None => ("", rel) } }
+    pub fn refresh(&mut self, rel: &str) -> bool {
+        let root = self.root.clone();
+        let list = RwLock::new(Some(std::mem::take(self)));
+        let seen = deepen(&list, &root, ask(&root, [(rel.to_string(), CAME)]), true, &Default::default());
+        *self = list.into_inner().unwrap_or_else(PoisonError::into_inner).unwrap_or_default();
+        self.refresh_all(&seen) > 0
+    }
+    /// Takes in what `deepen` gave. Returns how much that changed.
+    pub fn refresh_all(&mut self, seen: &[Seen]) -> usize {
         let mut done = 0;
-        for (rel, m) in &seen {
-            let (up, name) = split(rel);
+        for s in seen {
+            let (up, name) = split(&s.rel);
             let Some(parent) = self.dir(up) else { continue };
             if parent != NONE && self.shut(parent) { continue; }
             let had = self.child(parent, &fold(name).0);
-            let Some(m) = m else { if let Some(i) = had { self.flags[i as usize] |= DEAD; done += 1; } continue };
-            done += 1;
-            let u = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
-            let landed = u(m.modified()).max(u(m.created()));
-            let size = if m.is_dir() { 0 } else { m.len() };
+            let Some(n) = &s.now else { if let Some(i) = had { self.kill(i); done += 1; } continue };
+            let dir = n.attrs & 0x10 != 0;
             if let Some(i) = had {
-                if (self.flags[i as usize] & DIR != 0) == m.is_dir() { if !m.is_dir() { self.size[i as usize] = size; } self.landed[i as usize] = landed; continue; }
-                self.flags[i as usize] |= DEAD;
+                let k = i as usize;
+                if (self.flags[k] & DIR != 0) == dir && (s.all.is_none() || s.how != CAME | WENT) {
+                    let (size, hid) = (if dir { self.size[k] } else { n.size }, flags_for("", false, n.attrs));
+                    let new = self.size[k] != size;
+                    if new { self.sums.take(); }
+                    if new || self.landed[k] != n.landed || self.flags[k] & HIDDEN != hid { done += 1; }
+                    (self.size[k], self.landed[k], self.flags[k]) = (size, n.landed, self.flags[k] & !HIDDEN | hid);
+                    if s.how & CAME != 0 && self.name(i) != name { self.spell(i, name); done += 1; }
+                    continue;
+                }
+                self.kill(i);
             }
-            let id = self.add(parent, New { name, flags: flags_for(name, m.is_dir(), std::os::windows::fs::MetadataExt::file_attributes(m)), size, landed });
-            if m.is_dir() && !m.file_type().is_symlink() && id != NONE { let full = Path::new(&self.root).join(rel); self.fill(id, &full, 0); }
+            done += 1;
+            let id = self.add(parent, New { name, flags: flags_for(name, dir, n.attrs), size: if dir { 0 } else { n.size }, landed: n.landed });
+            if let (Some(all), true) = (&s.all, id != NONE) { self.graft(id, all); }
         }
         done
     }
-    /// A folder that was moved in arrives as one event, so its insides have to be read here.
-    fn fill(&mut self, id: u32, p: &Path, depth: u32) {
-        if depth > 40 || self.shut(id) { return; }
-        let Ok(items) = crate::dir::list(p) else { return };
-        // Looked into, and nothing side by side: a folder that still has 0 here was never read.
-        self.size[id as usize] = self.len() as u64;
-        for it in items {
-            let child = self.add(id, New { name: &it.name, flags: flags_for(&it.name, it.dir, if it.hidden { 2 } else { 0 }), size: it.size, landed: it.landed });
-            if it.dir && child != NONE && !crate::dir::is_link(&it.path) { self.fill(child, &it.path, depth + 1); }
-        }
+    fn kill(&mut self, i: u32) { self.flags[i as usize] |= DEAD; self.sums.take(); }
+    /// Only the capitals are others.
+    fn spell(&mut self, i: u32, name: &str) {
+        let (a, b) = self.span(i);
+        for p in a..b { self.caps[p / 8] &= !(1 << (p % 8)); }
+        for c in fold(name).1 { let p = a + c; self.caps[p / 8] |= 1 << (p % 8); }
     }
+    /// Takes in a folder that was read by itself, as it was laid out there.
+    fn graft(&mut self, id: u32, all: &Volume) {
+        let from = self.len() as u32;
+        if self.names.len() + all.names.len() > u32::MAX as usize || self.len() + all.len() >= NONE as usize - 1 { return; }
+        self.building = true;
+        for i in 0..all.len() {
+            let p = all.parent[i];
+            let me = self.add(if p == NONE { id } else { from + p }, New { name: &all.name(i as u32), flags: all.flags[i], size: all.size(i as u32), landed: all.landed[i] });
+            let (a, n) = block(all.size[i]);
+            if all.flags[i] & DIR != 0 && n > 0 { self.size[me as usize] = (from + a) as u64 | (n as u64) << 32; }
+        }
+        self.building = false;
+        self.size[id as usize] = from as u64 | (all.parent.iter().take_while(|&&p| p == NONE).count() as u64) << 32;
+    }
+    /// So many names were added since the drive was read, or so much time went by, that it is better read again: names
+    /// that are gone stay until then.
+    pub fn tired(&self) -> bool { self.len() > self.base as usize / 4 * 5 + 20_000 || crate::now().abs_diff(self.scanned) > 7 * 86_400 }
+    /// When it turned up, or nothing for a clock that was set wrong: that must not hold a file at the top for ever.
+    fn when(&self, i: u32, now: u32) -> u32 { let t = self.landed[i as usize]; if t > now.saturating_add(3600) { 0 } else { t } }
     /// Files below a deleted folder keep their entry, so ask the whole chain.
     pub fn alive(&self, mut i: u32) -> bool {
         while i != NONE { if self.flags[i as usize] & DEAD != 0 { return false; } i = self.parent[i as usize]; }
@@ -200,16 +316,16 @@ impl Volume {
     /// share. A few milliseconds, so for a thread of its own. Drives are better asked together: `find`.
     pub fn search(&self, ask: &Ask, limit: usize, now: u32) -> Vec<(i32, u32)> {
         let (up, low) = self.tiers(ask, limit, now);
-        share(up, low, limit).into_iter().map(|(s, (i, _))| (s, i)).collect()
+        share(up, low, limit)
     }
-    /// What the readings find: those that stand above, and those below. With each id the number of its reading.
-    fn tiers(&self, ask: &Ask, limit: usize, now: u32) -> (Tier<(u32, u8)>, Tier<(u32, u8)>) {
+    /// What the readings find: those that stand above, and those below.
+    fn tiers(&self, ask: &Ask, limit: usize, now: u32) -> (Tier<u32>, Tier<u32>) {
         let (mut up, mut low) = (vec![], vec![]);
         if self.is_empty() || limit == 0 { return (up, low); }
         let top = std::iter::once(ask).chain(&ask.also).map(|a| a.rank).max().unwrap_or(0);
-        for (n, a) in std::iter::once(ask).chain(&ask.also).take(u8::MAX as usize).enumerate() {
+        for a in std::iter::once(ask).chain(&ask.also) {
             let Some(p) = Plan::new(self, ask, a) else { break };
-            (if a.rank == top { &mut up } else { &mut low }).extend(self.hits(&p, limit, now).into_iter().map(|(s, i)| (s.saturating_add(a.rank), (i, n as u8))));
+            (if a.rank == top { &mut up } else { &mut low }).extend(self.hits(&p, limit, now).into_iter().map(|(s, i)| (s.saturating_add(a.rank), i)));
         }
         (up, low)
     }
@@ -229,7 +345,7 @@ impl Volume {
         let bare = p.words.is_empty() && p.like.is_empty();
         self.chunks(|lo, hi| {
             let out = (lo as u32..hi as u32).filter(|&i| { let f = self.flags[i as usize]; f & DEAD == 0 && (!bare || f & (QUIET | HIDDEN) == 0) && self.fits(i, p) })
-                .filter_map(|i| if bare { Some(((self.landed[i as usize] / 2) as i32, i)) } else { self.score(i, p, None, now).map(|s| (s, i)) }).collect();
+                .filter_map(|i| if bare { Some(((self.when(i, now) / 2) as i32, i)) } else { self.score(i, p, None, now).map(|s| (s, i)) }).collect();
             self.best(out, limit, p)
         })
     }
@@ -276,7 +392,8 @@ impl Volume {
     }
     /// The newest `limit` files of a group in a folder and all folders in it.
     pub fn under(&self, at: u32, g: kind::Group, limit: usize) -> Vec<u32> {
-        let mut v: Vec<(u32, u32)> = (0..self.len() as u32).into_par_iter().filter(|&i| self.flags[i as usize] & (DIR | DEAD | HIDDEN) == 0 && self.inside(i, at) && self.alive(i) && (g == kind::Group::All || g.has(kind::of(&String::from_utf8_lossy(self.lower(i)))))).map(|i| (self.landed[i as usize], i)).collect();
+        let now = crate::now();
+        let mut v: Vec<(u32, u32)> = (0..self.len() as u32).into_par_iter().filter(|&i| self.flags[i as usize] & (DIR | DEAD | HIDDEN) == 0 && self.inside(i, at) && self.alive(i) && (g == kind::Group::All || g.has(kind::of(&String::from_utf8_lossy(self.lower(i)))))).map(|i| (self.when(i, now), i)).collect();
         v.par_sort_unstable_by(|a, b| b.cmp(a));
         v.truncate(limit);
         v.into_iter().map(|x| x.1).collect()
@@ -328,11 +445,11 @@ impl Volume {
         let name = self.lower(id);
         if self.flags[id as usize] & DEAD != 0 { return None; }
         let mut s = if p.like.is_empty() { 0 } else { 160 };
-        let bare = (!name.is_ascii()).then(|| plain(name));
+        let bare = OnceLock::new();
         for (i, w) in p.words.iter().enumerate() {
             let mut name = name;
             let mut at = match lead { Some((l, pos)) if l == i => Some(pos), _ => w.find(name) };
-            if let (None, Some(b)) = (at, &bare) { at = w.find(b); name = b; }
+            if at.is_none() && !name.is_ascii() { let b = bare.get_or_init(|| plain(name)); at = w.find(b); name = b; }
             let long = w.needle().len();
             match at {
                 Some(p) => {
@@ -362,12 +479,13 @@ impl Volume {
         if f & QUIET != 0 { s -= 110 }
         if f & HIDDEN != 0 { s -= 30 }
         if self.parent[id as usize] == NONE { s += 25 }
-        let days = now.saturating_sub(self.landed[id as usize]) / 86_400;
+        let days = now.saturating_sub(self.when(id, now)) / 86_400;
         s + match days { 0 => 40, 1..=6 => 28, 7..=30 => 16, 31..=180 => 6, _ => 0 }
     }
-    /// What every folder holds, with all that is below it. A fraction of a second, so for a thread of its own.
-    /// Something with two names on the drive counts twice, as it does in Explorer.
-    pub fn totals(&self) -> Totals {
+    /// What every folder holds, with all that is below it. A fraction of a second, so for a thread of its own, and kept
+    /// until something changes. Something with two names on the drive counts twice, as it does in Explorer.
+    pub fn totals(&self) -> &Totals { self.sums.get_or_init(|| self.add_up()) }
+    fn add_up(&self) -> Totals {
         let n = self.len();
         let mut all: Vec<Total> = vec![Total::default(); n];
         let mut root = Total::default();
@@ -375,31 +493,13 @@ impl Volume {
             let f = self.flags[i];
             if f & DEAD != 0 { None } else if f & DIR == 0 { Some(Total { bytes: self.size[i], files: 1, part: false }) } else { Some(Total { part: self.shut(i as u32), ..Default::default() }) }
         };
-        // Whatever stands in the list, what lies beyond it is nobody's folder.
-        let put = |all: &mut [Total], root: &mut Total, i: usize, t: Total| {
-            let up = self.parent[i];
-            if let Some(u) = if up == NONE { Some(root) } else { all.get_mut(up as usize) } { u.bytes = u.bytes.saturating_add(t.bytes); u.files = u.files.saturating_add(t.files); u.part |= t.part; }
-        };
-        if self.parent.par_iter().enumerate().all(|(i, &p)| p == NONE || (p as usize) < i) {
-            // A folder is always listed before what is in it. From the end, each is complete when its turn comes.
-            for i in (0..n).rev() {
-                let Some(t) = own(i) else { all[i] = Total::default(); continue };
-                let t = Total { bytes: t.bytes.saturating_add(all[i].bytes), files: t.files + all[i].files, part: t.part | all[i].part };
-                put(&mut all, &mut root, i, t);
-                if self.flags[i] & DIR != 0 { all[i] = t; }
-            }
-        } else {
-            // Any other order: a folder is done when all that is in it is.
-            let mut open = vec![0u32; n];
-            for &p in &self.parent { if let Some(o) = open.get_mut(p as usize) { *o += 1; } }
-            let mut todo: Vec<u32> = (0..n as u32).filter(|&i| open[i as usize] == 0).collect();
-            while let Some(i) = todo.pop() {
-                let i = i as usize;
-                let t = own(i).map(|t| Total { bytes: t.bytes.saturating_add(all[i].bytes), files: t.files.saturating_add(all[i].files), part: t.part | all[i].part });
-                if let Some(t) = t { put(&mut all, &mut root, i, t); }
-                all[i] = t.filter(|_| self.flags[i] & DIR != 0).unwrap_or_default();
-                if let Some(o) = open.get_mut(self.parent[i] as usize) { *o -= 1; if *o == 0 { todo.push(self.parent[i]); } }
-            }
+        // A folder always stands before what is in it. From the end, each is complete when its turn comes.
+        for i in (0..n).rev() {
+            let Some(t) = own(i) else { all[i] = Total::default(); continue };
+            let t = Total { bytes: t.bytes.saturating_add(all[i].bytes), files: t.files + all[i].files, part: t.part | all[i].part };
+            let u = match self.parent[i] { NONE => &mut root, up => &mut all[up as usize] };
+            (u.bytes, u.files, u.part) = (u.bytes.saturating_add(t.bytes), u.files + t.files, u.part | t.part);
+            if self.flags[i] & DIR != 0 { all[i] = t; }
         }
         // Only folders are kept, which are few beside the files.
         let ids: Vec<u32> = (0..n as u32).into_par_iter().filter(|&i| self.flags[i as usize] & (DIR | DEAD) == DIR).collect();
@@ -434,32 +534,30 @@ impl Volume {
         crate::store::save_with(file, |f| {
         let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
         w.write_all(MAGIC)?;
-        for v in [self.root.len() as u64, self.names.len() as u64, self.len() as u64, self.scanned as u64, self.base as u64] { w.write_all(&v.to_le_bytes())?; }
+        for v in [self.root.len() as u64, self.names.len() as u64, self.len() as u64, self.scanned as u64, self.base as u64, self.disk as u64, self.mark.0, self.mark.1] { w.write_all(&v.to_le_bytes())?; }
         w.write_all(self.root.as_bytes())?;
         w.write_all(&self.names)?;
         w.write_all(&self.caps)?;
         w.write_all(&self.flags)?;
-        for a in [&self.ends, &self.parent, &self.landed] { for c in a.chunks(8192) { w.write_all(&c.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?; } }
-        for c in self.size.chunks(8192) { w.write_all(&c.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?; }
+        for a in [&self.ends, &self.parent, &self.landed] { w.write_all(raw(a))?; }
+        w.write_all(raw(&self.size))?;
         w.write_all(MAGIC)?;
         w.flush()
         })
     }
     /// Anything that does not add up means the file is thrown away and the drive is read again.
     pub fn load(file: &Path, root: &str) -> Option<Volume> {
-        let b = crate::store::read(file, 1 << 30).ok()?;
-        let mut at = 0usize;
-        let mut take = |n: usize| -> Option<&[u8]> { let s = b.get(at..at.checked_add(n)?)?; at += n; Some(s) };
-        if take(8)? != MAGIC { return None; }
-        let mut num = || -> Option<usize> { Some(u64::from_le_bytes(take(8)?.try_into().ok()?) as usize) };
-        let (r, n, c, scanned, base) = (num()?, num()?, num()?, num()?, num()?);
-        let u32s = |s: &[u8]| s.chunks_exact(4).map(|x| u32::from_le_bytes(x.try_into().unwrap())).collect::<Vec<_>>();
-        let mut v = Volume { root: String::from_utf8(take(r)?.to_vec()).ok()?, names: take(n)?.to_vec(), caps: take(n.div_ceil(8))?.to_vec(), flags: take(c)?.to_vec(), scanned: scanned as u32, base: base as u32, ..Default::default() };
-        v.ends = u32s(take(c.checked_mul(4)?)?);
-        v.parent = u32s(take(c * 4)?);
-        v.landed = u32s(take(c * 4)?);
-        v.size = take(c.checked_mul(8)?)?.chunks_exact(8).map(|x| u64::from_le_bytes(x.try_into().unwrap())).collect();
-        if take(8)? != MAGIC || v.ends.last().map_or(0, |&e| e as usize) != n || !v.ends.is_sorted() || v.parent.iter().enumerate().any(|(i, &p)| p != NONE && p as usize >= i) { return None; }
+        let mut f = std::fs::File::open(crate::dir::exact(file)).ok()?;
+        let all = f.metadata().ok()?.len();
+        let head: Vec<u64> = part(&mut f, 9)?;
+        let &[magic, r, n, c, scanned, base, disk, m0, m1] = &head[..] else { return None };
+        // Nothing is set aside for numbers that the file can't hold.
+        let need = r.checked_add(n)?.checked_add(n.div_ceil(8))?.checked_add(c.checked_mul(21)?)?.checked_add(80)?;
+        if magic.to_le_bytes() != *MAGIC || need != all || disk != walk::serial(root) as u64 { return None; }
+        let (n, c) = (n as usize, c as usize);
+        // Each part goes straight to where it stays.
+        let mut v = Volume { root: String::from_utf8(part(&mut f, r as usize)?).ok()?, names: part(&mut f, n)?, caps: part(&mut f, n.div_ceil(8))?, flags: part(&mut f, c)?, ends: part(&mut f, c)?, parent: part(&mut f, c)?, landed: part(&mut f, c)?, size: part(&mut f, c)?, scanned: scanned as u32, base: base as u32, disk: disk as u32, mark: (m0, m1), ..Default::default() };
+        if part::<u8>(&mut f, 8)? != MAGIC || v.ends.last().map_or(0, |&e| e as usize) != n || !v.ends.is_sorted() || v.parent.iter().enumerate().any(|(i, &p)| p != NONE && p as usize >= i) { return None; }
         // Names are cut out by these ends, so each has to fall between two letters.
         let t = std::str::from_utf8(&v.names).ok()?;
         if v.ends.iter().any(|&e| !t.is_char_boundary(e as usize)) { return None; }
@@ -467,7 +565,7 @@ impl Volume {
         if !v.root.eq_ignore_ascii_case(root) || memchr::memchr3(b'\\', b'/', 0, &v.names).is_some() || (0..c as u32).any(|i| matches!(v.lower(i), b"." | b"..")) { return None; }
         for i in 0..c as u32 {
             if v.flags[i as usize] & DIR != 0 { let (a, n) = block(v.size[i as usize]); if a as u64 + n as u64 > c as u64 { return None; } }
-            if !v.lower(i).is_ascii() { v.odd.push(i); }
+            if !v.lower(i).is_ascii() && plain(v.lower(i)) != v.lower(i) { v.odd.push(i); }
             if i >= v.base || v.parent[i as usize] == NONE { let k = key(v.parent[i as usize], v.lower(i)); v.fresh.insert(k, i); }
         }
         Some(v)
@@ -480,6 +578,7 @@ pub struct Total { pub bytes: u64, pub files: u32,
     /// Some folder below is only listed and was not looked into, so it is really more.
     pub part: bool }
 /// 20 bytes for each folder of the drive, so 15 MB when there are 5 million names. While it is worked out, 16 for every name.
+#[derive(Debug)]
 pub struct Totals { ids: Vec<u32>, each: Vec<Total>, root: Total }
 impl Totals {
     /// `NONE` is the whole drive. A file, or a folder that is gone, holds nothing.
@@ -487,18 +586,14 @@ impl Totals {
 }
 
 type Tier<T> = Vec<(i32, T)>;
-/// Something that can be found twice: the same place counts once, whichever reading it came from.
-trait Place { type Id: Eq + std::hash::Hash; fn id(&self) -> Self::Id; }
-impl Place for (u32, u8) { type Id = u32; fn id(&self) -> u32 { self.0 } }
-impl Place for (usize, u32, u8) { type Id = (usize, u32); fn id(&self) -> (usize, u32) { (self.0, self.1) } }
-/// The best `limit` of both, those from `up` first. When there are too many, `low` still gets a quarter, or
+/// The best `limit` of both, those from `up` first, and each place once, whichever reading it came from. When there are too many, `low` still gets a quarter, or
 /// nobody would ever see that a word can be meant another way.
-fn share<T: Place + Copy + Ord + Send>(mut up: Tier<T>, mut low: Tier<T>, limit: usize) -> Tier<T> {
+fn share<T: std::hash::Hash + Copy + Ord + Send>(mut up: Tier<T>, mut low: Tier<T>, limit: usize) -> Tier<T> {
     let mut have = HashSet::new();
     for v in [&mut up, &mut low] {
         v.par_sort_unstable_by(|a, b| b.cmp(a));
         let mut n = 0;
-        v.retain(|x| n < limit && have.insert(x.1.id()) && { n += 1; true });
+        v.retain(|x| n < limit && have.insert(x.1) && { n += 1; true });
     }
     let l = low.len().min((limit / 4).max(limit.saturating_sub(up.len())));
     up.truncate(limit - l);
@@ -510,8 +605,6 @@ fn share<T: Place + Copy + Ord + Send>(mut up: Tier<T>, mut low: Tier<T>, limit:
 pub struct Match { pub score: i32,
     /// Which of the drives, and which name there.
     pub vol: usize, pub id: u32,
-    /// Which reading found it, for `Ask::reading`: only that one's `dims` and `marks` are about it.
-    pub reading: usize,
     /// Not what was typed, but close to it.
     pub guess: bool }
 /// Everything at once, best first: all readings of each question, on all drives, and names with a slip of the
@@ -521,27 +614,27 @@ pub fn find(vols: &[&Volume], asks: &[Ask], limit: usize, now: u32) -> Vec<Match
     let (mut up, mut low) = (vec![], vec![]);
     for a in asks { for (n, v) in vols.iter().enumerate() {
         let (u, l) = v.tiers(a, limit, now);
-        up.extend(u.into_iter().map(|(s, (i, r))| (s, (n, i, r))));
-        low.extend(l.into_iter().map(|(s, (i, r))| (s, (n, i, r))));
+        up.extend(u.into_iter().map(|(s, i)| (s, (n, i))));
+        low.extend(l.into_iter().map(|(s, i)| (s, (n, i))));
     } }
-    let found = |(score, (vol, id, r)): (i32, (usize, u32, u8)), guess| Match { score, vol, id, reading: r as usize, guess };
+    let found = |(score, (vol, id)): (i32, (usize, u32)), guess| Match { score, vol, id, guess };
     let mut out: Vec<Match> = share(up, low, limit).into_iter().map(|x| found(x, false)).collect();
     if out.len() < 5 {
         let mut more = vec![];
-        for a in asks { for (n, v) in vols.iter().enumerate() { more.extend(v.slips(a, limit, now).into_iter().map(|(s, (i, r))| (s, (n, i, r)))); } }
+        for a in asks { for (n, v) in vols.iter().enumerate() { more.extend(v.slips(a, limit, now).into_iter().map(|(s, i)| (s, (n, i)))); } }
         // Asked in several folders, one may have found what is near for another.
         let have: HashSet<(usize, u32)> = out.iter().map(|f| (f.vol, f.id)).collect();
-        more.retain(|x| !have.contains(&x.1.id()));
+        more.retain(|x| !have.contains(&x.1));
         out.extend(share(more, vec![], limit - out.len().min(limit)).into_iter().map(|x| found(x, true)));
     }
     out
 }
 /// A question made ready for one drive.
 pub(crate) struct Plan<'a> { pub ask: &'a Ask, group: kind::Group, pub at: u32, skip: Vec<u32>, pub words: Vec<memmem::Finder<'static>>,
-    like: Vec<Vec<u8>>, piece: Option<memmem::Finder<'static>>, not: Vec<memmem::Finder<'static>>, not_like: Vec<Vec<u8>>, totals: Option<Totals> }
+    like: Vec<Vec<u8>>, piece: Option<memmem::Finder<'static>>, not: Vec<memmem::Finder<'static>>, not_like: Vec<Vec<u8>>, totals: Option<&'a Totals> }
 impl<'a> Plan<'a> {
     /// `whole` says where to look, `a` is one reading of it. `None` when that place is not on this drive.
-    pub fn new(v: &Volume, whole: &Ask, a: &'a Ask) -> Option<Plan<'a>> {
+    pub fn new(v: &'a Volume, whole: &Ask, a: &'a Ask) -> Option<Plan<'a>> {
         let at = match &whole.within { Some(p) => v.folder(p)?, None => NONE };
         let mut skip = Vec::new();
         for p in &whole.skip { match v.folder(p) { Some(NONE) if at == NONE => return None, Some(i) if i != NONE => skip.push(i), _ => {} } }
@@ -555,9 +648,17 @@ impl<'a> Plan<'a> {
             totals: (folders && (a.min > 0 || a.max < u64::MAX)).then(|| v.totals()) })
     }
 }
-const MAGIC: &[u8; 8] = b"TIDEid03";
+const MAGIC: &[u8; 8] = b"TIDEid04";
+/// Numbers as they lie in memory, which is how they are kept: there is no Windows that turns them round.
+fn raw<T: Copy>(v: &[T]) -> &[u8] { unsafe { std::slice::from_raw_parts(v.as_ptr() as _, size_of_val(v)) } }
+fn part<T: Copy + Default>(f: &mut std::fs::File, n: usize) -> Option<Vec<T>> {
+    let mut v = vec![T::default(); n];
+    f.read_exact(unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as _, size_of_val(&v[..])) }).ok()?;
+    Some(v)
+}
 fn block(size: u64) -> (u32, u32) { (size as u32, (size >> 32) as u32) }
 
+fn closed(lower: &str, flags: u8) -> bool { kind::pruned(lower) || flags & QUIET != 0 && kind::cache(lower) }
 pub fn flags_for(name: &str, dir: bool, attrs: u32) -> u8 {
     let mut f = if dir { DIR } else { 0 };
     if attrs & 6 != 0 { f |= HIDDEN }

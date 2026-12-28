@@ -123,6 +123,13 @@ fn twins_only_when_every_byte_matches() {
     assert_eq!(clear::source(&d.join("b.bin")), None);
     std::fs::remove_dir_all(d).unwrap();
 }
+fn learn(v: Volume, root: &str, rels: &[&str]) -> Volume {
+    let list = std::sync::RwLock::new(Some(v));
+    let seen = deepen(&list, root, tide_core::index::ask(root, rels.iter().map(|r| (r.to_string(), CAME))), true, &AtomicBool::new(false));
+    let mut v = list.into_inner().unwrap().unwrap();
+    v.refresh_all(&seen);
+    v
+}
 #[test]
 fn many_changes_at_once() {
     let root = std::env::temp_dir().join(format!("tide-many-{}", std::process::id()));
@@ -133,16 +140,17 @@ fn many_changes_at_once() {
     std::fs::write(root.join("new/sub/kept.pdf"), "x").unwrap();
     std::fs::write(root.join("new/kept2.pdf"), "x").unwrap();
     // A new folder is read whole, and its parts are reported as well: nothing may appear twice.
-    let all = || ["new\\sub\\kept.pdf", "new\\sub", "new", "new\\kept2.pdf"].map(String::from).to_vec();
-    v.refresh_all(seen(&r, all()));
-    v.refresh_all(seen(&r, all()));
+    let all = ["new\\sub\\kept.pdf", "new\\sub", "new", "new\\kept2.pdf"];
+    v = learn(v, &r, &all);
+    v = learn(v, &r, &all);
     assert_eq!(names(&v, &["kept"]).len(), 2);
     std::fs::remove_file(root.join("new/kept2.pdf")).unwrap();
-    v.refresh_all(seen(&r, all()));
+    v = learn(v, &r, &all);
     assert_eq!(names(&v, &["kept"]), ["kept.pdf"]);
-    std::fs::remove_dir_all(root).unwrap();
-    v.refresh_all(seen(&r, all()));
+    std::fs::remove_dir_all(root.join("new")).unwrap();
+    v = learn(v, &r, &all);
     assert!(names(&v, &["kept"]).is_empty());
+    std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
 fn working_copies_never_fill_what_landed() {
@@ -228,13 +236,13 @@ fn a_changed_index_never_breaks_anything() {
         for _ in 0..1 + next(3) { let i = next(b.len()); b[i] = next(256) as u8; }
         std::fs::write(&t, &b).unwrap();
         // Either it is refused, or everything that is asked of it has an answer.
-        if let Some(mut v) = Volume::load(&t, &vol().root) {
+        if let Some(v) = Volume::load(&t, &vol().root) {
             taken += 1;
             names(&v, &["review"]);
             v.dir("House Work\\Nora");
             for i in 0..v.len() as u32 { v.path(i); v.alive(i); v.under(i, kind::Group::All, 50); }
             projects::find(&[&v]);
-            v.refresh_all(seen(r"Q:\", vec![r"Q:\House Work\x.txt".into()]));
+            learn(v, r"C:\", &[r"House Work\x.txt"]);
         }
     }
     std::fs::remove_file(t).unwrap();

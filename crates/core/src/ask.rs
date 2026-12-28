@@ -338,8 +338,6 @@ impl Ask {
     }
     /// Short words for what was understood, in the order it was typed: "over 1 GB", "March 2025", "not draft".
     pub fn said(&self) -> Vec<String> { self.heard.clone() }
-    /// The reading a find belongs to: 0 is this one, the rest are in `also`.
-    pub fn reading(&self, n: usize) -> &Ask { if n == 0 { self } else { self.also.get(n - 1).unwrap_or(self) } }
 }
 
 /// `*` stands for anything, `?` for one letter, and the whole name has to fit. Both in the lower case of the list.
