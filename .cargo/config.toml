@@ -1,0 +1,3 @@
+# Everything the program needs is inside it: no "VCRUNTIME140.dll was not found" on a fresh PC.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

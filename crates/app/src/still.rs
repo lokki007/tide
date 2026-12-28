@@ -1,0 +1,114 @@
+//! Drives the real app without a window and writes what it would show to a picture file.
+//! `tide --still 1680x980@1.25 wall.bmp "go C:\some\folder" wait shot a.bmp "type review" wait shot b.bmp`
+use crate::{app::*, gfx::*, prefs, view, work};
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Win32::System::Ole::OleInitialize;
+
+pub fn run(args: &[String]) -> Result<()> {
+    unsafe { OleInitialize(None)?; }
+    let (size, scale) = args[0].split_once('@').unwrap();
+    let scale: f32 = scale.parse().unwrap();
+    let (w, h) = size.split_once('x').unwrap();
+    let (w, h) = ((w.parse::<f32>().unwrap() * scale) as u32, (h.parse::<f32>().unwrap() * scale) as u32);
+    // TIDE_WORLD=T:\=Sea=120=480;L:\=Laptop=90=250 (name, GB free, GB in all). TIDE_LIVE=1 reads and follows them, too.
+    if let Ok(w) = std::env::var("TIDE_WORLD") {
+        let gb = |s: &str| s.parse::<u64>().unwrap() << 30;
+        let _ = tide_core::walk::WORLD.set(w.split(';').map(|d| d.split('=').collect::<Vec<_>>()).map(|d| tide_core::walk::Drive { root: d[0].into(), label: d[1].into(), free: gb(d[2]), total: gb(d[3]), spins: false, fixed: true }).collect());
+    }
+    let desk = read(&args[1]);
+    let (work, rx) = work::Work::start(std::env::var_os("TIDE_LIVE").is_some()).desk(0, || {});
+    let mut p = prefs::Prefs::load();
+    let mut a = App::new(0, Gfx::new(scale)?, work, rx, { p.fresh = false; p });
+    a.open = Spring::at(1.0);
+    let paint = |a: &mut App| -> Result<Pixels> {
+        let mut g = a.g.take().unwrap();
+        let scale = scale * prefs::zoom();
+        g.set_scale(scale);
+        let r = g.still(w, h, &desk, |g| view::draw(a, g, w as f32 / scale, h as f32 / scale));
+        a.g = Some(g);
+        r
+    };
+    let settle = |a: &mut App, ms: u64| -> Result<()> {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) { a.news(); a.tick(); paint(a)?; std::thread::sleep(Duration::from_millis(8)); }
+        Ok(())
+    };
+    let mut i = 2;
+    while i < args.len() {
+        let (c, v) = args[i].split_once(' ').unwrap_or((&args[i], ""));
+        match c {
+            "go" => a.submit(v),
+            "place" => { a.act(Act::Go(match v { "landed" => work::Place::Landed, "projects" => work::Place::Projects, "home" => work::Place::Home, id => work::Place::Coll(id.into()) }), false, false); }
+            "look" => a.set("look", v, false),
+            "set" => { let (k, v) = v.split_once(' ').unwrap(); a.set(k, v, true) }
+            "get" => println!("{v}={}", a.prefs.get(v)),
+            "setup" => { a.setting = None; a.setup(crate::set::Sec::ALL.into_iter().find(|s| format!("{s:?}").to_lowercase() == v)) }
+            "open" => a.opened = Some(v.into()),
+            "add" => { let (id, p) = v.split_once(' ').unwrap(); a.add_folders(id, p.split(';').map(Into::into).collect()) }
+            "colls" => for c in &a.prefs.colls { println!("coll {} {:?} {:?} deep={} {:?}", c.id, c.name, c.only, c.deep, c.from.iter().map(|s| s.path.display().to_string()).collect::<Vec<_>>()) },
+            "grips" => for h in &a.hot { if let Act::Grip(g) = &h.act { println!("grip {g:?} {:.0},{:.0}", h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) } },
+            // The first thing on screen whose action is written like this.
+            "press" => { let r = a.hot.iter().rev().find(|h| h.r.w > 0.0 && h.r.h > 0.0 && format!("{:?}", h.act).starts_with(v)).map(|h| (h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0)); match r { Some((x, y)) => { a.moved(x, y); a.pressed(x, y, false, false); let r = a.released(x, y, false, false); if r != After::None { println!("after {r:?}") } } None => println!("nothing to press: {v}") } }
+            "unseen" => println!("unseen {} sel {:?} fit {}", a.unseen, a.sel, a.fit.len()),
+            "view" => a.view_to(prefs::View::ALL[v.parse::<usize>().unwrap() - 1]),
+            "flip" => a.flip(),
+            "preview" => println!("preview {:?}", a.folded.2),
+            "looks" => println!("looks {:?} {:?}", a.view(), a.sheet()),
+            "drag" => { let p = |s: &str| { let (x, y) = s.split_once(',').unwrap(); (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap()) }; let (f, t) = v.split_once(' ').unwrap(); let (f, t) = (p(f), p(t)); a.pressed(f.0, f.1, false, false); a.moved(t.0, t.1); a.moved(t.0, t.1); if !matches!(a.press, Some((_, _, Act::Big, _))) { a.released(t.0, t.1, false, false); } }
+            // A drag that has not been let go of yet.
+            "hold" => { let p = |s: &str| { let (x, y) = s.split_once(',').unwrap(); (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap()) }; let (f, t) = v.split_once(' ').unwrap(); let (f, t) = (p(f), p(t)); a.pressed(f.0, f.1, false, false); a.moved(t.0, t.1); }
+            "middle" => { let (x, y) = v.split_once(',').unwrap(); println!("after {:?}", a.middle(x.parse().unwrap(), y.parse().unwrap())); }
+            "right" => { let (x, y) = v.split_once(',').unwrap(); println!("after {:?}", a.context(x.parse().unwrap(), y.parse().unwrap())); }
+            "land" => { let (x, y) = v.split_once(',').unwrap(); println!("lands {:?}", a.landing(x.parse().unwrap(), y.parse().unwrap()).map(|l| l.0)); }
+            "pins" => a.prefs.pins = v.split(';').filter(|s| !s.is_empty()).map(|s| s.into()).collect(),
+            "type" => for c in v.chars() { a.char(c) },
+            "key" => { let mut k = v.split('+').collect::<Vec<_>>(); let n = u16::from_str_radix(k.pop().unwrap(), 16).unwrap(); let r = a.key(n, k.contains(&"ctrl"), k.contains(&"shift"), k.contains(&"alt")); match r {
+                After::None => {}
+                // As the window does it, with whatever clipboard this session has.
+                After::Clip(v, cut) => { if let Err(e) = crate::shell::copy(&v, cut, Default::default()) { println!("copy: {}", e.message()) } }
+                After::Paste(d) => { let (v, cut) = crate::shell::clip_files(); if cut { crate::shell::clip_clear(); } a.work.push(work::Job::Op(crate::shell::Op::Put(v, d, cut))); }
+                r => println!("after {r:?}"),
+            } }
+            "pick" => { let n = v.to_lowercase(); if let Some(i) = a.rows().iter().position(|r| r.name.to_lowercase() == n) { a.pick(i, false, false) } else { println!("not there: {v}") } }
+            "click" => { let (x, y) = v.split_once(',').unwrap(); let (x, y) = (x.parse().unwrap(), y.parse().unwrap()); a.moved(x, y); a.pressed(x, y, false, false); a.released(x, y, false, false); }
+            // The second of two clicks: "click" is the first.
+            "double" => { let (x, y) = v.split_once(',').unwrap(); let r = a.double(x.parse().unwrap(), y.parse().unwrap()); println!("after {r:?}") }
+            "ctrl" => { let n = v.to_lowercase(); if let Some(i) = a.rows().iter().position(|r| r.name.to_lowercase() == n) { a.pick(i, true, false); println!("cur {:?}", a.cur.and_then(|c| a.rows().get(c)).map(|r| r.name.clone())) } }
+            "remove" => { let _ = a.act(Act::Coll(crate::set::CollDo::Remove(v.into())), false, false); }
+            "over" => { let (x, y) = v.split_once(',').unwrap(); a.moved(x.parse().unwrap(), y.parse().unwrap()); }
+            "wheel" => a.wheel(v.trim_start_matches("ctrl ").parse().unwrap(), v.starts_with("ctrl ")),
+            "wait" => settle(&mut a, v.parse().unwrap_or(900))?,
+            "ready" => { let t = Instant::now(); while a.work.status().1 && t.elapsed().as_secs() < 40 { std::thread::sleep(Duration::from_millis(20)); } println!("ready after {:?}", t.elapsed()); a.reload(); }
+            // What the window would do with these, without a window.
+            "put" | "move" => { let (f, t) = v.split_once('|').unwrap(); let v = f.split(';').map(Into::into).collect(); a.work.push(work::Job::Op(crate::shell::Op::Put(v, t.into(), c == "move"))); }
+            "told" => a.told(v),
+            "picture" => { let mut d = 40u32.to_le_bytes().to_vec(); for n in [2u32, 2, 1 | 32 << 16, 0, 16, 0, 0, 0, 0] { d.extend(n.to_le_bytes()); } d.extend([200u8, 90, 30, 255].repeat(4)); match crate::shell::to_png(&d) { Some(p) => a.work.push(work::Job::Op(crate::shell::Op::Picture(v.into(), p))), None => println!("no picture") } }
+            "done" => { let t = Instant::now(); while a.work.busy.load(std::sync::atomic::Ordering::SeqCst) > 0 && t.elapsed().as_secs() < 20 { std::thread::sleep(Duration::from_millis(5)); } print!("[{} ms] ", t.elapsed().as_millis()); settle(&mut a, 120)?; }
+            "shot" => write(v, &paint(&mut a)?),
+            "say" => println!("{v}: {} | {} rows, sel {:?}, {:.1} ms, says {:?}, first {:?}", match &a.place { work::Place::Dir(d) => d.display().to_string(), p => format!("{p:?}") }, a.rows().len(), a.chosen().iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).collect::<Vec<_>>(), a.took, a.toast.as_ref().map(|t| &t.0), a.rows().iter().take(5).map(|r| r.name.clone()).collect::<Vec<_>>()),
+            "time" => { let t = Instant::now(); for _ in 0..60 { paint(&mut a)?; } println!("{:.2} ms a frame, reading the picture back included", t.elapsed().as_secs_f32() * 1000.0 / 60.0) }
+            _ => println!("? {c}"),
+        }
+        i += 1;
+    }
+    std::process::exit(0)
+}
+/// Plain 32-bit bitmaps, top row first.
+fn read(f: &str) -> Pixels {
+    let b = std::fs::read(f).expect("desktop picture");
+    let n = |i: usize| i32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+    let (off, w, h) = (n(10) as usize, n(18) as usize, n(22));
+    let hh = h.unsigned_abs() as usize;
+    let mut data = Vec::with_capacity(w * hh * 4);
+    for y in 0..hh { let r = if h > 0 { hh - 1 - y } else { y }; data.extend_from_slice(&b[off + r * w * 4..off + (r + 1) * w * 4]); }
+    data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+    Pixels { w: w as u32, h: hh as u32, data }
+}
+fn write(f: &str, p: &Pixels) {
+    let mut b = Vec::with_capacity(54 + p.data.len());
+    b.extend_from_slice(b"BM");
+    for v in [54 + p.data.len() as u32, 0, 54, 40, p.w, (-(p.h as i32)) as u32, 1 | 32 << 16, 0, p.data.len() as u32, 0, 0, 0, 0] { b.extend_from_slice(&v.to_le_bytes()); }
+    b.extend_from_slice(&p.data);
+    std::fs::write(f, b).expect("picture");
+}

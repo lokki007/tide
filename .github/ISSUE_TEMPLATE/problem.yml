@@ -1,0 +1,14 @@
+name: Something is wrong
+description: Tell what happened
+body:
+  - type: markdown
+    attributes:
+      value: "Pictures of a file explorer show names of files and people. Please look before you attach one. For anything that could harm people, use [a private report](https://github.com/lokki007/tide/security/advisories/new) instead."
+  - type: textarea
+    attributes: { label: What did you do, and what happened? }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Which version of Tide?, description: "Settings, About" }
+    validations: { required: true }
+  - type: input
+    attributes: { label: Which version of Windows? }

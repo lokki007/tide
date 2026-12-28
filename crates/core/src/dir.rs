@@ -1,0 +1,193 @@
+//! Reading one folder, as fast as Windows allows, and putting it in the order people expect.
+use crate::kind::{self, Kind};
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Storage::FileSystem::*;
+
+pub struct Raw<'a> { pub name: &'a [u16], pub attrs: u32, pub size: u64, pub written: u32, pub created: u32 }
+impl Raw<'_> {
+    pub fn is_dir(&self) -> bool { self.attrs & FILE_ATTRIBUTE_DIRECTORY != 0 }
+    pub fn is_link(&self) -> bool { self.attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 }
+    pub fn hidden(&self) -> bool { self.attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0 }
+}
+fn unix(t: FILETIME) -> u32 {
+    let v = ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
+    (v / 10_000_000).saturating_sub(11_644_473_600).min(u32::MAX as u64) as u32
+}
+/// Works past 260 characters, which deep project folders reach easily.
+pub fn wide(p: &Path, tail: &str) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    let mut w: Vec<u16> = p.as_os_str().encode_wide().map(|c| if c == b'/' as u16 { b'\\' as u16 } else { c }).collect();
+    let s = String::from_utf16_lossy(&w[..w.len().min(4)]);
+    if s.starts_with(r"\\?\") || s.starts_with(r"\\.\") {
+    } else if s.starts_with(r"\\") {
+        w.splice(0..2, r"\\?\UNC\".encode_utf16());
+    } else {
+        w.splice(0..0, r"\\?\".encode_utf16());
+    }
+    if !tail.is_empty() {
+        if w.last() != Some(&(b'\\' as u16)) { w.push(b'\\' as u16); }
+        w.extend(tail.encode_utf16());
+    }
+    w.push(0);
+    w
+}
+pub fn each(p: &Path, mut f: impl FnMut(Raw)) -> std::io::Result<()> {
+    unsafe {
+        let w = wide(p, "*");
+        let mut d: WIN32_FIND_DATAW = std::mem::zeroed();
+        let h = FindFirstFileExW(w.as_ptr(), FindExInfoBasic, &mut d as *mut _ as *mut _, FindExSearchNameMatch, std::ptr::null(), FIND_FIRST_EX_LARGE_FETCH);
+        if h == INVALID_HANDLE_VALUE {
+            let e = std::io::Error::last_os_error();
+            return if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) { Ok(()) } else { Err(e) };
+        }
+        loop {
+            let n = d.cFileName.iter().position(|&c| c == 0).unwrap_or(260);
+            let name = &d.cFileName[..n];
+            if !matches!(name, [46] | [46, 46]) {
+                f(Raw { name, attrs: d.dwFileAttributes, size: ((d.nFileSizeHigh as u64) << 32) | d.nFileSizeLow as u64, written: unix(d.ftLastWriteTime), created: unix(d.ftCreationTime) });
+            }
+            if FindNextFileW(h, &mut d) == 0 { break; }
+        }
+        let e = GetLastError();
+        FindClose(h);
+        if e == ERROR_NO_MORE_FILES { Ok(()) } else { Err(std::io::Error::from_raw_os_error(e as i32)) }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub name: String,
+    pub path: PathBuf,
+    pub dir: bool,
+    pub hidden: bool,
+    pub size: u64,
+    /// When it was last changed.
+    pub time: u32,
+    /// When it turned up here: the later of made and changed, so an unpacked old file counts as new.
+    pub landed: u32,
+    pub kind: Kind,
+    /// A few words shown beside the name: a drive, a folder, "3 copies".
+    pub note: String,
+}
+impl Item {
+    pub fn at(path: PathBuf) -> Option<Item> {
+        use std::os::windows::fs::MetadataExt;
+        // What a link points at says more than the link, unless another computer had to be asked for it.
+        let m = if leads_out(&path) && !path.starts_with(r"\\") { std::fs::symlink_metadata(&path) } else { std::fs::metadata(&path) }.ok()?;
+        let dir = m.file_attributes() & 0x10 != 0;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
+        let u = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
+        let (w, c) = (u(m.modified()), u(m.created()));
+        Some(Item { kind: if dir { Kind::Folder } else { kind::of(&name) }, dir, hidden: m.file_attributes() & 6 != 0, size: if dir { 0 } else { m.len() }, time: w, landed: w.max(c), note: String::new(), name, path })
+    }
+}
+pub fn list(p: &Path) -> std::io::Result<Vec<Item>> {
+    let mut out = Vec::new();
+    each(p, |r| {
+        let name = String::from_utf16_lossy(r.name);
+        // Join the raw name so odd characters still lead back to the real file.
+        let path = p.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name));
+        out.push(Item { kind: if r.is_dir() { Kind::Folder } else { kind::of(&name) }, dir: r.is_dir(), hidden: r.hidden(), size: if r.is_dir() { 0 } else { r.size }, time: r.written, landed: r.written.max(r.created), note: String::new(), name, path });
+    })?;
+    Ok(out)
+}
+
+/// "file 9" before "file 10", and capitals do not matter.
+pub fn natural(a: &str, b: &str) -> Ordering {
+    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => return a.cmp(b),
+            (None, _) => return Ordering::Less,
+            (_, None) => return Ordering::Greater,
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                let run = |i: &mut std::iter::Peekable<std::str::Chars>| {
+                    let mut s = String::new();
+                    while let Some(c) = i.next_if(|c| c.is_ascii_digit()) { if !(s.is_empty() && c == '0') { s.push(c) } }
+                    s
+                };
+                let (m, n) = (run(&mut x), run(&mut y));
+                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                if o != Ordering::Equal { return o; }
+            }
+            (Some(p), Some(q)) => {
+                let o = p.to_lowercase().cmp(q.to_lowercase());
+                if o != Ordering::Equal { return o; }
+                x.next();
+                y.next();
+            }
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort { Name, Newest, Largest, Kind }
+pub fn sort(v: &mut [Item], by: Sort) { arrange(v, by, true) }
+/// `first`: folders before files where the order is by name or kind.
+pub fn arrange(v: &mut [Item], by: Sort, first: bool) {
+    let up = |a: &Item, b: &Item| if first { b.dir.cmp(&a.dir) } else { Ordering::Equal };
+    match by {
+        Sort::Name => v.sort_by(|a, b| up(a, b).then_with(|| natural(&a.name, &b.name))),
+        Sort::Newest => v.sort_by(|a, b| b.landed.cmp(&a.landed).then_with(|| natural(&a.name, &b.name))),
+        Sort::Largest => v.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| natural(&a.name, &b.name))),
+        Sort::Kind => v.sort_by(|a, b| up(a, b).then_with(|| a.kind.word().cmp(b.kind.word())).then_with(|| natural(&a.name, &b.name))),
+    }
+}
+pub fn size_words(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let (mut v, mut i) = (n as f64, 0);
+    while v >= 1000.0 && i < 4 { v /= 1024.0; i += 1; }
+    if i == 0 { format!("{n} B") } else if v < 10.0 { format!("{v:.1} {}", U[i]) } else { format!("{v:.0} {}", U[i]) }
+}
+pub fn age_words(t: u32, now: u32) -> String {
+    let s = now.saturating_sub(t);
+    match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), 86_400..=172_799 => "yesterday".into(), 172_800..=1_209_599 => format!("{} days", s / 86_400), 1_209_600..=5_183_999 => format!("{} weeks", s / 604_800), 5_184_000..=63_071_999 => format!("{} months", s / 2_592_000), _ => format!("{} years", s / 31_536_000) }
+}
+/// Kept by a cloud service, with nothing but its name on this PC.
+pub fn online(p: &Path) -> bool { use std::os::windows::fs::MetadataExt; std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0) }
+/// Whether something has this name. A link counts as itself, whatever it points at.
+pub fn here(p: &Path) -> bool { std::fs::symlink_metadata(p).is_ok() }
+/// `rel` inside `base`, if it is there and no part of the way leads to another computer.
+pub fn within(base: &Path, rel: &Path) -> Option<PathBuf> {
+    let mut at = base.to_path_buf();
+    if leads_out(&at) { return None; }
+    for c in rel.components() { at.push(c); if leads_out(&at) { return None; } }
+    Some(at)
+}
+/// The beginning of a small file that a program left there, read only if it lies on this computer.
+pub fn note(p: &Path) -> Option<String> {
+    use std::io::Read;
+    if leads_out(p) || online(p) { return None; }
+    let mut b = Vec::new();
+    std::fs::File::open(p).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
+    Some(String::from_utf8_lossy(&b).into_owned())
+}
+/// Whether this is a link whose other end is on another computer. Only links themselves are read, step by
+/// step from the drive down, and never what they point at. One that can't be followed counts as well.
+/// Where `p` itself lies does not matter: somebody went there on purpose.
+pub fn leads_out(p: &Path) -> bool {
+    let link = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink());
+    // The part that is a link, and what comes after it.
+    let (mut at, mut rest) = match link(p) { Ok(true) => (p.to_path_buf(), PathBuf::new()), Ok(false) => return false, Err(_) => return true };
+    for _ in 0..24 {
+        let Ok(to) = std::fs::read_link(&at) else { return true };
+        let full = at.parent().unwrap_or(&at).join(to).join(&rest);
+        let t = full.to_string_lossy().replace('/', "\\");
+        let local = |t: &str| t.as_bytes().get(1) == Some(&b':') && t.as_bytes().get(2) == Some(&b'\\');
+        let volume = t.strip_prefix(r"\\?\").is_some_and(|t| t.to_lowercase().starts_with("volume{"));
+        let t = if volume { t.as_str() } else { t.strip_prefix(r"\\?\").unwrap_or(&t) };
+        if !volume && !local(t) { return true; }
+        // Without `.` and `..`, every part below is one that Windows would go through.
+        let mut clean = PathBuf::new();
+        let root = if volume { 2 } else { 0 };
+        for c in Path::new(t).components() { match c { std::path::Component::ParentDir => { if clean.components().count() > 2 + root { clean.pop(); } } std::path::Component::CurDir => {} c => clean.push(c) } }
+        let parts: Vec<PathBuf> = clean.ancestors().map(Path::to_path_buf).collect();
+        let mut next = None;
+        for a in parts.iter().rev().skip(1) { match link(a) { Ok(true) => { next = Some(a.clone()); break } Ok(false) => {} Err(_) => return true } }
+        let Some(n) = next else { return false };
+        rest = clean.strip_prefix(&n).map(Path::to_path_buf).unwrap_or_default();
+        at = n;
+    }
+    true
+}

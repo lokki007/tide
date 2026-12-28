@@ -1,0 +1,567 @@
+//! Everything slow happens here, never on the thread that draws.
+use crate::colls::{self, Coll};
+use crate::gfx::Pixels;
+use crate::shell;
+use tide_core::{ask::Ask, clear, dir, dir::Item, index::Volume, kind::{Group, Kind}, landed, now, paths, projects, walk};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
+use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
+
+#[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
+pub enum Place { #[default] Home, Dir(PathBuf), Coll(String), Projects, Landed, Copies(PathBuf), Clear(u8) }
+pub enum Job {
+    List(Place, u64),
+    Icon(String, PathBuf, i32, bool),
+    Look(PathBuf, Kind, i32),
+    Locate(String, PathBuf, PathBuf, u64),
+    Trail(PathBuf),
+    /// The last one: whether the coding agents' own records may be read for it.
+    Who(PathBuf, u32, bool),
+    /// How much a folder holds, counted on the disk itself.
+    Weigh(PathBuf),
+    Op(shell::Op),
+    /// Something another program asked for: exactly that path if it exists, else read as pasted text.
+    Reach(String, u64),
+    /// The newest files of each of these projects.
+    Fresh(Vec<PathBuf>),
+    Open(PathBuf),
+}
+pub enum Look { Picture(Pixels), Text(Vec<String>), Folder(Vec<Item>, usize), Nothing }
+pub enum News {
+    List(Place, u64, Result<Vec<Item>, String>),
+    Tile(usize, Vec<Item>),
+    Icon(String, Option<Pixels>),
+    /// Scrolled past before its turn came; ask again when it is back on screen.
+    Skipped(String),
+    Look(PathBuf, Look),
+    Hits(String, Vec<Item>, f32),
+    Located(paths::Found, String, u64),
+    Trail(PathBuf, Vec<Item>),
+    Who(PathBuf, String),
+    /// Bytes, files, and whether that is all of it.
+    Weight(PathBuf, u64, u64, bool),
+    Did(Result<(Option<shell::Done>, String), String>),
+    Changed,
+    /// Files that have another name or place now, or none.
+    Moved(Vec<(PathBuf, Option<PathBuf>)>),
+    Say(String),
+    /// An undo that could not be done yet and may be tried again.
+    Kept(shell::Done),
+    /// Found, and whether to show it in its folder even when it is a folder itself.
+    Go(paths::Found, bool, u64),
+    /// The collections, or what is in them, changed.
+    Colls,
+    Fresh(Vec<(PathBuf, Vec<Item>)>),
+    Index,
+}
+/// One window: where its answers go, and which folders it shows.
+struct Desk { out: mpsc::Sender<News>, wake: Box<dyn Fn() + Send + Sync>, open: Vec<String>, /// The same for folders that are shown with all that lies deeper in them.
+    deep: Vec<String>, touched: bool, no: u64, busy: usize }
+/// A window's own line to the work that all windows share.
+pub struct Line { work: Arc<Work>, id: isize }
+impl std::ops::Deref for Line { type Target = Work; fn deref(&self) -> &Work { &self.work } }
+impl Line {
+    pub fn push(&self, j: Job) { self.work.push(self.id, j) }
+    pub fn search(&self, q: &str, within: Vec<PathBuf>, group: Group) { let mut a = self.work.ask.lock().unwrap(); a.retain(|x| x.0 != self.id); a.push_back((self.id, q.to_string(), within, group)); self.work.ask_bell.notify_one(); }
+    /// Keeps what is on screen right when something else changes it.
+    pub fn follow(&self, p: &[&Place]) { self.work.follow(self.id, p) }
+}
+impl Drop for Line { fn drop(&mut self) { self.work.desks.lock().unwrap().remove(&self.id); } }
+struct Slot { root: String, spins: bool, vol: RwLock<Option<Volume>>, scanning: AtomicBool, /// More changed at once than could be followed.
+    lost: AtomicBool }
+/// The most files a collection shows at once: the newest ones.
+pub const MOST: usize = 20_000;
+pub struct Work {
+    /// Lane 0 answers clicks, lane 1 fetches pictures, so neither waits for the other.
+    jobs: [Mutex<VecDeque<(isize, Job)>>; 2],
+    bell: [Condvar; 2],
+    home_due: Mutex<bool>,
+    home_bell: Condvar,
+    words: crate::words::Words,
+    clear: Mutex<[Vec<Item>; 3]>,
+    /// When the clearing-out lists were last made, and whether that is going on now.
+    tidied: Mutex<(Option<std::time::Instant>, bool)>,
+    pub busy: AtomicUsize,
+    ask: Mutex<VecDeque<(isize, String, Vec<PathBuf>, Group)>>,
+    ask_bell: Condvar,
+    slots: Vec<Slot>,
+    pub seen: AtomicUsize,
+    colls: RwLock<Vec<Coll>>,
+    /// Whether the text in screenshots may be read.
+    pub reads: AtomicBool,
+    desks: Mutex<HashMap<isize, Desk>>,
+    watch_no: AtomicU64,
+    stop: AtomicBool,
+}
+fn spelled(f: paths::Found) -> paths::Found { match f { paths::Found::Here(p) => paths::Found::Here(shell::spelled(&p)), paths::Found::Moved(p) => paths::Found::Moved(shell::spelled(&p)), f => f } }
+fn named(n: &str, f: impl FnOnce() + Send + 'static) { let _ = std::thread::Builder::new().name(n.into()).spawn(f); }
+/// `TIDE_STORE` points checks at a place of their own.
+pub fn store() -> PathBuf { if let Some(p) = std::env::var_os("TIDE_STORE") { return p.into(); } PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Tide") }
+
+impl Work {
+    pub fn start(live: bool) -> Arc<Work> {
+        let drives = walk::drives();
+        let mut slots: Vec<Slot> = drives.into_iter().filter(|d| d.fixed).map(|d| Slot { root: d.root, spins: d.spins, vol: RwLock::new(None), scanning: AtomicBool::new(false), lost: AtomicBool::new(false) }).collect();
+        slots.sort_by_key(|s| s.spins);
+        let w = Arc::new(Work { jobs: Default::default(), bell: Default::default(), home_due: Mutex::new(false), home_bell: Condvar::new(), words: crate::words::Words::load(), clear: Default::default(), tidied: Default::default(), busy: AtomicUsize::new(0), ask: Default::default(), ask_bell: Condvar::new(), slots, seen: AtomicUsize::new(0), colls: Default::default(), reads: AtomicBool::new(false), desks: Default::default(), watch_no: AtomicU64::new(0), stop: AtomicBool::new(false) });
+        for lane in [0, 0, 0, 1, 1, 1, 1] { let w = w.clone(); named(if lane == 0 { "lists" } else { "pictures" }, move || w.labour(lane)); }
+        { let w = w.clone(); named("home", move || w.homemaker()); }
+        if live { let w = w.clone(); named("words", move || w.reader()); }
+        if live { let w = w.clone(); named("open folder", move || loop { std::thread::sleep(std::time::Duration::from_millis(150)); for d in w.desks.lock().unwrap().values_mut() { if std::mem::take(&mut d.touched) { let _ = d.out.send(News::Changed); (d.wake)(); } } }); }
+        { let w = w.clone(); named("search", move || w.searcher()); }
+        for i in 0..w.slots.len() { let w = w.clone(); named("drive", move || w.keep(i, live)); }
+        w
+    }
+    pub fn desk(self: &Arc<Self>, id: isize, wake: impl Fn() + Send + Sync + 'static) -> (Line, mpsc::Receiver<News>) {
+        let (out, rx) = mpsc::channel();
+        self.desks.lock().unwrap().insert(id, Desk { out, wake: Box::new(wake), open: vec![], deep: vec![], touched: false, no: 0, busy: 0 });
+        (Line { work: self.clone(), id }, rx)
+    }
+    /// What the collections are now. Every window that shows one is told.
+    pub fn collect(&self, v: &[Coll]) {
+        { let mut c = self.colls.write().unwrap(); if *c == v { return; } *c = v.to_vec(); }
+        self.tidied.lock().unwrap().0 = None;
+        self.all(|| News::Colls);
+        self.refresh_home();
+    }
+    pub fn forget_words(&self) { self.words.forget() }
+    /// Whether Windows is still doing something this window asked for.
+    pub fn working(&self, id: isize) -> bool { self.desks.lock().unwrap().get(&id).is_some_and(|d| d.busy > 0) }
+    /// Whether files on this drive are known by name.
+    pub fn knows(&self, p: &Path) -> bool { let p = p.to_string_lossy().to_lowercase(); self.slots.iter().any(|s| p.starts_with(&s.root.to_lowercase())) }
+    fn tell(&self, id: isize, n: News) { if let Some(d) = self.desks.lock().unwrap().get(&id) { let _ = d.out.send(n); (d.wake)(); } }
+    fn all(&self, n: impl Fn() -> News) { for d in self.desks.lock().unwrap().values() { let _ = d.out.send(n()); (d.wake)(); } }
+    /// Newest first: what is on screen now matters more than what was scrolled past.
+    fn push(self: &Arc<Self>, id: isize, j: Job) {
+        // Copying can take an hour and opening can hang, so neither may use up the threads that list folders.
+        // A place on the network can keep one waiting for minutes, too.
+        let far = |p: &Path| !self.knows(p);
+        let slow = match &j { Job::List(Place::Dir(p), _) | Job::Trail(p) | Job::Locate(_, _, p, _) => far(p),
+            Job::List(Place::Coll(id), _) => self.coll(id).is_some_and(|c| c.from.iter().any(|s| far(&s.path))),
+            // Counting a large folder takes a while.
+            Job::Weigh(_) => true, Job::Reach(t, _) => far(Path::new(t.strip_prefix("select:").unwrap_or(t))), _ => false };
+        if slow { let w = self.clone(); std::thread::spawn(move || { unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); } w.clone().doing(id, j); unsafe { windows::Win32::System::Ole::OleUninitialize() } }); return; }
+        if matches!(j, Job::Op(_) | Job::Open(_)) {
+            let w = self.clone();
+            let op = matches!(j, Job::Op(_)) as usize;
+            self.busy.fetch_add(op, SeqCst);
+            if let Some(d) = self.desks.lock().unwrap().get_mut(&id) { d.busy += op }
+            std::thread::spawn(move || {
+                unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
+                match j {
+                    Job::Op(o) => { let again = match &o { shell::Op::Undo(d @ (shell::Done::Renamed(..) | shell::Done::Renames(_) | shell::Done::Put(_))) => Some(d.clone()), _ => None };
+                        let back = if let shell::Op::Undo(d) = &o { (d.back(), d.paths()) } else { Default::default() };
+                        let r = shell::run_op(id, o);
+                        // Known by name at once, not a second later: the list is read again right after this.
+                        let (moved, paths) = match &r { Ok((Some(d), _)) => (d.went(), d.paths()), Ok((None, _)) => back, Err(_) => Default::default() };
+                        w.notice(&paths);
+                        if !moved.is_empty() { w.all(|| News::Moved(moved.clone())); }
+                        if let (Err(_), Some(d)) = (&r, again) { w.tell(id, News::Kept(d)) } w.tell(id, News::Did(r));
+                        // Only now, or the window that has to hear of it could be taken away first.
+                        if let Some(d) = w.desks.lock().unwrap().get_mut(&id) { d.busy -= 1 } w.busy.fetch_sub(1, SeqCst); }
+                    Job::Open(p) => if !shell::open(&p) { w.tell(id, News::Say("Nothing on this PC opens that kind of file".into())) },
+                    _ => {}
+                }
+                unsafe { windows::Win32::System::Ole::OleUninitialize() }
+            });
+            return;
+        }
+        let lane = matches!(j, Job::Icon(..) | Job::Look(..) | Job::Who(..)) as usize;
+        let mut q = self.jobs[lane].lock().unwrap();
+        // A file action must never wait behind pictures, and is never dropped.
+        q.push_front((id, j));
+        if q.len() > 600 { if let Some(i) = q.iter().rposition(|j| matches!(j, (_, Job::Icon(_, _, _, true)))) { if let Some((id, Job::Icon(k, ..))) = q.remove(i) { drop(q); self.tell(id, News::Skipped(k)); self.bell[lane].notify_one(); return; } } }
+        drop(q);
+        self.bell[lane].notify_one();
+    }
+    /// Brings what is known by name up to date for these.
+    fn notice(&self, v: &[PathBuf]) {
+        for s in &self.slots {
+            let n = s.root.len();
+            let rel: Vec<String> = v.iter().map(|p| p.to_string_lossy()).filter(|p| p.len() > n && p.get(..n).is_some_and(|r| r.eq_ignore_ascii_case(&s.root))).map(|p| p[n..].to_string()).filter(|p| worth(p)).collect();
+            if rel.is_empty() { continue; }
+            let seen = tide_core::index::seen(&s.root, rel);
+            if let Some(v) = s.vol.write().unwrap().as_mut() { v.refresh_all(seen); }
+        }
+    }
+    pub fn close(&self) { self.stop.store(true, Relaxed); }
+    /// (names known, still reading)
+    pub fn status(&self) -> (usize, bool) {
+        let mut n = 0;
+        let mut busy = false;
+        for s in &self.slots { match s.vol.try_read() { Ok(v) => match &*v { Some(v) => n += v.len(), None => busy = true }, _ => busy = true } }
+        (n, busy)
+    }
+    fn vols<T>(&self, f: impl FnOnce(&[&Volume]) -> T) -> T {
+        let g: Vec<_> = self.slots.iter().map(|s| s.vol.read().unwrap()).collect();
+        f(&g.iter().filter_map(|g| g.as_ref()).collect::<Vec<_>>())
+    }
+    fn labour(self: Arc<Self>, lane: usize) {
+        unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
+        loop {
+            let (id, j) = { let mut q = self.jobs[lane].lock().unwrap(); loop { if let Some(j) = q.pop_front() { break j; } q = self.bell[lane].wait(q).unwrap(); } };
+            self.clone().doing(id, j);
+        }
+    }
+    fn doing(self: Arc<Self>, id: isize, j: Job) {
+        {
+            match j {
+                Job::List(p, n) => {
+                    let r = self.list(&p);
+                    self.tell(id, News::List(p, n, r));
+                }
+                Job::Trail(p) => { let mut v = dir::list(&p).unwrap_or_default(); v.retain(|i| i.dir && !i.hidden); dir::sort(&mut v, dir::Sort::Name); self.tell(id, News::Trail(p, v)) }
+                Job::Who(p, t, agents) => {
+                    let s = match tide_core::clear::source(&p) { Some(s) => format!("Downloaded from {s}"), None => agents.then(|| crate::words::agent(&p, t)).flatten().map(|a| format!("Probably made by {a}")).unwrap_or_default() };
+                    self.tell(id, News::Who(p, s))
+                }
+                Job::Icon(k, p, px, thumb) => {
+                    // One picture serves every file with this ending, so ask about an empty one of our own: the first
+                    // one met may be gone already, and then all of them would stay blank.
+                    let own = k.starts_with('e').then(|| store().join("kinds").join(format!("file.{}", k.rsplit('|').next().unwrap_or("")).trim_end_matches('.')));
+                    if let Some(o) = &own { if !o.exists() { let _ = std::fs::create_dir_all(store().join("kinds")); let _ = std::fs::File::create(o); } }
+                    let from = own.as_deref().filter(|o| o.exists()).unwrap_or(&p);
+                    let mut i = shell::picture(from, px, thumb);
+                    // Windows sometimes says "not yet" to the first question, and one blank would stand for all.
+                    for n in 1..6 { if i.is_some() || thumb || !from.exists() { break; } std::thread::sleep(std::time::Duration::from_millis(60 * n)); i = shell::picture(from, px, thumb); } self.tell(id, News::Icon(k, i)) }
+                Job::Look(p, k, px) => { let l = look(&p, k, px); self.tell(id, News::Look(p, l)) }
+                Job::Locate(q, asis, p, n) => {
+                    // A folder may really be called "100%TEMP%" or end in a comma: as it was written comes first.
+                    let f = if asis.is_absolute() && asis.exists() { spelled(paths::Found::Here(asis)) } else { spelled(self.vols(|v| paths::locate(&p, v))) };
+                    self.tell(id, News::Located(f, q, n)) }
+                Job::Weigh(p) => { let (b, n, all) = weigh(&p, || self.desks.lock().unwrap().contains_key(&id)); self.tell(id, News::Weight(p, b, n, all)) }
+                Job::Fresh(v) => {
+                    let f = self.vols(|vols| {
+                        let mut p = projects::find(vols);
+                        p.retain(|p| v.contains(&p.path));
+                        let f = projects::newest(vols, &p, 5, now());
+                        p.into_iter().map(|p| p.path).zip(f).collect()
+                    });
+                    self.tell(id, News::Fresh(f))
+                }
+                Job::Reach(t, n) => {
+                    let (t, point) = match t.strip_prefix("select:") { Some(t) => (t.to_string(), true), None => (t, false) };
+                    let p = PathBuf::from(&t);
+                    let f = if p.is_absolute() && p.exists() { paths::Found::Here(p) } else { match paths::read(&t) { Some(p) => self.vols(|v| paths::locate(&p, v)), None => paths::Found::Gone } };
+                    self.tell(id, News::Go(spelled(f), point, n))
+                }
+                Job::Op(_) | Job::Open(_) => {}
+            }
+        }
+    }
+    fn searcher(self: Arc<Self>) {
+        loop {
+            let (id, q, within, group) = { let mut a = self.ask.lock().unwrap(); loop { if let Some(q) = a.pop_front() { break q; } a = self.ask_bell.wait(a).unwrap(); } };
+            let t = std::time::Instant::now();
+            let run = |ask: &Ask| self.vols(|v| {
+                let asks: Vec<Ask> = if within.is_empty() { vec![ask.clone()] } else { within.iter().map(|w| Ask { within: Some(w.clone()), ..ask.clone() }).collect() };
+                let mut h: Vec<(i32, usize, u32)> = asks.iter().flat_map(|ask| v.iter().enumerate().flat_map(move |(n, v)| v.search(ask, 200, now()).into_iter().map(move |(s, i)| (s, n, i)))).collect();
+                h.sort_by(|a, b| b.cmp(a));
+                h.dedup();
+                h.truncate(200);
+                h.into_iter().map(|(_, n, i)| {
+                    let v = v[n];
+                    let path = v.path(i);
+                    let name = v.name(i);
+                    let d = v.flags[i as usize] & tide_core::index::DIR != 0;
+                    let note = path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                    Item { kind: if d { Kind::Folder } else { tide_core::kind::of(&name) }, name, path, dir: d, hidden: false, size: v.size(i), time: v.landed[i as usize], landed: v.landed[i as usize], note }
+                }).collect::<Vec<_>>()
+            });
+            let plain = Ask { group, ..Ask::plain(&q) };
+            let mut items = run(&plain);
+            if let Some(a) = Ask::speech(&q, midnight()).map(|a| Ask { group, ..a }) {
+                let meant = run(&a);
+                // A time was named, so that is what was meant; otherwise names come first.
+                let (first, then) = if a.since > 0 || items.is_empty() { (meant, items) } else { (items, meant) };
+                let have: std::collections::HashSet<PathBuf> = first.iter().map(|i| i.path.clone()).collect();
+                items = first;
+                items.extend(then.into_iter().filter(|i| !have.contains(&i.path)));
+            }
+            let mut said = if self.reads.load(Relaxed) && (group == Group::All || group == Group::Pictures) { self.words.find(&plain.words) } else { vec![] };
+            if !within.is_empty() { said.retain(|i| within.iter().any(|w| i.path.starts_with(w))); }
+            // Words inside pictures sit right after the best names, or they would never be seen.
+            let at = items.len().min(12);
+            let have: std::collections::HashSet<PathBuf> = items.iter().take(at).map(|i| i.path.clone()).collect();
+            items.splice(at..at, said.into_iter().filter(|i| !have.contains(&i.path)));
+            items.truncate(200);
+            self.tell(id, News::Hits(q, items, t.elapsed().as_secs_f32() * 1000.0));
+        }
+    }
+    /// Owns the index of one drive for as long as the program runs.
+    fn keep(self: Arc<Self>, i: usize, live: bool) {
+        let s = &self.slots[i];
+        let file = store().join(format!("{}.idx", &s.root[..1]));
+        *s.vol.write().unwrap() = Volume::load(&file);
+        self.all(|| News::Index);
+        if !live { return; }
+        let missed: Arc<Mutex<Vec<String>>> = Default::default();
+        let due: Arc<Mutex<std::collections::HashSet<String>>> = Default::default();
+        let (me, d2) = (self.clone(), due.clone());
+        named("hears", move || walk::watch(Path::new(&me.slots[i].root), true, |c| {
+            // Too much at once to follow comes as nothing. What is open is read again, and soon the whole drive.
+            if let Some(c) = c {
+                let root = me.slots[i].root.to_lowercase();
+                let mut desks = me.desks.lock().unwrap();
+                if desks.values().any(|d| !d.open.is_empty()) {
+                    let ups: std::collections::HashSet<String> = c.iter().map(|p| { let p = p.to_lowercase(); p.rfind('\\').map_or(String::new(), |i| p[..i].to_string()) }).collect();
+                    for d in desks.values_mut() { d.touched |= d.open.iter().any(|w| w.strip_prefix(&root).is_some_and(|r| ups.contains(r.trim_end_matches('\\')))); }
+                }
+                drop(desks);
+                d2.lock().unwrap().extend(c.into_iter().filter(|p| worth(p)));
+            } else {
+                me.slots[i].lost.store(true, Relaxed);
+                for d in me.desks.lock().unwrap().values_mut() { d.touched |= !d.open.is_empty() || !d.deep.is_empty(); }
+            }
+            !me.stop.load(Relaxed)
+        }));
+        let (me, m2) = (self.clone(), missed.clone());
+        // Builds and agents write thousands of files a minute: take the changes in rounds.
+        named("follows", move || {
+            let s = &me.slots[i];
+            let mut told = std::time::Instant::now();
+            while !me.stop.load(Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(800));
+                let c: Vec<String> = std::mem::take(&mut *due.lock().unwrap()).into_iter().collect();
+                if c.is_empty() { continue; }
+                if s.scanning.load(Relaxed) { m2.lock().unwrap().extend(c.iter().cloned()); }
+                let low: Vec<String> = if me.desks.lock().unwrap().values().any(|d| !d.deep.is_empty()) { c.iter().map(|p| p.to_lowercase()).collect() } else { vec![] };
+                let seen = tide_core::index::seen(&s.root, c);
+                if let Some(v) = s.vol.write().unwrap().as_mut() { v.refresh_all(seen); }
+                // What is shown with all its depth comes from here, so it is told only now.
+                if !low.is_empty() { let root = s.root.to_lowercase(); for d in me.desks.lock().unwrap().values_mut() { d.touched |= d.deep.iter().filter_map(|w| w.strip_prefix(&root)).any(|w| { let w = w.trim_end_matches('\\'); low.iter().any(|p| w.is_empty() || p.strip_prefix(w).is_some_and(|r| r.starts_with('\\'))) }); } }
+                if told.elapsed().as_secs() > 5 { told = std::time::Instant::now(); me.all(|| News::Index); }
+            }
+        });
+        let mut fresh = true;
+        loop {
+            let old = s.vol.read().unwrap().as_ref().map(|v| v.scanned);
+            // Half a day between full reads is plenty while changes are being followed, but nobody followed
+            // them while Tide was closed, so it always begins with one.
+            let lost = s.lost.swap(false, Relaxed);
+            if lost || fresh || old.is_none_or(|t| now().saturating_sub(t) > 43_200) {
+                unsafe { use windows::Win32::System::Threading::*; let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+                s.scanning.store(true, Relaxed);
+                let threads = match (s.spins, old) { (true, _) => 3, (_, None) => 12, _ => 4 };
+                if let Some(mut v) = walk::scan(&s.root, threads, &self.seen, &self.stop) {
+                    let late = std::mem::take(&mut *missed.lock().unwrap());
+                    v.refresh_all(tide_core::index::seen(&s.root, late));
+                    let _ = std::fs::create_dir_all(store());
+                    let _ = v.save(&file);
+                    *s.vol.write().unwrap() = Some(v);
+                }
+                s.scanning.store(false, Relaxed);
+                // Whatever changed while the new one was being put in place.
+                let late = tide_core::index::seen(&s.root, std::mem::take(&mut *missed.lock().unwrap()));
+                if let Some(v) = s.vol.write().unwrap().as_mut() { v.refresh_all(late); }
+                self.all(|| News::Index);
+            }
+            fresh = false;
+            for n in 0..360 { std::thread::sleep(std::time::Duration::from_secs(5)); if self.stop.load(Relaxed) { return; } if n > 36 && s.lost.load(Relaxed) { break; } }
+            if let Some(v) = &*s.vol.read().unwrap() { let _ = v.save(&file); }
+        }
+    }
+    fn list(&self, p: &Place) -> Result<Vec<Item>, String> {
+        match p {
+            Place::Home => Ok(vec![]),
+            Place::Dir(d) => dir::list(d).map_err(|e| shell::words(&e)),
+            Place::Coll(id) => self.coll(id).map(|c| self.gather(&c)).ok_or_else(|| "This collection is not there any more".into()),
+            Place::Clear(n) => {
+                let mut v = self.tidy(*n);
+                v.retain(|i| dir::here(&i.path));
+                self.clear.lock().unwrap()[(*n).min(2) as usize] = v.clone();
+                Ok(v)
+            }
+            Place::Landed => Ok(self.vols(|v| landed::find(v, 30, 400, now()))),
+            Place::Projects => Ok(self.projects(500)),
+            Place::Copies(p) => Ok(self.vols(projects::find).into_iter().find(|x| &x.path == p).map(|x| std::iter::once(x.path).chain(x.copies).filter_map(Item::at).map(|mut i| { i.note = i.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(); i }).collect()).unwrap_or_default()),
+        }
+    }
+    pub fn coll(&self, id: &str) -> Option<Coll> { self.colls.read().unwrap().iter().find(|c| c.id == id).cloned() }
+    fn downloads(&self) -> Vec<PathBuf> { colls::downloads(&self.colls.read().unwrap()).map(|c| c.paths()).unwrap_or_default() }
+    /// Everything in a collection. A folder that is away for now, on a stick for instance, is just empty.
+    fn gather(&self, c: &Coll) -> Vec<Item> {
+        let mut all = Vec::new();
+        let mut had = std::collections::HashSet::new();
+        for (n, s) in c.from.iter().enumerate() {
+            let tag = if c.from.len() > 1 { c.label(n) } else { String::new() };
+            let v = if c.deep {
+                let known = self.vols(|v| v.iter().find_map(|v| v.folder(&s.path).map(|at| v.under(at, if c.only == Group::Pictures { Group::All } else { c.only }, usize::MAX).into_iter().filter(|&i| c.takes(tide_core::kind::of(&v.name(i)))).take(MOST).map(|i| { let name = v.name(i); Item { kind: tide_core::kind::of(&name), path: v.path(i), name, dir: false, hidden: false, size: v.size(i), time: v.landed[i as usize], landed: v.landed[i as usize], note: String::new() } }).collect::<Vec<_>>())));
+                known.unwrap_or_else(|| { let mut v = vec![]; walk_in(&s.path, 6, MOST, &mut v); v })
+            } else { dir::list(&s.path).unwrap_or_default() };
+            for mut i in v {
+                // One folder may lie inside another one: every file is shown once, as part of the inner one.
+                if i.name.eq_ignore_ascii_case("desktop.ini") || !c.takes(i.kind) || c.source(&i.path) != Some(n) || !had.insert(i.path.clone()) { continue; }
+                i.note = tag.clone();
+                all.push(i);
+            }
+        }
+        if all.len() > MOST { dir::sort(&mut all, dir::Sort::Newest); all.truncate(MOST); }
+        all
+    }
+    fn projects(&self, n: usize) -> Vec<Item> {
+        self.vols(projects::find).into_iter().take(n).map(|p| Item { name: p.name, dir: true, hidden: false, size: 0, time: p.touched, landed: p.touched, kind: Kind::Folder, note: match p.copies.len() { 0 => String::new(), 1 => "1 more copy".into(), n => format!("{n} more copies") }, path: p.path }).collect()
+    }
+    fn tidy(&self, n: u8) -> Vec<Item> {
+        match n {
+            0 => clear::installers(&self.downloads(), now()),
+            1 => clear::twins(&self.downloads()),
+            _ => { let mut p = self.downloads(); p.extend(self.slots.iter().map(|s| PathBuf::from(&s.root))); clear::logs(&p, now()) }
+        }
+    }
+    /// Asked for often, done once: requests that arrive meanwhile are answered together.
+    pub fn refresh_home(&self) { *self.home_due.lock().unwrap() = true; self.home_bell.notify_one(); }
+    fn homemaker(self: Arc<Self>) {
+        unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
+        loop {
+            { let mut d = self.home_due.lock().unwrap(); while !*d { d = self.home_bell.wait(d).unwrap(); } *d = false; }
+            self.clone().home();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+    }
+    /// Reads the text in screenshots, newest first, when nothing else wants the PC.
+    fn reader(self: Arc<Self>) {
+        unsafe {
+            use windows::Win32::System::Threading::*;
+            let _ = windows::Win32::System::Ole::OleInitialize(None);
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        let Some(e) = crate::words::engine() else { return };
+        let mut rounds = 0u32;
+        loop {
+            let c = if self.reads.load(Relaxed) { colls::shots(&self.colls.read().unwrap()).cloned() } else { None };
+            let mut v = c.map(|c| self.gather(&c)).unwrap_or_default();
+            v.retain(|i| i.kind == Kind::Picture && !self.words.known(i));
+            dir::sort(&mut v, dir::Sort::Newest);
+            v.retain(|i| !dir::online(&i.path));
+            if rounds % 20 == 0 { self.words.tidy(); }
+            rounds += 1;
+            for i in v { if self.stop.load(Relaxed) { return; } if !self.reads.load(Relaxed) { break; } self.words.read(&e, &i, &self.reads); std::thread::sleep(std::time::Duration::from_millis(120)); }
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+    fn home(self: Arc<Self>) {
+        let top = |mut v: Vec<Item>, n| { dir::sort(&mut v, dir::Sort::Newest); v.truncate(n); v };
+        let (dl, shots) = { let c = self.colls.read().unwrap(); (colls::downloads(&c).cloned(), colls::shots(&c).cloned()) };
+        let tile = |n, v: Vec<Item>| self.all(|| News::Tile(n, v.clone()));
+        let show = |c: &Coll, n: usize| { let mut v = self.gather(c); if n == 2 { v.retain(|i| !i.hidden && i.kind != Kind::Log); } tile(n, top(v, 12)); };
+        let mut far = vec![];
+        for (n, c) in [(2, dl), (3, shots)] {
+            let Some(c) = c else { tile(n, vec![]); continue };
+            // A place on the network may keep one waiting, so what lies on this PC is shown first.
+            let near = Coll { from: c.from.iter().filter(|s| self.knows(&s.path)).cloned().collect(), ..c.clone() };
+            if near.from.len() == c.from.len() { show(&c, n) } else { if !near.from.is_empty() { show(&near, n) } far.push((c, n)); }
+        }
+        tile(0, self.vols(|v| landed::find(v, 14, 12, now())));
+        for (c, n) in far { show(&c, n); }
+        let make = { let mut t = self.tidied.lock().unwrap(); let due = !t.1 && t.0.is_none_or(|t| t.elapsed().as_secs() > 900); t.1 |= due; due };
+        if !make { if self.tidied.lock().unwrap().0.is_some() { self.tell_tidy(); } return; }
+        // Comparing copies reads them whole, so it gets its own time and is not done over again each visit.
+        named("tidy", move || {
+            for n in [0u8, 2, 1] {
+                let v = self.tidy(n);
+                self.clear.lock().unwrap()[n as usize] = v;
+                if n != 0 { self.tell_tidy(); }
+            }
+            *self.tidied.lock().unwrap() = (Some(std::time::Instant::now()), false);
+        });
+    }
+    fn tell_tidy(&self) {
+        let mut c = self.clear.lock().unwrap().clone();
+        for v in &mut c { v.retain(|i| dir::here(&i.path)) }
+        let names = [("old installer", "old installers"), ("exact copy", "exact copies"), ("leftover log or half download", "leftover logs and half downloads")];
+        let v: Vec<Item> = c.iter().enumerate().filter(|(_, v)| !v.is_empty()).map(|(n, v)| Item { name: format!("{} {}", v.len(), if v.len() == 1 { names[n].0 } else { names[n].1 }), path: format!("tide:clear/{n}").into(), dir: true, hidden: false, size: 0, time: 0, landed: 0, kind: Kind::Folder, note: dir::size_words(v.iter().map(|i| i.size).sum()) }).collect();
+        self.all(|| News::Tile(1, v.clone()));
+    }
+    /// The drives are listened to as a whole already; listening to the folder itself would hold it,
+    /// and nobody could rename or remove it.
+    fn follow(self: &Arc<Self>, id: isize, places: &[&Place]) {
+        let all: Vec<(PathBuf, bool)> = places.iter().flat_map(|p| match p { Place::Dir(d) => vec![(d.clone(), false)], Place::Coll(id) => self.coll(id).map(|c| c.paths().into_iter().map(|p| (p, c.deep)).collect()).unwrap_or_default(), _ => vec![] }).collect();
+        let low = |deep: bool| -> Vec<String> { all.iter().filter(|d| d.1 == deep).map(|d| d.0.to_string_lossy().to_lowercase()).collect() };
+        let (low, deep) = (low(false), low(true));
+        let want: Vec<PathBuf> = all.into_iter().map(|d| d.0).collect();
+        let no = self.watch_no.fetch_add(1, Relaxed) + 1;
+        match self.desks.lock().unwrap().get_mut(&id) { Some(d) if d.open != low || d.deep != deep => { d.open = low; d.deep = deep; d.no = no } _ => return }
+        // A stick or a network place is asked now and then instead.
+        for d in want.into_iter().filter(|d| !self.slots.iter().any(|s| d.to_string_lossy().to_lowercase().starts_with(&s.root.to_lowercase()))) {
+            let w = self.clone();
+            std::thread::spawn(move || {
+                let when = || std::fs::metadata(&d).and_then(|m| m.modified()).ok();
+                let mut last = when();
+                while !w.stop.load(Relaxed) && w.desks.lock().unwrap().get(&id).is_some_and(|d| d.no == no) {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let t = when();
+                    if t != last { last = t; w.tell(id, News::Changed); }
+                }
+            });
+        }
+    }
+}
+/// Browsers and Windows write all day long in places nobody looks.
+fn worth(p: &str) -> bool {
+    let l = p.to_lowercase();
+    let first = l.split('\\').next().unwrap_or("");
+    !matches!(first, "windows" | "programdata" | "$recycle.bin" | "program files" | "program files (x86)") && !l.split('\\').any(|c| c == "appdata" || c == ".git" || tide_core::kind::pruned(c))
+}
+fn walk_in(d: &Path, depth: u32, most: usize, out: &mut Vec<Item>) {
+    let mut subs = vec![];
+    for i in dir::list(d).unwrap_or_default() { if out.len() >= most { return; } if i.hidden { continue; } if i.dir { subs.push(i.path) } else { out.push(i) } }
+    if depth > 0 { for s in subs { if !s.is_symlink() { walk_in(&s, depth - 1, most, out); } } }
+}
+/// Adds up what a folder holds, for a few seconds at most. Links are not followed.
+fn weigh(p: &Path, wanted: impl Fn() -> bool) -> (u64, u64, bool) {
+    if dir::leads_out(p) { return (0, 0, false); }
+    let t = std::time::Instant::now();
+    let (mut bytes, mut files, mut all) = (0, 0, true);
+    let mut todo = vec![p.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        if t.elapsed().as_secs() >= 6 || !wanted() { return (bytes, files, false); }
+        let mut next = vec![];
+        let r = dir::each(&d, |r| if r.is_dir() { if !r.is_link() { next.push(d.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name))) } } else { bytes += r.size; files += 1 });
+        all &= r.is_ok();
+        todo.append(&mut next);
+    }
+    (bytes, files, all)
+}
+fn look(p: &Path, k: Kind, px: i32) -> Look {
+    use std::io::Read;
+    // Looking at a link must not call the computer it leads to. Opening it may.
+    if dir::leads_out(p) && !p.to_string_lossy().starts_with(r"\\") { return Look::Nothing; }
+    if k == Kind::Folder {
+        let Ok(mut v) = dir::list(p) else { return Look::Nothing };
+        v.retain(|i| !i.hidden);
+        dir::sort(&mut v, dir::Sort::Name);
+        let n = v.len();
+        v.truncate(60);
+        return Look::Folder(v, n);
+    }
+    let texty = matches!(k, Kind::Code | Kind::Data | Kind::Log | Kind::Other) || matches!(tide_core::kind::ext(&p.to_string_lossy()).to_lowercase().as_str(), "txt" | "md" | "csv" | "html" | "htm" | "svg" | "url" | "bat" | "cmd");
+    // Reading a file that lies online would fetch it.
+    if texty && !dir::online(p) {
+        let mut b = Vec::new();
+        if std::fs::File::open(p).and_then(|f| f.take(400_000).read_to_end(&mut b)).is_ok() && !b.is_empty() {
+            let t = if b.starts_with(&[0xff, 0xfe]) { String::from_utf16_lossy(&b[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()) } else { String::from_utf8_lossy(&b).into_owned() };
+            // A program or picture under a plain name would fill the pane with rubbish.
+            let bad = t.chars().take(4000).filter(|&c| c == '\u{fffd}' || (c < ' ' && !matches!(c, '\n' | '\r' | '\t'))).count();
+            if bad < 8 {
+                let (mut cut, mut out) = (b.len() == 400_000, vec![]);
+                for (i, l) in t.trim_start_matches('\u{feff}').lines().enumerate() {
+                    if i == 4000 { cut = true; break; }
+                    let l = l.replace('\t', "    ");
+                    match l.char_indices().nth(20_000) { Some((at, _)) => { cut = true; out.push(format!("{}…", &l[..at])) } None => out.push(l) }
+                }
+                if cut { out.extend([String::new(), "The file goes on. Open it to see the rest.".into()]); }
+                return Look::Text(out);
+            }
+        }
+    }
+    shell::picture(p, px, true).map(Look::Picture).unwrap_or(Look::Nothing)
+}
+/// When today began on this PC's clock.
+pub fn midnight() -> u32 {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let t = unsafe { GetLocalTime() };
+    now().saturating_sub(t.wHour as u32 * 3600 + t.wMinute as u32 * 60 + t.wSecond as u32)
+}

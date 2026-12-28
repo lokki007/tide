@@ -1,0 +1,6 @@
+name: An idea
+description: Something Tide could do
+body:
+  - type: textarea
+    attributes: { label: What would you like to do, and what stands in the way today? }
+    validations: { required: true }

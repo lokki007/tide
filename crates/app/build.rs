@@ -1,0 +1,10 @@
+fn main() {
+    println!("cargo:rerun-if-changed=tide.ico");
+    // Windows parts this program names are only ever taken from System32, never from beside it.
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    // That holds for the parts named here, but not for what those bring along: Direct3D would take a dxgi.dll
+    // lying beside the program. So they are fetched when first used, after main() has closed that door, too.
+    for d in ["d3d11", "d2d1", "dwrite", "dwmapi", "coremessaging", "version"] { println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{d}.dll"); }
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    winresource::WindowsResource::new().set_icon("tide.ico").set("ProductName", "Tide").set("FileDescription", "Tide").compile().unwrap();
+}

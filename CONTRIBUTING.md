@@ -1,0 +1,50 @@
+# Working on Tide
+
+## Build
+
+You need Windows 11, [Rust](https://rustup.rs) and the C++ build tools with a Windows SDK (Rust's installer offers them).
+
+```
+cargo build --release
+target\release\tide.exe
+```
+
+`TIDE_STORE=C:\some\folder` gives a test its own settings and list of files, so that yours stay as they are.
+
+## Where things are
+
+| | |
+|---|---|
+| `crates/core` | What needs no window: the list of all names, search, reading folders, making sense of pasted paths, projects, new names. |
+| `crates/app/src/main.rs` | Windows, keys, the icon by the clock, dragging. |
+| `app.rs` | What is on screen and what a click does. |
+| `view.rs`, `set.rs` | Drawing it: everything, and the settings. |
+| `work.rs` | The threads that read, so that a window never waits. |
+| `shell.rs` | Copy, move, rename, delete, undo: all through Windows. |
+| `takeover.rs` | The only place that writes to the registry. |
+| `prefs.rs`, `colls.rs` | Settings and collections. |
+| `gfx.rs` | Direct2D and the glass. |
+
+## Checks
+
+```
+cargo test --release
+bash tools/check-files.sh <scratch folder> <any 32-bit .bmp>
+bash tools/check-views.sh <scratch folder> <any 32-bit .bmp>
+bash tools/check-more.sh  <scratch folder> <any 32-bit .bmp>
+python tools/check-planted.py <empty scratch folder>
+python tools/check-window.py  <empty scratch folder>   # opens a real window for a few seconds
+```
+
+The scripts drive the real program without a window (`--still`) and look at the disk after each step. They need a second drive; `check-files.sh` says which.
+
+## What to keep
+
+- Never go online.
+- Never change Windows without a switch the person pressed, and always be able to take it back.
+- Never delete past the Recycle Bin without Windows asking.
+- Never wait for a disk while drawing.
+- Few parts from others. A new one needs a good reason.
+- Words a grandparent understands.
+
+Small, clear changes are the easiest to take. For something large, please open an issue first. What you send in comes under the [MIT licence](LICENSE).

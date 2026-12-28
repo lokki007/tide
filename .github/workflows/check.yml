@@ -1,0 +1,28 @@
+name: Check
+on:
+  push: { branches: [main] }
+  pull_request:
+  schedule: [{ cron: "20 6 * * 1" }]
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo build --release --locked
+      - run: cargo test --release --locked
+      - name: Nothing in it can go online
+        run: python tools/no-network.py target/release/tide.exe
+      - name: Nothing beside the program gets loaded into it
+        run: python tools/check-planted.py ${{ runner.temp }}/planted
+      - name: Clicks arrive in a real window
+        run: python tools/check-window.py ${{ runner.temp }}/window
+  known-problems:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit --deny warnings
