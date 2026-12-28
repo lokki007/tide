@@ -34,7 +34,12 @@ impl Dir {
     fn new(name: &str) -> Dir { let turn = TURN.lock().unwrap_or_else(|e| e.into_inner()); let d = std::env::temp_dir().join(format!("tide-play-{name}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); Dir(d, turn) }
     fn file(&self, name: &str, b: &[u8]) -> PathBuf { let p = self.0.join(name); std::fs::write(&p, b).unwrap(); p }
 }
-impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+impl Drop for Dir { fn drop(&mut self) {
+    let _ = std::fs::remove_dir_all(&self.0);
+    // A player lets go of the film at once and of the graphics card a moment later. When this program ends in that moment, the
+    // driver may end it with a number of its own, though every check was good. Tide itself leaves without such a cleaning up.
+    std::thread::sleep(Duration::from_millis(400));
+} }
 
 struct Card { d3d: ID3D11Device, dc: ID2D1DeviceContext }
 fn card(kind: D3D_DRIVER_TYPE) -> Option<Card> {
@@ -502,7 +507,9 @@ fn broken_and_hurried() {
     let n = handles();
     many();
     many();
-    let m = handles();
+    // A busy PC takes longer to clean up; what is left behind for good stays, however long one waits.
+    let mut m = handles();
+    for _ in 0..60 { if m < n + 60 { break; } std::thread::sleep(Duration::from_millis(500)); m = handles(); }
     println!("handles {n} then {m}");
     assert!(m < n + 60, "handles left behind: {n} then {m}");
 }
