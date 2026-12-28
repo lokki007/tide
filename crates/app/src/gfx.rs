@@ -29,7 +29,7 @@ impl Rect {
         rect(x, y, (self.right().min(o.right()) - x).max(0.0), (self.bottom().min(o.bottom()) - y).max(0.0))
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Col(pub u32, pub f32);
 impl Col {
     pub fn a(self, k: f32) -> Col { Col(self.0, self.1 * k) }
@@ -51,6 +51,10 @@ pub struct Gfx {
     brush: ID2D1SolidColorBrush,
     dots: IDWriteInlineObject,
     layouts: RefCell<HashMap<(String, Font, u32), (IDWriteTextLayout, f32)>>,
+    /// One brush for each colour that stands inside a line of text.
+    brushes: RefCell<HashMap<(u32, u32), ID2D1SolidColorBrush>>,
+    /// The font a person chose; empty for the usual one.
+    pub face: String,
     pub scale: f32,
     win: Option<Win>,
 }
@@ -76,25 +80,12 @@ impl Gfx {
             let d2d = factory.CreateDevice(&d3d.cast::<IDXGIDevice>()?)?;
             let dc = d2d.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let mut fonts = HashMap::new();
-            for (f, face, size, weight) in [
-                (Font::Text, w!("Segoe UI Variable Text"), 14.5, DWRITE_FONT_WEIGHT_NORMAL),
-                (Font::Strong, w!("Segoe UI Variable Text"), 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-                (Font::Title, w!("Segoe UI Variable Display"), 21.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-                (Font::Small, w!("Segoe UI Variable Text"), 13.0, DWRITE_FONT_WEIGHT_NORMAL),
-                (Font::Glyph, w!("Segoe Fluent Icons"), 15.0, DWRITE_FONT_WEIGHT_NORMAL),
-                (Font::Mono, w!("Cascadia Mono"), 12.5, DWRITE_FONT_WEIGHT_NORMAL),
-            ] {
-                let t = dw.CreateTextFormat(face, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
-                t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                t.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                fonts.insert(f, t);
-            }
+            let fonts = faces(&dw, "")?;
             let dots = dw.CreateEllipsisTrimmingSign(&fonts[&Font::Text])?;
             let brush = dc.CreateSolidColorBrush(&Col(0xffffff, 1.0).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.SetDpi(96.0 * scale, 96.0 * scale);
-            Ok(Gfx { d2d, d3d, dc, dw, fonts, brush, dots, layouts: Default::default(), scale, win: None })
+            Ok(Gfx { d2d, d3d, dc, dw, fonts, brush, dots, layouts: Default::default(), brushes: Default::default(), face: String::new(), scale, win: None })
         }
     }
     /// The same card and fonts for another window. Pictures made for one can be drawn by the other.
@@ -104,9 +95,16 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&Col(0xffffff, 1.0).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.SetDpi(96.0 * scale, 96.0 * scale);
-            Ok(Gfx { d2d: self.d2d.clone(), d3d: self.d3d.clone(), dc, dw: self.dw.clone(), fonts: self.fonts.clone(), brush, dots: self.dots.clone(), layouts: Default::default(), scale, win: None })
+            Ok(Gfx { d2d: self.d2d.clone(), d3d: self.d3d.clone(), dc, dw: self.dw.clone(), fonts: self.fonts.clone(), brush, dots: self.dots.clone(), layouts: Default::default(), brushes: Default::default(), face: self.face.clone(), scale, win: None })
         }
     }
+    /// Writes with another font from now on. One that is not there leaves the usual one.
+    pub fn set_face(&mut self, name: &str) {
+        self.face = name.into();
+        if let Ok(f) = faces(&self.dw, name) { self.fonts = f; self.layouts.borrow_mut().clear(); }
+    }
+    pub fn device(&self) -> &ID3D11Device { &self.d3d }
+    pub fn context(&self) -> &ID2D1DeviceContext { &self.dc }
     pub fn set_scale(&mut self, s: f32) {
         self.scale = s;
         unsafe { self.dc.SetDpi(96.0 * s, 96.0 * s) }
@@ -288,9 +286,17 @@ impl Gfx {
     }
     /// Several lines, broken between words. Returns how tall it came out.
     pub fn para(&self, s: &str, f: Font, x: f32, y: f32, w: f32, c: Col) -> f32 {
+        let Some((l, h)) = self.lines(s, f, w) else { return 0.0 };
+        let snap = |v: f32| (v * self.scale).round() / self.scale;
+        unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
+        h
+    }
+    /// How tall that would be.
+    pub fn tall(&self, s: &str, f: Font, w: f32) -> f32 { self.lines(s, f, w).map_or(0.0, |l| l.1) }
+    fn lines(&self, s: &str, f: Font, w: f32) -> Option<(IDWriteTextLayout, f32)> {
         let k = (format!("\u{1}{s}"), f, w.to_bits());
         let had = self.layouts.borrow().get(&k).cloned();
-        let Some((l, h)) = had.or_else(|| unsafe {
+        had.or_else(|| unsafe {
             let u: Vec<u16> = s.encode_utf16().collect();
             let l = self.dw.CreateTextLayout(&u, &self.fonts[&f], w.max(1.0), 10_000.0).ok()?;
             l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()?;
@@ -299,11 +305,37 @@ impl Gfx {
             l.GetMetrics(&mut m).ok()?;
             self.layouts.borrow_mut().insert(k, (l.clone(), m.height));
             Some((l, m.height))
-        }) else { return 0.0 };
-        let snap = |v: f32| (v * self.scale).round() / self.scale;
-        unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
-        h
+        })
     }
+    /// A line or a paragraph in several colours and weights, ready to be drawn, pointed into and marked. Keep it: making one costs.
+    pub fn rich(&self, s: &str, f: Font, k: f32, w: Option<f32>, inks: &[Ink]) -> Option<Rich> {
+        unsafe {
+            let u: Vec<u16> = s.encode_utf16().collect();
+            let l = self.dw.CreateTextLayout(&u, &self.fonts[&f], w.unwrap_or(100_000.0).max(1.0), 100_000.0).ok()?;
+            l.SetWordWrapping(if w.is_some() { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP }).ok()?;
+            l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR).ok()?;
+            let all = DWRITE_TEXT_RANGE { startPosition: 0, length: u.len() as u32 };
+            if (k - 1.0).abs() > 0.01 { l.SetFontSize(self.fonts[&f].GetFontSize() * k, all).ok()?; }
+            for i in inks {
+                let r = DWRITE_TEXT_RANGE { startPosition: i.from, length: i.len };
+                if let Some(c) = i.col {
+                    let b = self.brushes.borrow().get(&(c.0, c.1.to_bits())).cloned();
+                    let b = match b { Some(b) => b, None => { let b = self.dc.CreateSolidColorBrush(&c.d2d(), None).ok()?; self.brushes.borrow_mut().insert((c.0, c.1.to_bits()), b.clone()); b } };
+                    let _ = l.SetDrawingEffect(&b, r);
+                }
+                if i.bold { let _ = l.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, r); }
+                if i.slant { let _ = l.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, r); }
+                if i.under { let _ = l.SetUnderline(true, r); }
+                if i.struck { let _ = l.SetStrikethrough(true, r); }
+                if i.mono { let _ = l.SetFontFamilyName(w!("Cascadia Mono"), r); }
+            }
+            let mut m = DWRITE_TEXT_METRICS::default();
+            l.GetMetrics(&mut m).ok()?;
+            Some(Rich { w: m.widthIncludingTrailingWhitespace, h: m.height, l })
+        }
+    }
+    pub fn draw_rich(&self, r: &Rich, x: f32, y: f32, c: Col) { let snap = |v: f32| (v * self.scale).round() / self.scale; unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &r.l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
+    pub fn layout_at(&self, l: &IDWriteTextLayout, x: f32, y: f32, c: Col) { unsafe { self.dc.DrawTextLayout(Vector2 { X: x, Y: y }, l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
     /// One line of text, `k` times its usual size.
     pub fn scaled(&self, s: &str, f: Font, r: Rect, k: f32, c: Col) {
         if (k - 1.0).abs() < 0.01 { self.text(s, f, r, Side::Left, c); return; }
@@ -335,6 +367,45 @@ impl Gfx {
             seen
         }
     }
+}
+/// One stretch of a `Rich` text, counted in UTF-16 units.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Ink { pub from: u32, pub len: u32, pub col: Option<Col>, pub bold: bool, pub slant: bool, pub under: bool, pub struck: bool, pub mono: bool }
+pub struct Rich { l: IDWriteTextLayout, pub w: f32, pub h: f32 }
+impl Rich {
+    /// The place in the text nearest to this point.
+    pub fn at(&self, x: f32, y: f32) -> u32 { unsafe { let (mut trail, mut within) = (Default::default(), Default::default()); let mut m = DWRITE_HIT_TEST_METRICS::default(); if self.l.HitTestPoint(x, y, &mut trail, &mut within, &mut m).is_err() { return 0; } m.textPosition + if trail.as_bool() { m.length } else { 0 } } }
+    /// What to paint behind this stretch of it.
+    pub fn marks(&self, from: u32, len: u32) -> Vec<Rect> {
+        unsafe {
+            let mut v = vec![DWRITE_HIT_TEST_METRICS::default(); 64];
+            let mut n = 0;
+            if len == 0 || self.l.HitTestTextRange(from, len, 0.0, 0.0, Some(&mut v), &mut n).is_err() { return vec![]; }
+            v.into_iter().take(n as usize).map(|m| rect(m.left, m.top, m.width, m.height)).collect()
+        }
+    }
+}
+fn faces(dw: &IDWriteFactory, own: &str) -> Result<HashMap<Font, IDWriteTextFormat>> {
+    let mut fonts = HashMap::new();
+    let own: Vec<u16> = own.encode_utf16().chain([0]).collect();
+    for (f, face, size, weight) in [
+        (Font::Text, w!("Segoe UI Variable Text"), 14.5, DWRITE_FONT_WEIGHT_NORMAL),
+        (Font::Strong, w!("Segoe UI Variable Text"), 14.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+        (Font::Title, w!("Segoe UI Variable Display"), 21.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+        (Font::Small, w!("Segoe UI Variable Text"), 13.0, DWRITE_FONT_WEIGHT_NORMAL),
+        (Font::Glyph, w!("Segoe Fluent Icons"), 15.0, DWRITE_FONT_WEIGHT_NORMAL),
+        (Font::Mono, w!("Cascadia Mono"), 12.5, DWRITE_FONT_WEIGHT_NORMAL),
+    ] {
+        // Signs and the inside of files keep their own fonts.
+        let face = if own.len() > 1 && !matches!(f, Font::Glyph | Font::Mono) { PCWSTR(own.as_ptr()) } else { face };
+        unsafe {
+            let t = dw.CreateTextFormat(face, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("en-us"))?;
+            t.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            t.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            fonts.insert(f, t);
+        }
+    }
+    Ok(fonts)
 }
 /// A value that moves like something with weight.
 #[derive(Clone, Copy, Debug, Default)]

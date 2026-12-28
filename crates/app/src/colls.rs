@@ -6,14 +6,15 @@ use tide_core::kind::Group;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source { pub path: PathBuf, pub colour: u32 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct Coll { pub id: String, pub name: String, pub icon: usize, pub only: Group, pub deep: bool, pub from: Vec<Source> }
+pub struct Coll { pub id: String, pub name: String, pub icon: usize, pub only: Group, pub deep: bool, pub from: Vec<Source>, /// A search that is asked again each time, instead of folders.
+    pub ask: String }
 
 pub const COLOURS: [u32; 10] = [0x6fc3b2, 0xe3aa5c, 0x7db3e0, 0xe08585, 0xa9c76b, 0xd890b8, 0xd9c98a, 0x8fd0d8, 0xe28f5f, 0xb7b9b4];
 pub const ICONS: [&str; 12] = ["\u{E896}", "\u{E91B}", "\u{E8B9}", "\u{E714}", "\u{E8D6}", "\u{E8A5}", "\u{E8B7}", "\u{E734}", "\u{E8EC}", "\u{E7B8}", "\u{E821}", "\u{E943}"];
 
 pub fn same(a: &Path, b: &Path) -> bool { let l = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase(); l(a) == l(b) }
 impl Coll {
-    pub fn new(id: String, name: &str, icon: usize) -> Coll { Coll { id, name: name.into(), icon, only: Group::All, deep: false, from: vec![] } }
+    pub fn new(id: String, name: &str, icon: usize) -> Coll { Coll { id, name: name.into(), icon, only: Group::All, deep: false, from: vec![], ask: String::new() } }
     /// Adds a folder with the first colour nobody has yet. False when it was there already.
     pub fn add(&mut self, p: PathBuf) -> bool {
         if self.from.iter().any(|s| same(&s.path, &p)) { return false; }

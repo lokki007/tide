@@ -115,3 +115,71 @@ pub fn agent(p: &Path, landed: u32) -> Option<String> {
     None
 }
 fn created(p: &Path) -> u32 { tide_core::dir::itself(p).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as u32) }
+/// The files of today that the agents' own records of today name, each with the agent.
+pub fn today(files: &HashMap<String, usize>, since: u32, stop: &dyn Fn() -> bool) -> HashMap<usize, &'static str> {
+    let mut out = HashMap::new();
+    let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return out };
+    let mut budget = 3_000_000_000u64;
+    for (dir, depth, who) in [(".claude\\projects", 3, "Claude Code"), (".codex\\sessions", 4, "Codex")] {
+        let mut todo = vec![(home.join(dir), depth)];
+        let mut logs = vec![];
+        while let Some((d, n)) = todo.pop() {
+            for i in tide_core::dir::list(&d).unwrap_or_default() {
+                if tide_core::dir::leads_out(&i.path) { continue; }
+                if i.dir { if n > 0 { todo.push((i.path, n - 1)) } } else if i.name.ends_with(".jsonl") && i.time >= since { logs.push(i) }
+            }
+        }
+        logs.sort_by_key(|i| std::cmp::Reverse(i.time));
+        for l in logs {
+            if stop() || l.size > budget { return out; }
+            budget -= l.size;
+            let Ok(mut f) = std::fs::File::open(&l.path) else { continue };
+            let (mut buf, mut had) = (vec![0u8; 8 << 20], 0);
+            while let Ok(n) = f.read(&mut buf[had..]) {
+                if n == 0 { break; }
+                let end = had + n;
+                named(&buf[..end], &mut |p| if let Some(i) = files.get(p) { out.entry(*i).or_insert(who); });
+                // A path may be cut in two by the end of the piece.
+                had = end.min(2048);
+                buf.copy_within(end - had..end, 0);
+                if stop() { return out; }
+            }
+        }
+    }
+    out
+}
+/// Every way a path could end, for each place in these records where one begins: `C:\\a`, `C:/a` and `/c/a`.
+fn named(b: &[u8], f: &mut dyn FnMut(&str)) {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    for i in memchr::memchr2_iter(b':', b'/', b) {
+        let (drive, from) = if b[i] == b':' {
+            if i == 0 || !b[i - 1].is_ascii_alphabetic() || i > 1 && word(b[i - 2]) { continue; }
+            match b.get(i + 1) { Some(b'\\') => (b[i - 1], i + 1), Some(b'/') if b.get(i + 2) != Some(&b'/') => (b[i - 1], i + 1), _ => continue }
+        } else {
+            if i > 0 && (word(b[i - 1]) || matches!(b[i - 1], b'/' | b'.' | b':' | b'-' | b'\\' | b'~')) || b.get(i + 2) != Some(&b'/') || !b.get(i + 1).is_some_and(|c| c.is_ascii_alphabetic()) { continue; }
+            (b[i + 1], i + 2)
+        };
+        let mut s: Vec<u8> = vec![drive.to_ascii_lowercase(), b':'];
+        let mut k = from;
+        while k < b.len() && s.len() < 400 {
+            let c = b[k];
+            let slash = c == b'/' || c == b'\\';
+            if c == b'\\' && !matches!(b.get(k + 1), Some(b'\\')) { break; }
+            if c < b' ' || matches!(c, b'"' | b'<' | b'>' | b'|' | b'*' | b'?') { break; }
+            if matches!(c, b' ' | b')' | b'\'' | b'`' | b',' | b':' | b';' | b']') && s.len() > 4 { if let Ok(t) = std::str::from_utf8(&s) { f(&t.to_lowercase()) } }
+            if slash { if s.last() != Some(&b'\\') { s.push(b'\\') } } else { s.push(c) }
+            k += if c == b'\\' { 2 } else { 1 };
+        }
+        if let Ok(t) = std::str::from_utf8(&s) { f(&t.trim_end_matches('.').to_lowercase()) }
+    }
+}
+#[cfg(test)]
+mod said {
+    #[test]
+    fn paths_are_seen_in_records() {
+        let mut v = vec![];
+        super::named(br#"{"file_path":"C:\\Work\\My File.txt","cmd":"cat /g/tide/a.rs, and D:/x/y.png) http://a.b/c E:\\last."}"#, &mut |p| v.push(p.to_string()));
+        for p in [r"c:\work\my file.txt", r"g:\tide\a.rs", r"d:\x\y.png", r"e:\last"] { assert!(v.iter().any(|x| x == p), "{p} in {v:?}"); }
+        assert!(!v.iter().any(|x| x.contains("a.b")), "{v:?}");
+    }
+}

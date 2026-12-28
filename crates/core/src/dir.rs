@@ -138,7 +138,7 @@ pub fn natural(a: &str, b: &str) -> Ordering {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Sort { Name, Newest, Largest, Kind }
+pub enum Sort { Name, Newest, Largest, Kind, Changed, Ending }
 pub fn sort(v: &mut [Item], by: Sort) { arrange(v, by, true) }
 /// `first`: folders before files where the order is by name or kind.
 pub fn arrange(v: &mut [Item], by: Sort, first: bool) {
@@ -146,6 +146,8 @@ pub fn arrange(v: &mut [Item], by: Sort, first: bool) {
     match by {
         Sort::Name => v.sort_by(|a, b| up(a, b).then_with(|| natural(&a.name, &b.name))),
         Sort::Newest => v.sort_by(|a, b| b.landed.cmp(&a.landed).then_with(|| natural(&a.name, &b.name))),
+        Sort::Changed => v.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| natural(&a.name, &b.name))),
+        Sort::Ending => v.sort_by_cached_key(|a| (first && !a.dir, crate::kind::ext(&a.name).to_lowercase(), a.name.to_lowercase())),
         Sort::Largest => v.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| natural(&a.name, &b.name))),
         Sort::Kind => v.sort_by(|a, b| up(a, b).then_with(|| a.kind.word().cmp(b.kind.word())).then_with(|| natural(&a.name, &b.name))),
     }

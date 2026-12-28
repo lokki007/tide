@@ -1,23 +1,22 @@
 //! Tide: a file explorer.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
-#[allow(dead_code)]
 mod bin;
+mod cmds;
 mod colls;
-#[allow(dead_code)]
 mod faces;
 mod gfx;
-#[allow(dead_code)]
+mod keep;
+mod lang;
 mod locks;
-#[allow(dead_code)]
+mod look;
+mod menu;
+mod panel;
 mod pdf;
-#[allow(dead_code)]
 mod pics_win;
-#[allow(dead_code)]
 mod play;
 mod prefs;
 mod set;
-#[allow(dead_code)]
 mod shell;
 mod still;
 mod takeover;
@@ -57,6 +56,10 @@ fn busy() -> bool {
     let ours = WORK.with(|w| w.borrow().as_ref().is_some_and(|w| w.busy.load(SeqCst) > 0));
     ours || HOLDS.load(SeqCst) > 1 && now - since < 3_600_000
 }
+/// Hands the parts that read and write archives and pictures to the one that keeps what can be undone.
+fn makers() {
+    let _ = shell::MAKERS.set(shell::Makers { unpack: |a, into, tell, stop| tide_core::pack::unpack(a, into, None, tell, stop), pack: tide_core::pack::pack, turn: pics_win::turn });
+}
 type Shared = std::rc::Rc<RefCell<App>>;
 thread_local! {
     /// Every window, the one used last at the end. One of them may be out of sight, ready for the next folder.
@@ -66,6 +69,12 @@ thread_local! {
     static DIRTY: RefCell<std::collections::HashSet<isize>> = Default::default();
     /// Never seen: owns the icon by the clock and the key, and takes folders from other programs.
     static HOST: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// Where the windows were that fill the whole screen for a slideshow.
+    static FULL: RefCell<std::collections::HashMap<isize, [i32; 4]>> = Default::default();
+    /// The mouse went down on the button that makes the window large.
+    static ON_MAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tide is on its way out: which windows were open is written down already.
+    static ENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 const WAKE: u32 = WM_APP + 1;
 /// `None` while that window is in the middle of something further up the stack.
@@ -89,6 +98,7 @@ fn main() -> Result<()> {
     // Extensions of the file menu and for thumbnails are loaded by their full path and still find what lies beside them.
     unsafe { let _ = SetDllDirectoryW(w!("")); let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    makers();
     if args.first().is_some_and(|a| a == "--still") { return still::run(&args[1..]); }
     match args.first().map(|a| a.as_str()) {
         // Puts the program in its own folder and lets it stand in for Explorer.
@@ -137,7 +147,9 @@ fn start(path: &str) -> Result<()> {
         tray(host, NIM_ADD);
         TASKBAR.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         takeover::watch(host.0 as isize);
-        if path != "--quiet" { come(if path.is_empty() { "--home" } else { path }); }
+        // A folder somebody asked for comes alone. Otherwise what was open before the restart comes back, if that was chosen.
+        let quiet = path == "--quiet";
+        if !(quiet || path.is_empty()) || !reopen() && !quiet { come(if path.is_empty() { "--home" } else { path }); }
         let mut msg = MSG::default();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -152,6 +164,64 @@ fn start(path: &str) -> Result<()> {
             if DIRTY.with(|d| d.borrow().is_empty()) && !prefs::NUDGE.get() { let _ = WaitMessage(); }
         }
     }
+}
+/// Opens the windows that were open when Tide stopped. Folders that are gone are skipped.
+fn reopen() -> bool {
+    let Some(v) = windows().first().and_then(|&h| with(h, |a| if a.prefs.start == "all" { a.prefs.shown.clone() } else { vec![] })) else { return false };
+    let mut any = false;
+    for s in v.into_iter().take(20) {
+        let Some(p) = work::Place::read(&s.path) else { continue };
+        // A drive that is always there answers at once; any other is left to the window itself.
+        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && !d.is_dir())).unwrap_or(false) { continue; } }
+        if let work::Place::Coll(id) = &p { if !windows().first().and_then(|&h| with(h, |a| a.prefs.coll(id).is_some())).unwrap_or(false) { continue; } }
+        let Some(h) = fresh(None, |a| { a.go(p, None); a.back.clear(); a.view_to(s.view); }) else { continue };
+        any = true;
+        let [x, y, w, t] = s.at;
+        unsafe {
+            if s.view != prefs::View::Pill && w >= 300 && t >= 200 && !MonitorFromRect(&RECT { left: x, top: y, right: x + w, bottom: y + t }, MONITOR_DEFAULTTONULL).is_invalid() { let _ = SetWindowPos(h, None, x, y, w, t, SWP_NOZORDER | SWP_NOACTIVATE); }
+            if s.max { let _ = ShowWindow(h, SW_MAXIMIZE); }
+        }
+    }
+    any
+}
+/// Writes down which windows are open, for the next start.
+fn remember(but: Option<HWND>) {
+    if ENDING.get() { return; }
+    let Some((true, stay)) = windows().first().and_then(|&h| with(h, |a| (a.prefs.start == "all" && a.prefs.remember, a.prefs.stay))) else { return };
+    let one = |h: HWND| -> Option<prefs::Shown> { unsafe {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(h, &mut p).ok()?;
+        let r = p.rcNormalPosition;
+        // Those numbers leave out a taskbar at the top or the left; the ones of a plain window are exact.
+        let mut r2 = r;
+        if !IsZoomed(h).as_bool() && !IsIconic(h).as_bool() { GetWindowRect(h, &mut r2).ok()?; }
+        let old = FULL.with(|f| f.borrow().get(&(h.0 as isize)).copied());
+        with(h, |a| prefs::Shown { at: a.full.or(old).unwrap_or([r2.left, r2.top, r2.right - r2.left, r2.bottom - r2.top]), view: a.view(), max: IsZoomed(h).as_bool(), path: a.place.word() })
+    } };
+    let open: Vec<HWND> = windows().into_iter().filter(|&h| seen(h) && !with(h, |a| a.dropped).unwrap_or(false)).collect();
+    let mut v: Vec<prefs::Shown> = open.iter().filter(|&&h| Some(h) != but).filter_map(|&h| one(h)).collect();
+    // When Tide ends with its last window, that window is what was open.
+    if v.is_empty() && !stay { v = open.into_iter().filter_map(one).collect(); ENDING.set(true); }
+    if let Some(&h) = windows().first() { with(h, |a| if a.prefs.shown != v { a.prefs.shown = v; a.prefs.save(); }); }
+}
+/// Fills the whole screen, or gives the window its place back.
+fn whole(hwnd: HWND, on: bool) {
+    unsafe {
+        let had = FULL.with(|f| f.borrow_mut().remove(&(hwnd.0 as isize)));
+        if !on { if let Some(p) = had { let _ = SetWindowPos(hwnd, None, p[0], p[1], p[2], p[3], SWP_NOZORDER | SWP_NOACTIVATE); } return; }
+        let mut r = RECT::default();
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetWindowRect(hwnd, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return; }
+        FULL.with(|f| f.borrow_mut().insert(hwnd.0 as isize, had.unwrap_or([r.left, r.top, r.right - r.left, r.bottom - r.top])));
+        let m = mi.rcMonitor;
+        let _ = SetWindowPos(hwnd, None, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+fn filling(h: HWND) -> bool { FULL.with(|f| f.borrow().contains_key(&(h.0 as isize))) }
+/// Keeps a window above those of other programs, or lets it go back among them.
+fn on_top(hwnd: HWND, on: bool) {
+    with(hwnd, |a| a.on_top = on);
+    unsafe { let _ = SetWindowPos(hwnd, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 }
 /// Listens for the key that was chosen, and for no other.
 fn hotkey(host: HWND) {
@@ -210,7 +280,8 @@ fn fresh(from: Option<HWND>, set: impl FnOnce(&mut App)) -> Option<HWND> {
         let first = !windows().into_iter().any(|h| seen(h) && !with(h, |a| a.dropped).unwrap_or(false));
         let p = spot(from);
         let hwnd = spare().or_else(|| create(p).ok())?;
-        with(hwnd, |a| { a.open = Spring::at(0.0); a.leaving = false; a.renew(first); a.full = None; set(a); if NEW.take() { a.say("Welcome. Nothing in Windows was changed. The wheel at the top has all settings", false); } })?;
+        if with(hwnd, |a| a.on_top).unwrap_or(false) { on_top(hwnd, false); }
+        with(hwnd, |a| { a.open = Spring::at(0.0); a.leaving = false; a.renew(first); a.full = None; set(a); if NEW.take() { a.tour(); } })?;
         // A window that was put away while it filled the screen still does.
         if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() { frame(hwnd); let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = ShowWindow(hwnd, SW_HIDE); }
         let _ = SetWindowPos(hwnd, None, p[0], p[1], p[2], p[3], SWP_NOZORDER | SWP_NOACTIVATE);
@@ -296,6 +367,7 @@ fn busy_now() -> bool {
 }
 /// Shrinks the window to the bar and what was found, and gives it its old place back afterwards.
 fn shape(hwnd: HWND) {
+    if filling(hwnd) { return; }
     unsafe {
         let s = scale(hwnd);
         let Some((bar, full)) = with(hwnd, |a| { a.news(); ((a.shape == prefs::View::Pill).then(|| view::bar_height(a)), a.full) }) else { return };
@@ -323,10 +395,10 @@ fn shape(hwnd: HWND) {
 /// Draws when something changed. Returns true while anything is still moving.
 fn frame(hwnd: HWND) -> bool {
     shape(hwnd);
-    let (mut put_away, mut name) = (false, None);
+    let (mut put_away, mut name, mut wait) = (false, None, None);
     let moving = with(hwnd, |a| {
         a.news();
-        if a.titled.as_ref() != Some(&a.place) { a.titled = Some(a.place.clone()); name = Some(a.title(&a.place)); }
+        if a.titled.as_ref() != Some(&a.place) { a.titled = Some(a.place.clone()); let t = a.title(&a.place); name = Some(if matches!(a.place, work::Place::Dir(_) | work::Place::Coll(_)) { t } else { lang::tr(&t).into_owned() }); }
         let moving = a.tick();
         let mut r = RECT::default();
         unsafe { let _ = GetClientRect(hwnd, &mut r); if IsIconic(hwnd).as_bool() || !(IsWindowVisible(hwnd).as_bool() || a.open.to > 0.0) { return false; } }
@@ -345,10 +417,14 @@ fn frame(hwnd: HWND) -> bool {
                 if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.icons.clear(); a.look = None; a.see(); } }
             }
         }
-        moving || a.toast.is_some() && { unsafe { SetTimer(Some(hwnd), 2, 500, None) }; false }
+        // A film, a message or a hint wants to be drawn again a little later although nothing moves.
+        wait = [a.again.take(), a.toast.is_some().then_some(500)].into_iter().flatten().min();
+        moving
     }).unwrap_or(false);
+    if let (Some(ms), false) = (wait, moving) { unsafe { SetTimer(Some(hwnd), 2, ms.max(8), None); } }
+    if unsafe { IsWindowVisible(hwnd).as_bool() } { shell::taskbar(hwnd, &shell::flows()); }
     // The name tells the windows apart in the taskbar and under Alt+Tab.
-    if let Some(n) = name { unsafe { let _ = SetWindowTextW(hwnd, &HSTRING::from(if n == "Home" { "Tide".into() } else { n })); } }
+    if let Some(n) = name { unsafe { let _ = SetWindowTextW(hwnd, &HSTRING::from(if n == lang::tr("Home") { "Tide".into() } else { n })); } }
     if put_away { thin(); }
     moving
 }
@@ -365,53 +441,40 @@ fn after(hwnd: HWND, x: After) {
             After::New(p, at) => { fresh(Some(hwnd), |a| { if p != a.place || at.is_some() { a.go(p, at); } a.back.clear(); }); }
             After::Again => match CLOSED.with(|c| c.borrow_mut().pop()) { Some(p) => { fresh(Some(hwnd), |a| { a.go(p, None); a.back.clear(); }); } None => { with(hwnd, |a| a.say("No closed window to bring back", false)); } },
             After::Folders(id, new) => { frame(hwnd); let mut v = vec![]; modal(&mut || v = shell::choose(hwnd)); with(hwnd, |a| a.add_folders(&id, std::mem::take(&mut v), new)); }
-            After::Clip(v, cut) => if let Err(e) = shell::copy(&v, cut, hwnd) { with(hwnd, |a| a.say(&e.message(), false)); },
+            After::Clip(v, cut) => match shell::copy(&v, cut, hwnd) { Ok(()) => if cut { shell::cut_these(v) }, Err(e) => { with(hwnd, |a| a.say(&e.message(), false)); } },
+            After::Top => { let on = !with(hwnd, |a| a.on_top).unwrap_or(false); on_top(hwnd, on); with(hwnd, |a| a.say(if on { "This window stays on top" } else { "This window is among the others again" }, false)); }
+            After::Full(on) => whole(hwnd, on),
+            After::SaveSettings | After::SaveLook => {
+                let set = x == After::SaveSettings;
+                let Some((name, text)) = with(hwnd, |a| if set { ("Tide settings".to_string(), keep::backup(&a.prefs)) } else { let n = a.look_name().unwrap_or("My look".into()); let t = keep::look_file(&n, &a.prefs.own); (n.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect(), t) }) else { return };
+                let mut to = None;
+                modal(&mut || to = shell::choose_file(hwnd, true, &name, &lang::tr(if set { "Settings of Tide" } else { "A look for Tide" }), if set { "tidesettings" } else { "tidelook" }));
+                if let Some(p) = to { let r = std::fs::write(&p, text); with(hwnd, |a| match r { Ok(()) => a.say("Saved", false), Err(e) => a.say(&shell::words(&e), false) }); }
+            }
+            After::LoadSettings | After::LoadLook => {
+                let set = x == After::LoadSettings;
+                let mut from = None;
+                modal(&mut || from = shell::choose_file(hwnd, false, "", &lang::tr(if set { "Settings of Tide" } else { "A look for Tide" }), if set { "tidesettings" } else { "tidelook" }));
+                if let Some(p) = from { let t = keep::text(&p); with(hwnd, |a| match t { Ok(t) if set => a.take_settings(&t), Ok(t) => a.take_look(&t), Err(e) => a.say(&e, false) }); }
+            }
             After::Paste(d) => { let (v, cut) = shell::clip_files(); if !v.is_empty() { if cut { shell::clip_clear(); } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Put(v, d, cut)))); } }
             After::Drag(v) => { modal(&mut || { let _ = ReleaseCapture(); let _ = shell::drag(&v, hwnd); }); with(hwnd, |a| { a.press = None; a.band = None; a.drop = None; a.stash.borrow_mut().retain(|p| tide_core::dir::here(p)); a.reload_all() }); }
             After::Menu(v, bg) => {
                 let mut p = POINT::default();
                 let _ = GetCursorPos(&mut p);
-                let pin = v.len() == 1 && v[0].is_dir();
-                let pinned = pin && with(hwnd, |a| a.prefs.pins.contains(&v[0])).unwrap_or(false);
-                let across = !v.is_empty() && with(hwnd, |a| a.other.is_some() && v == a.chosen()).unwrap_or(false);
-                let (code, colls) = with(hwnd, |a| (a.prefs.code, a.prefs.colls.iter().filter(|c| pin && !c.from.iter().any(|s| colls::same(&s.path, &v[0]))).take(8).map(|c| (c.id.clone(), c.name.clone())).collect::<Vec<_>>())).unwrap_or_default();
-                let mut ours: Vec<String> = vec![];
-                let mut add = |t: &[&str]| ours.extend(t.iter().map(|t| t.to_string()));
-                if pin || v.is_empty() { add(&["Open in a new window"]); }
-                if across { add(&["Copy to the other side", "Move to the other side"]); }
-                if !v.is_empty() { add(&["Copy path", "Put in the stash"]); } else { add(&["Copy path", "New folder"]); }
-                if pin || v.is_empty() { if code { for t in tools::found() { add(&[&format!("Open in {}", t.name)]); } } add(&["Open terminal here"]); }
-                if v.is_empty() { add(&["Open in Windows Explorer"]); }
-                if pin { add(&[if pinned { "Unpin from the side" } else { "Pin to the side" }]); }
-                let first = ours.len();
-                ours.extend(colls.iter().map(|c| format!("Show in {}", c.1)));
+                let Some((ours, subs)) = with(hwnd, |a| menu::lines(a, &v)) else { return };
+                let lines: Vec<(String, usize)> = ours.iter().map(|l| (l.1.clone(), l.2)).collect();
                 let mut got = Ok(shell::Chosen::Nothing);
-                modal(&mut || got = shell::menu(&v, bg.as_deref(), &ours, hwnd, p));
-                use shell::{Chosen, Op};
+                modal(&mut || got = shell::menu(&v, bg.as_deref(), &lines, &subs, hwnd, p));
+                use shell::Chosen;
                 // Everything here is about what was clicked, which need not be what is selected.
-                let one = v.first().cloned().or_else(|| bg.clone());
                 match got.unwrap_or(Chosen::Nothing) {
                     Chosen::Copy => return after(hwnd, After::Clip(v, false)),
                     Chosen::Cut => return after(hwnd, After::Clip(v, true)),
-                    Chosen::Paste => if let Some(d) = one { return after(hwnd, After::Paste(d)) },
-                    Chosen::Delete => { with(hwnd, |a| a.work.push(work::Job::Op(Op::Bin(v.clone())))); }
-                    Chosen::Rename => { with(hwnd, |a| if v.len() > 1 && v == a.chosen() { a.many() } else if v.len() == 1 && a.rows().iter().any(|r| r.path == v[0]) { a.start_rename(&v[0]) } else { a.say("Open the folder it is in to rename it", false) }); }
-                    Chosen::Theirs => { with(hwnd, |a| a.outside()); }
+                    Chosen::Paste => if let Some(d) = v.first().cloned().or(bg) { return after(hwnd, After::Paste(d)) },
                     Chosen::Nothing => {}
-                    Chosen::Ours(i) if ours[i] == "Open in a new window" => if let Some(d) = one { return after(hwnd, After::New(work::Place::Dir(d), None)) },
-                    Chosen::Ours(i) if i >= first => { with(hwnd, |a| a.add_folders(&colls[i - first].0, v.clone(), false)); }
-                    Chosen::Ours(i) => { with(hwnd, |a| { let Some(one) = one.as_ref() else { return }; match ours[i].as_str() {
-                        "Copy to the other side" => a.send(v.clone(), false),
-                        "Move to the other side" => a.send(v.clone(), true),
-                        "Copy path" => a.copy_paths(if v.is_empty() { std::slice::from_ref(one) } else { &v }),
-                        "Put in the stash" => a.stash_add(v.clone()),
-                        "Open terminal here" => { a.act(Act::In("Terminal", one.clone()), false, false); }
-                        "Open in Windows Explorer" => { takeover::leave_be(); takeover::explorer(Some(one)); }
-                        "New folder" => a.work.push(work::Job::Op(Op::Folder(one.clone()))),
-                        "Pin to the side" => { a.prefs.pins.push(one.clone()); a.prefs.save(); }
-                        "Unpin from the side" => { a.prefs.pins.retain(|p| p != one); a.prefs.save(); }
-                        t => if let Some(t) = t.strip_prefix("Open in ") { a.open_in(t, one) },
-                    } }); }
+                    Chosen::Ours(i) => { let r = with(hwnd, |a| menu::does(a, ours[i].0.clone(), v, bg)).unwrap_or(After::None); if r != After::None { return after(hwnd, r) } }
+                    c => { with(hwnd, |a| menu::theirs(a, &c, &v)); }
                 }
                 with(hwnd, |a| a.reload_all());
             }
@@ -425,7 +488,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
         let dip = |(x, y): (i32, i32)| { let s = scale(hwnd); (x as f32 / s, y as f32 / s) };
         dirty(hwnd);
         match msg {
-            WM_SETTINGCHANGE if w.0 == 0x14 => { with(hwnd, |a| a.paint(true)); return LRESULT(0); }
+            // Another picture on the desktop, light or dark, or a contrast theme.
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => { let wall = msg == WM_SETTINGCHANGE && w.0 == 0x14; with(hwnd, |a| a.paint(wall)); return LRESULT(0); }
             WM_NCCALCSIZE if w.0 != 0 => return LRESULT(0),
             WM_NCACTIVATE => return LRESULT(1),
             WM_NCPAINT | WM_ERASEBKGND => return LRESULT(1),
@@ -460,28 +524,44 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 let (x, y) = dip((p.x, p.y));
                 let (cw, ch) = dip((r.right, r.bottom));
                 let e = 8.0;
+                if filling(hwnd) { return LRESULT(HTCLIENT as isize); }
                 if !IsZoomed(hwnd).as_bool() {
                     let (lf, rt, tp, bt) = (x < e, x > cw - e, y < e, y > ch - e);
                     let h = match (lf, rt, tp, bt) { (true, _, true, _) => HTTOPLEFT, (_, true, true, _) => HTTOPRIGHT, (true, _, _, true) => HTBOTTOMLEFT, (_, true, _, true) => HTBOTTOMRIGHT, (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT, (_, _, true, _) => HTTOP, (_, _, _, true) => HTBOTTOM, _ => 0 };
                     if h != 0 { return LRESULT(h as isize); }
                 }
+                // Windows shows its ways to lay out windows over a button it knows to be this one.
+                if with(hwnd, |a| a.hit(x, y) == Some(Act::Max)).unwrap_or(false) { return LRESULT(HTMAXBUTTON as isize); }
                 // The top strip and the edges of the bar move the window; so does any gap between the pieces.
                 let grab = with(hwnd, |a| match a.hit(x, y) { Some(Act::Drag) => y < a.widths.bar, Some(_) => false, None => y < a.widths.bar || !a.glass.iter().any(|g| g.has(x, y)) }).unwrap_or(false);
                 return LRESULT(if grab { HTCAPTION } else { HTCLIENT } as isize);
             }
+            // For Windows that button is part of the frame, so the mouse on it is told in another way.
+            WM_NCMOUSEMOVE if w.0 as u32 == HTMAXBUTTON => {
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0 };
+                let _ = TrackMouseEvent(&mut t);
+                let mut p = POINT { x: pt().0, y: pt().1 };
+                let _ = ScreenToClient(hwnd, &mut p);
+                let (x, y) = dip((p.x, p.y));
+                with(hwnd, |a| a.moved(x, y));
+                return LRESULT(0);
+            }
+            WM_NCMOUSELEAVE => { ON_MAX.set(false); with(hwnd, |a| a.mouse = (-1.0, -1.0)); }
+            WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if w.0 as u32 == HTMAXBUTTON => { ON_MAX.set(true); return LRESULT(0); }
+            WM_NCLBUTTONUP if w.0 as u32 == HTMAXBUTTON => { if ON_MAX.take() { after(hwnd, After::Max); } return LRESULT(0); }
             WM_SETCURSOR if l.0 as u32 & 0xffff == HTCLIENT => {
                 let mut p = POINT::default();
                 let _ = GetCursorPos(&mut p);
                 let _ = ScreenToClient(hwnd, &mut p);
                 let (x, y) = dip((p.x, p.y));
-                let c = with(hwnd, |a| match (&a.press, a.hit(x, y)) { (Some((_, _, Act::Grip(_), _)), _) | (None, Some(Act::Grip(_))) => IDC_SIZEWE, (_, Some(Act::Pan)) => IDC_SIZEALL, (_, Some(Act::Coll(_) | Act::Set(..) | Act::Do(_) | Act::Slide(..) | Act::Only(_))) => IDC_HAND, _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
+                let c = with(hwnd, |a| match (&a.press, a.hit(x, y)) { (Some((_, _, Act::Grip(_), _)), _) | (None, Some(Act::Grip(_))) => IDC_SIZEWE, (_, Some(Act::Pan)) => IDC_SIZEALL, (_, Some(Act::Peek(look::Peek::Text))) if !a.hand => IDC_IBEAM, _ if a.hand => IDC_HAND, (_, Some(Act::Coll(_) | Act::Set(..) | Act::Do(_) | Act::Slide(..) | Act::Only(_))) => IDC_HAND, _ => IDC_ARROW }).unwrap_or(IDC_ARROW);
                 if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); }
                 return LRESULT(1);
             }
             WM_ENTERSIZEMOVE => { SetTimer(Some(hwnd), 1, 10, None); return LRESULT(0); }
             WM_EXITSIZEMOVE => { let _ = KillTimer(Some(hwnd), 1);
                 // One that slid down and was then put somewhere by hand is a window like any other.
-                with(hwnd, |a| a.dropped = false); keep(hwnd); return LRESULT(0); }
+                with(hwnd, |a| a.dropped = false); keep(hwnd); remember(None); return LRESULT(0); }
             WM_MOUSEMOVE => {
                 let (x, y) = dip(pt());
                 let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -497,24 +577,33 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if matches!(hit, Some(Act::Item(_))) { let r = with(hwnd, |a| a.double(x, y)).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
             WM_RBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.context(x, y)).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
             WM_XBUTTONUP => { let b = (w.0 >> 16) & 3; let r = with(hwnd, |a| a.act(if b == 1 { Act::Back } else { Act::Forward }, false, false)).unwrap_or(After::None); after(hwnd, r); return LRESULT(1); }
-            WM_MOUSEWHEEL => { with(hwnd, |a| a.wheel((w.0 >> 16) as i16 as f32 / 120.0, w.0 & 8 != 0)); return LRESULT(0); }
+            WM_MOUSEWHEEL => { with(hwnd, |a| a.wheel((w.0 >> 16) as i16 as f32 / 120.0, w.0 & 8 != 0, w.0 & 4 != 0)); return LRESULT(0); }
+            WM_MOUSEHWHEEL => { with(hwnd, |a| a.wheel(-((w.0 >> 16) as i16 as f32 / 120.0), false, true)); return LRESULT(0); }
             WM_MBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.middle(x, y)).unwrap_or(After::None); after(hwnd, r); return LRESULT(0); }
             WM_CAPTURECHANGED => { with(hwnd, |a| { if matches!(a.press, Some((_, _, Act::Grip(_) | Act::Slide(..), _))) { a.prefs.save(); } a.press = None; a.band = None }); return LRESULT(0); }
             // Enter held down is one Enter: the second one, which starts a program, has to be meant.
             WM_KEYDOWN if w.0 == 0x0D && l.0 >> 30 & 1 == 1 => return LRESULT(0),
             WM_KEYDOWN | WM_SYSKEYDOWN => {
-                let alt = down(VK_MENU);
-                if msg == WM_KEYDOWN || matches!(w.0, 0x25..=0x28) { let r = with(hwnd, |a| a.key(w.0 as u16, down(VK_CONTROL), down(VK_SHIFT), alt)).unwrap_or(After::None); after(hwnd, r); return LRESULT(0); }
+                // The right Alt key of many keyboards writes signs such as @, and Windows says so by pressing Ctrl along with it.
+                let signs = down(VK_RMENU) && down(VK_LCONTROL);
+                let (ctrl, shift, alt) = (down(VK_CONTROL) && !signs, down(VK_SHIFT), down(VK_MENU) && !signs);
+                // With Alt alone only keys that mean something here; the rest is for Windows.
+                let mine = msg == WM_KEYDOWN || with(hwnd, |a| a.binding.is_some() && w.0 != VK_F4.0 as usize || cmds::chord(w.0 as u16, ctrl, shift, alt).is_some_and(|c| cmds::by_key(&a.prefs, &c).is_some())).unwrap_or(false);
+                if mine { let r = with(hwnd, |a| a.key(w.0 as u16, ctrl, shift, alt)).unwrap_or(After::None); after(hwnd, r); return LRESULT(0); }
             }
+            // Windows would sound a warning for a letter with Alt that opens no menu.
+            WM_SYSCHAR if w.0 != 0x20 => return LRESULT(0),
             WM_CHAR => { if !down(VK_CONTROL) || down(VK_MENU) { if let Some(c) = with(hwnd, |a| a.surrogate(w.0 as u16)).flatten() { with(hwnd, |a| a.char(c)); } } return LRESULT(0); }
             WM_CLOSE => {
+                if filling(hwnd) { with(hwnd, |a| a.shut()); whole(hwnd, false); }
                 keep(hwnd);
+                remember(Some(hwnd));
                 if let Some(p) = with(hwnd, |a| a.place.clone()) { if seen(hwnd) { CLOSED.with(|c| { let mut c = c.borrow_mut(); c.push(p); if c.len() > 20 { c.remove(0); } }) } }
                 hide(hwnd);
                 if !with(hwnd, |a| a.prefs.stay).unwrap_or(true) && !windows().into_iter().any(seen) { let _ = PostMessageW(Some(host()), WM_CLOSE, WPARAM(7), LPARAM(0)); }
                 return LRESULT(0);
             }
-            WM_ENDSESSION => { keep(hwnd); return LRESULT(0); }
+            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(true); } return LRESULT(0); }
             _ => {}
         }
         DefWindowProcW(hwnd, msg, w, l)
@@ -535,8 +624,8 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_TIMER => { let _ = KillTimer(Some(hwnd), w.0); let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(7), LPARAM(0)); LRESULT(0) }
             WM_CLOSE if w.0 != 7 => LRESULT(0),
             // Quitting in the middle of a copy would cut a file in half: go out of sight, finish, then stop.
-            WM_CLOSE if busy() => { for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
-            WM_CLOSE => { takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
+            WM_CLOSE if busy() => { remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
+            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }
@@ -560,7 +649,7 @@ fn tray_menu(hwnd: HWND) {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
         let on = takeover::on();
-        for (i, t) in ["Open Tide", "New window", "Open Windows Explorer", if on { "Give folders back to Explorer" } else { "Open every folder in Tide" }, "Settings", "Quit Tide"].iter().enumerate() { let _ = AppendMenuW(m, MF_STRING, i + 1, &HSTRING::from(*t)); }
+        for (i, t) in ["Open Tide", "New window", "Open Windows Explorer", if on { "Give folders back to Explorer" } else { "Open every folder in Tide" }, "Settings", "Quit Tide"].iter().enumerate() { let _ = AppendMenuW(m, MF_STRING, i + 1, &HSTRING::from(&*lang::tr(t))); }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         // Without this the menu stays open when clicking elsewhere.
@@ -605,6 +694,8 @@ fn show(hwnd: HWND) {
 }
 fn hide(hwnd: HWND) {
     dirty(hwnd);
+    // Nothing is heard from a window that can't be seen.
+    with(hwnd, |a| a.hush());
     // A window that lies in the taskbar has nothing to fade: it would wait there for ever.
     if unsafe { IsIconic(hwnd).as_bool() } { with(hwnd, |a| { a.leaving = false; a.big = false; a.open = Spring::at(0.0); }); unsafe { let _ = ShowWindow(hwnd, SW_HIDE); } return thin(); }
     with(hwnd, |a| { a.leaving = true; a.open.to = 0.0; });
@@ -640,7 +731,7 @@ fn keep(hwnd: HWND) {
     unsafe {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let mut r = RECT::default();
-        if with(hwnd, |a| !a.dropped && !a.leaving && a.full.is_none()).unwrap_or(false) && IsWindowVisible(hwnd).as_bool() && GetWindowPlacement(hwnd, &mut p).is_ok() && p.showCmd == SW_SHOWNORMAL.0 as u32 && GetWindowRect(hwnd, &mut r).is_ok() { with(hwnd, |a| a.prefs.window = Some([r.left, r.top, r.right - r.left, r.bottom - r.top])); }
+        if with(hwnd, |a| !a.dropped && !a.leaving && a.full.is_none()).unwrap_or(false) && !filling(hwnd) && IsWindowVisible(hwnd).as_bool() && GetWindowPlacement(hwnd, &mut p).is_ok() && p.showCmd == SW_SHOWNORMAL.0 as u32 && GetWindowRect(hwnd, &mut r).is_ok() { with(hwnd, |a| a.prefs.window = Some([r.left, r.top, r.right - r.left, r.bottom - r.top])); }
         with(hwnd, |a| { if let Some(work::Place::Dir(d)) = a.other.as_ref().map(|o| o.place.clone()) { a.prefs.second = Some(d); } a.prefs.save() });
     }
 }

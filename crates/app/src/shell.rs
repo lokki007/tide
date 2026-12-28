@@ -191,8 +191,8 @@ pub mod tests {
         has(&round(&at, Op::Unpack(p("a.txt"), false), "Unpacked a.txt"), r"out\in.txt");
         let v = round(&at, Op::Unpack(p("a.txt"), true), "Unpacked a.txt");
         assert!(!v.contains(&"a.txt".to_string()) && v.contains(&r"out\in.txt".to_string()));
-        has(&round(&at, Op::Pack(vec![p("a.txt")]), "Packed a.txt into a.zip"), "a.zip");
-        has(&round(&at, Op::Pack(vec![p(r"sub\c.txt"), p(r"sub\deep")]), "Packed 2 items into sub.zip"), r"sub\sub.zip");
+        has(&round(&at, Op::Pack(vec![p("a.txt")], None), "Packed a.txt into a.zip"), "a.zip");
+        has(&round(&at, Op::Pack(vec![p(r"sub\c.txt"), p(r"sub\deep")], None), "Packed 2 items into sub.zip"), r"sub\sub.zip");
         round(&at, Op::Turn(p("b.png"), true), "Turned b.png to the right");
         round(&at, Op::Turn(p("b.png"), false), "Turned b.png to the left");
         d.put("made.jpg", b"x");
@@ -661,7 +661,7 @@ pub enum Op { Bin(Vec<PathBuf>), Rename(PathBuf, String), Renames(Vec<(PathBuf, 
     /// Unpacks a zip beside it; `true` moves the zip to the bin when that went well.
     Unpack(PathBuf, bool),
     /// One zip of all of these, beside them.
-    Pack(Vec<PathBuf>),
+    Pack(Vec<PathBuf>, Option<String>),
     /// Many moves as one step, each to its own new path. Folders that are missing are made.
     Sort(Vec<(PathBuf, PathBuf)>),
     /// Turns a picture to the right (true) or to the left.
@@ -855,13 +855,14 @@ pub fn run_op(owner: isize, op: Op) -> Out {
             if away { match bin(owner, vec![p]) { Ok((Some(d), _)) => steps.push(d), _ => words.push_str(". The zip could not be moved to the Recycle Bin") } }
             Ok((Some(step(said, steps)), words))
         }
-        Op::Pack(mut paths) => {
+        Op::Pack(mut paths, name) => {
             let m = makers()?;
             if paths.iter().any(|p| slips(p)) { return Err(SLIPS.into()); }
             paths.retain(|p| tide_core::dir::here(p));
             let at = together(&mut paths)?;
             // One gives its own name, several the name of the folder they lie in.
             let stem = match &paths[..] { [p] => { let n = file_name(p); if p.is_dir() { n } else { p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(n) } } _ => at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or("Files".into()) };
+            let stem = match name { Some(n) => { let n = tide_core::rename::tidy(&n).to_string(); if let Some(w) = tide_core::rename::wrong(&n) { return Err(w); } n } None => stem };
             let to = tide_core::rename::free(&at, &format!("{stem}.zip"), false, &tide_core::dir::here);
             let l = going(owner, format!("Packing {} into {}", so_many(paths.iter()), file_name(&to)), true);
             (m.pack)(&paths, &to, &|d, a| l.at(d, a), &l.stop)?;
@@ -1385,7 +1386,9 @@ pub fn menu_message(msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
 pub enum Chosen { Nothing, Ours(usize), Copy, Cut, Paste, Delete, Rename, Theirs }
 /// The full Windows menu with our own lines on top. Lines for things Tide does itself come back to it,
 /// so that they can be undone; the rest are carried out here.
-pub fn menu(paths: &[PathBuf], background: Option<&Path>, ours: &[String], hwnd: HWND, at: POINT) -> Result<Chosen> {
+///
+/// Each line of ours has the number of the part of `subs` it lies in; 0 is the menu itself. An empty one is a line between.
+pub fn menu(paths: &[PathBuf], background: Option<&Path>, ours: &[(String, usize)], subs: &[String], hwnd: HWND, at: POINT) -> Result<Chosen> {
     unsafe {
         let m: Option<IContextMenu> = match background {
             Some(d) => (|| { let f: IShellFolder = item(d)?.BindToHandler(None, &BHID_SFObject)?; f.CreateViewObject(hwnd) })().ok(),
@@ -1393,8 +1396,15 @@ pub fn menu(paths: &[PathBuf], background: Option<&Path>, ours: &[String], hwnd:
         };
         let h = CreatePopupMenu()?;
         if let Some(m) = &m { let _ = m.QueryContextMenu(h, 0, 1, 0x6fff, CMF_NORMAL | if windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 { CMF_EXTENDEDVERBS } else { 0 }); }
-        for (i, t) in ours.iter().enumerate() { InsertMenuW(h, i as u32, MF_BYPOSITION | MF_STRING, 0x7000 + i, &HSTRING::from(t.as_str()))?; }
-        if !ours.is_empty() { InsertMenuW(h, ours.len() as u32, MF_BYPOSITION | MF_SEPARATOR, 0, None)?; }
+        let (mut n, mut parts) = (0u32, vec![None; subs.len()]);
+        for (i, (t, sub)) in ours.iter().enumerate() {
+            // An ampersand in a name is no key to press.
+            let t = HSTRING::from(t.replace('&', "&&"));
+            if *sub == 0 { if t.is_empty() { InsertMenuW(h, n, MF_BYPOSITION | MF_SEPARATOR, 0, None)?; } else { InsertMenuW(h, n, MF_BYPOSITION | MF_STRING, 0x7000 + i, &t)?; } n += 1; continue; }
+            let m = match parts[sub - 1] { Some(m) => m, None => { let m = CreatePopupMenu()?; InsertMenuW(h, n, MF_BYPOSITION | MF_POPUP, m.0 as usize, &HSTRING::from(subs[sub - 1].as_str()))?; n += 1; parts[sub - 1] = Some(m); m } };
+            AppendMenuW(m, if t.is_empty() { MF_SEPARATOR } else { MF_STRING }, if t.is_empty() { 0 } else { 0x7000 + i }, &t)?;
+        }
+        if n > 0 { InsertMenuW(h, n, MF_BYPOSITION | MF_SEPARATOR, 0, None)?; }
         MENU.with(|c| *c.borrow_mut() = m.as_ref().and_then(|m| m.cast().ok()));
         let id = TrackPopupMenuEx(h, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, hwnd, None).0 as usize;
         MENU.with(|c| *c.borrow_mut() = None);
@@ -1444,6 +1454,65 @@ pub fn clip_has_files() -> bool {
     unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() }
 }
 
+thread_local! {
+    /// What was cut last, and the state of the clipboard then: when anything else is copied it counts no more.
+    static CUT: std::cell::RefCell<(u32, Vec<PathBuf>)> = Default::default();
+}
+/// Remembers what was just put on the clipboard to be moved.
+pub fn cut_these(v: Vec<PathBuf>) { let n = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }; CUT.with(|c| *c.borrow_mut() = (n, v)); }
+/// What waits to be moved. It is drawn paler until it is pasted.
+pub fn cut_now() -> Vec<PathBuf> {
+    let n = unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+    CUT.with(|c| { let mut c = c.borrow_mut(); if c.0 != n { c.1.clear(); } c.1.clone() })
+}
+/// Whether a person asked Windows for strong contrast. That goes before every look of ours.
+pub fn high_contrast() -> bool {
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    if let Some(v) = std::env::var_os("TIDE_CONTRAST") { return v == "1"; }
+    unsafe {
+        let mut h = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, h.cbSize, Some(&mut h as *mut _ as _), Default::default()).is_ok() && h.dwFlags.0 & HCF_HIGHCONTRASTON.0 != 0
+    }
+}
+/// What the contrast theme in use calls window, text, chosen and link.
+pub fn contrast_colours() -> Option<[u32; 4]> {
+    if std::env::var_os("TIDE_CONTRAST").is_some() { return None; }
+    let c = |n| { let c = unsafe { GetSysColor(n) }; (c & 0xff) << 16 | c & 0xff00 | c >> 16 & 0xff };
+    Some([c(COLOR_WINDOW), c(COLOR_WINDOWTEXT), c(COLOR_HIGHLIGHT), c(COLOR_HOTLIGHT)])
+}
+/// Whether Windows shows programs light now. People switch that by hand or by the time of day.
+pub fn light_apps() -> bool {
+    use windows::Win32::System::Registry::*;
+    if let Some(v) = std::env::var_os("TIDE_LIGHT") { return v == "1"; }
+    unsafe {
+        let (mut v, mut n) = (1u32, 4u32);
+        let ok = RegGetValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"), w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n));
+        ok.is_err() || v != 0
+    }
+}
+/// Opens a web page in the browser, and nothing that is something else: what a file calls a link may be a program.
+pub fn page(at: &str) -> bool {
+    let low = at.to_ascii_lowercase();
+    if !(low.starts_with("https://") || low.starts_with("http://")) || at.len() > 4000 || at.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"') { return false; }
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(at), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+}
+/// Asks for one file, to write or to read.
+pub fn choose_file(hwnd: HWND, save: bool, name: &str, what: &str, ending: &str) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    (|| -> Result<PathBuf> { unsafe {
+        let d: IFileDialog = if save { CoCreateInstance::<_, IFileSaveDialog>(&FileSaveDialog, None, CLSCTX_ALL)?.cast()? } else { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_ALL)?.cast()? };
+        let (w, p) = (HSTRING::from(what), HSTRING::from(format!("*.{ending}")));
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(w.as_ptr()), pszSpec: PCWSTR(p.as_ptr()) }])?;
+        d.SetDefaultExtension(&HSTRING::from(ending))?;
+        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | if save { FOS_OVERWRITEPROMPT } else { FOS_FILEMUSTEXIST })?;
+        if save { d.SetFileName(&HSTRING::from(name))?; }
+        d.Show(Some(hwnd))?;
+        let s = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let t = s.to_string();
+        CoTaskMemFree(Some(s.0 as _));
+        Ok(PathBuf::from(t.map_err(|_| Error::empty())?))
+    } })().ok()
+}
 /// Lets a person choose folders, more than one if they like.
 pub fn choose(hwnd: HWND) -> Vec<PathBuf> {
     (|| -> Result<Vec<PathBuf>> { unsafe {

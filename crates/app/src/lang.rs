@@ -1,0 +1,114 @@
+//! The words of Tide in other languages. English stands in the program itself; every other language is one file of
+//! lines `English = Translation`. What has no line stays English. `{}` stands for anything and is put in as it is,
+//! `{w}` for words that are translated themselves. Names of files never come through here.
+use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::OnceLock;
+
+/// The code Windows uses, the name in the language itself, and the lines.
+pub const LANGS: [(&str, &str, &str); 7] = [("en", "English", ""), ("de", "Deutsch", include_str!("../lang/de.txt")), ("es", "Español", include_str!("../lang/es.txt")), ("fr", "Français", include_str!("../lang/fr.txt")), ("it", "Italiano", include_str!("../lang/it.txt")), ("nl", "Nederlands", include_str!("../lang/nl.txt")), ("pt", "Português", include_str!("../lang/pt.txt"))];
+type Bits = Vec<(String, bool)>;
+struct Book { plain: HashMap<String, String>, bits: Vec<(Bits, Bits)> }
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static BOOKS: [OnceLock<Book>; LANGS.len()] = [const { OnceLock::new() }; LANGS.len()];
+thread_local! { static HAD: RefCell<(usize, HashMap<String, Option<String>>)> = Default::default(); static MISSED: RefCell<BTreeSet<String>> = Default::default(); }
+
+/// The words between the gaps. The flag says whether what stands in the gap after them is translated.
+fn bits(s: &str) -> Bits {
+    let mut v: Bits = vec![];
+    let mut rest = s;
+    loop {
+        let (a, b) = (rest.find("{}"), rest.find("{w}"));
+        match (a, b) {
+            (None, None) => { v.push((rest.into(), false)); return v }
+            _ => { let w = b.is_some_and(|b| a.is_none_or(|a| b < a)); let at = if w { b.unwrap() } else { a.unwrap() }; v.push((rest[..at].into(), w)); rest = &rest[at + if w { 3 } else { 2 }..]; }
+        }
+    }
+}
+/// What stood in the gaps, when `s` is made like this.
+fn fits<'a>(b: &Bits, s: &'a str) -> Option<Vec<&'a str>> {
+    let mut rest = s.strip_prefix(b[0].0.as_str())?;
+    let mut got = vec![];
+    for (n, (t, _)) in b.iter().enumerate().skip(1) {
+        let at = if n + 1 == b.len() { rest.len().checked_sub(t.len()).filter(|&i| rest.is_char_boundary(i) && rest[i..] == **t)? } else { rest.find(t.as_str())? };
+        got.push(&rest[..at]);
+        rest = &rest[at + t.len()..];
+    }
+    rest.is_empty().then_some(got).filter(|g| g.iter().all(|g| !g.is_empty()))
+}
+fn book(n: usize) -> &'static Book {
+    BOOKS[n].get_or_init(|| {
+        let mut b = Book { plain: HashMap::new(), bits: vec![] };
+        for l in LANGS[n].2.trim_start_matches('\u{feff}').lines() {
+            let Some((e, t)) = l.split_once(" = ").map(|(e, t)| (e.trim(), t.trim())).filter(|(e, t)| !e.starts_with('#') && !e.is_empty() && !t.is_empty()) else { continue };
+            if e.contains("{}") || e.contains("{w}") { let (e, t) = (bits(e), bits(t)); if e.len() == t.len() { b.bits.push((e, t)) } } else { b.plain.insert(e.into(), t.into()); }
+        }
+        // The longest ones know best what is meant.
+        b.bits.sort_by_key(|b| std::cmp::Reverse(b.0.iter().map(|x| x.0.len()).sum::<usize>()));
+        b
+    })
+}
+fn find(b: &Book, s: &str) -> Option<String> {
+    if let Some(t) = b.plain.get(s) { return Some(t.clone()); }
+    b.bits.iter().find_map(|(e, t)| {
+        let got = fits(e, s)?;
+        let mut o = t[0].0.clone();
+        for (n, g) in got.iter().enumerate() { if e[n].1 { o += &find(b, g).unwrap_or_else(|| g.to_string()) } else { o += g } o += &t[n + 1].0; }
+        Some(o)
+    })
+}
+/// Words for a person, in their language.
+pub fn tr(s: &str) -> Cow<'_, str> {
+    let n = NOW.load(Relaxed);
+    if n == 0 || s.is_empty() || !s.chars().any(char::is_alphabetic) { return Cow::Borrowed(s); }
+    HAD.with(|h| {
+        let mut h = h.borrow_mut();
+        if h.0 != n || h.1.len() > 6000 { *h = (n, HashMap::new()); }
+        if !h.1.contains_key(s) { let t = find(book(n), s); if t.is_none() { MISSED.with(|m| m.borrow_mut().insert(s.into())); } h.1.insert(s.into(), t); }
+        h.1[s].clone().map_or(Cow::Borrowed(s), Cow::Owned)
+    })
+}
+/// What had no translation since the start. For checks.
+pub fn missed() -> Vec<String> { MISSED.with(|m| m.borrow().iter().cloned().collect()) }
+/// `auto` is the language Windows itself speaks, or English when Tide does not know it.
+pub fn set(code: &str) {
+    let want = if code == "auto" { windows_speaks() } else { code.into() };
+    NOW.store(LANGS.iter().position(|l| l.0 == want).unwrap_or(0), Relaxed);
+}
+fn windows_speaks() -> String {
+    use windows::Win32::Globalization::*;
+    let mut b = [0u16; 85];
+    let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut b), 0) }.max(1) as usize;
+    String::from_utf16_lossy(&b[..n - 1]).split('-').next().unwrap_or("en").to_lowercase()
+}
+pub fn now() -> &'static str { LANGS[NOW.load(Relaxed)].0 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn made(l: &[(&str, &str)]) -> Book { let mut b = Book { plain: HashMap::new(), bits: vec![] }; for (e, t) in l { if e.contains('{') { b.bits.push((bits(e), bits(t))) } else { b.plain.insert((*e).into(), (*t).into()); } } b }
+    #[test]
+    fn gaps_are_filled() {
+        let b = made(&[("Name", "Nom"), ("{} selected", "{} choisis"), ("{} in {w}", "{} dans {w}"), ("Renamed {} to {}", "{} s'appelle {}")]);
+        assert_eq!(find(&b, "3 selected").unwrap(), "3 choisis");
+        assert_eq!(find(&b, "Name").unwrap(), "Nom");
+        assert_eq!(find(&b, "4 in Name").unwrap(), "4 dans Nom");
+        assert_eq!(find(&b, "Renamed Name to b").unwrap(), "Name s'appelle b", "a file that is called like a word of ours keeps its name");
+        assert!(find(&b, "Other").is_none() && find(&b, " selected").is_none());
+    }
+    #[test]
+    fn every_line_of_every_language_is_whole() {
+        for (n, l) in LANGS.iter().enumerate().skip(1) {
+            let mut had = std::collections::HashSet::new();
+            for (i, line) in l.2.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')) {
+                let (e, t) = line.split_once(" = ").unwrap_or_else(|| panic!("{} line {}: {line}", l.0, i + 1));
+                let gaps = |s: &str| bits(s).iter().rev().skip(1).rev().map(|b| b.1).collect::<Vec<_>>();
+                assert_eq!(gaps(e), gaps(t), "{} line {}: {line}", l.0, i + 1);
+                assert!(had.insert(e.to_string()), "{} line {} is there twice: {e}", l.0, i + 1);
+            }
+            let _ = book(n);
+        }
+    }
+}

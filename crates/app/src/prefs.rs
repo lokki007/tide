@@ -1,15 +1,17 @@
 //! What Tide remembers between runs, as plain lines of text.
 use crate::colls::{Coll, Source};
 use crate::gfx::Col;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tide_core::dir::Sort;
+use tide_core::rules::Rule;
 
 #[derive(Clone)]
 pub struct Theme { pub tint: Col, pub text: Col, pub dim: Col, pub sel: Col, pub rim: Col, pub accent: Col, pub radius: f32, pub gap: f32, pub one: bool,
     /// Behind text that is being written, and behind the inside of a file.
     pub well: Col, pub light: bool }
 /// Every look, with its name for a person.
-pub const LOOKS: [(&str, &str); 9] = [("tint", "Your wallpaper"), ("glass", "Dark glass"), ("clear", "Clear glass"), ("sheet", "One sheet"), ("square", "Square"), ("graphite", "Graphite"), ("night", "Warm night"), ("black", "True black"), ("paper", "Light paper")];
+pub const LOOKS: [(&str, &str); 12] = [("tint", "Your wallpaper"), ("glass", "Dark glass"), ("clear", "Clear glass"), ("sheet", "One sheet"), ("square", "Square"), ("graphite", "Graphite"), ("night", "Warm night"), ("black", "True black"), ("paper", "Light paper"), ("contrast", "High contrast"), ("bright", "High contrast, light"), ("own", "Your own")];
 /// The colours to choose from for what is marked.
 pub const ACCENTS: [u32; 9] = [0x7fc9b4, 0xe3aa5c, 0x86b8e6, 0xe58c8c, 0xb0cc74, 0xdf9bc0, 0xdccb88, 0xe8956a, 0xd2d0c8];
 pub fn theme(look: &str) -> Theme {
@@ -24,13 +26,47 @@ pub fn theme(look: &str) -> Theme {
         "square" => Theme { tint: Col(0x0c1012, 0.82), radius: 5.0, gap: 5.0, ..base },
         "night" => Theme { tint: Col(0x191512, 1.0), text: Col(0xeadfcb, 1.0), dim: Col(0xa89c87, 1.0), sel: Col(0x2e2822, 1.0), rim: Col(0x352d25, 1.0), accent: Col(0xd9a566, 1.0), ..base },
         "paper" => Theme { tint: Col(0xf3f0e9, 0.95), text: Col(0x24221e, 1.0), dim: Col(0x68635a, 1.0), sel: Col(0x3a352b, 0.10), rim: Col(0x3a352b, 0.16), accent: Col(0x1f7a66, 1.0), well: Col(0xffffff, 0.7), light: true, ..base },
+        "contrast" => Theme { tint: Col(0x000000, 1.0), text: w(1.0), dim: Col(0xe8e8e8, 1.0), sel: Col(0x2b4a8c, 1.0), rim: Col(0xffffff, 1.0), accent: Col(0xffe14d, 1.0), radius: 8.0, one: true, gap: 0.0, well: Col(0, 1.0), light: false },
+        "bright" => Theme { tint: Col(0xffffff, 1.0), text: Col(0, 1.0), dim: Col(0x1f1f1f, 1.0), sel: Col(0xb9d3ff, 1.0), rim: Col(0, 1.0), accent: Col(0x0b3d91, 1.0), radius: 8.0, one: true, gap: 0.0, well: Col(0xffffff, 1.0), light: true },
         _ => base,
     }
 }
+/// A look that somebody made: behind, text, highlight, how solid, and whether it is one sheet.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Own { pub back: u32, pub text: u32, pub accent: u32, pub solid: f32, pub one: bool }
+impl Own {
+    pub fn read(s: &str) -> Own {
+        let mut f = s.split(' ');
+        let mut c = |d: u32| f.next().and_then(|x| u32::from_str_radix(x, 16).ok()).filter(|c| *c <= 0xffffff).unwrap_or(d);
+        let (back, text, accent) = (c(0x1b1b2a), c(0xefece6), c(0xe3aa5c));
+        Own { back, text, accent, solid: f.next().and_then(|x| x.parse().ok()).filter(|x: &f32| x.is_finite()).unwrap_or(88.0).clamp(0.0, 100.0), one: f.next() == Some("1") }
+    }
+    pub fn word(&self) -> String { format!("{:06x} {:06x} {:06x} {:.0} {}", self.back, self.text, self.accent, self.solid, self.one as u8) }
+    /// Whatever was picked, text can be read on it: a colour that is too close goes towards black or white.
+    pub fn theme(&self) -> Theme {
+        let to = if contrast(self.back, 0xffffff) > contrast(self.back, 0) { 0xffffff } else { 0 };
+        let text = (0..=20).map(|n| blend(self.text, to, n as f32 / 20.0)).find(|c| contrast(*c, self.back) >= 7.0).unwrap_or(to);
+        let light = to == 0;
+        Theme { tint: Col(self.back, 0.4 + self.solid * 0.006), text: Col(text, 1.0), dim: Col(blend(text, self.back, 0.3), 1.0), sel: Col(text, 0.12), rim: Col(text, 0.15), accent: Col(self.accent, 1.0), one: self.one, gap: if self.one { 0.0 } else { 10.0 }, light, well: if light { Col(0xffffff, 0.6) } else { Col(0, 0.3) }, ..theme("") }
+    }
+}
+/// The look that counts now: by day and by night another one, and Windows' own high contrast before all others.
+pub fn look_now(o: &Opts) -> (String, Theme) {
+    let look = if crate::shell::high_contrast() { "contrast".to_string() } else if o.auto { if crate::shell::light_apps() { o.day.clone() } else { o.night.clone() } } else { o.look.clone() };
+    let t = if look == "own" { Own::read(&o.own).theme() } else if let Some(s) = crate::shell::contrast_colours().filter(|_| look == "contrast" && crate::shell::high_contrast()) { of_windows(s) } else { theme(&look) };
+    (look, t)
+}
+/// The colours of the contrast theme that Windows itself uses now: behind, text, chosen, and links.
+pub fn of_windows([back, text, sel, link]: [u32; 4]) -> Theme {
+    let light = contrast(back, 0) > contrast(back, 0xffffff);
+    // What is written on the marked line is the same colour as elsewhere, so the mark is only as strong as that allows.
+    let sel = (0..=20).map(|n| blend(sel, back, n as f32 / 20.0)).find(|c| contrast(*c, text) >= 4.5).unwrap_or(back);
+    Theme { tint: Col(back, 1.0), text: Col(text, 1.0), dim: Col(text, 1.0), sel: Col(sel, 1.0), rim: Col(text, 1.0), accent: Col(link, 1.0), well: Col(back, 1.0), light, ..theme("contrast") }
+}
 /// `b` over `a`, that much of it.
-fn blend(a: u32, b: u32, much: f32) -> u32 { [16, 8, 0].iter().fold(0, |c, s| { let (x, y) = ((a >> s & 255) as f32, (b >> s & 255) as f32); c | ((x + (y - x) * much).round() as u32) << s }) }
+pub fn blend(a: u32, b: u32, much: f32) -> u32 { [16, 8, 0].iter().fold(0, |c, s| { let (x, y) = ((a >> s & 255) as f32, (b >> s & 255) as f32); c | ((x + (y - x) * much).round() as u32) << s }) }
 /// How well one colour can be read on another: 1 not at all, 21 black on white.
-fn contrast(a: u32, b: u32) -> f32 {
+pub fn contrast(a: u32, b: u32) -> f32 {
     let l = |c: u32| [(16, 0.2126), (8, 0.7152), (0, 0.0722)].iter().map(|(s, k)| { let v = (c >> s & 255) as f32 / 255.0; k * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f32>();
     let (a, b) = (l(a), l(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -85,13 +121,35 @@ opts! {
     /// Projects, and buttons for the terminal and editors.
     code: bool = true,
     words: bool = false, makers: bool = false, remember: bool = true,
+    /// Another look by day than by night, as Windows has it.
+    auto: bool = false, day: String = "paper".into(), night: String = "tint".into(), own: String = String::new(), font: String = String::new(),
+    /// What stands on the first screen, and in the side bar, in this order. What is not named is hidden.
+    blocks: String = "landed,downloads,clear,shots".into(), parts: String = "colls,recent,pins,drives".into(), folded: String = String::new(),
+    sums: bool = false, counts: bool = false, bars: bool = false, git: bool = false, binzip: bool = false,
+    /// Tell when a drive has less than so many GB left; 0 is never. And the drives it was told about.
+    full: f32 = 0.0, warned: String = String::new(),
+    /// Large old files: from so many MB, and so many months old.
+    large: f32 = 1000.0, months: f32 = 12.0,
+    loud: f32 = 60.0, secs: f32 = 4.0, linux: String = "mnt".into(), lang: String = "auto".into(), rules: bool = false, plain: bool = false, toured: bool = false,
+    wcame: f32 = 150.0, wend: f32 = 70.0, wtags: f32 = 120.0, wplace: f32 = 180.0,
 }
+pub const BLOCKS: [(&str, &str); 6] = [("landed", "Just landed"), ("downloads", "Downloads"), ("clear", "To clear out"), ("shots", "Screenshots"), ("agents", "Made by agents today"), ("starred", "Starred")];
+pub const PARTS: [(&str, &str); 5] = [("colls", "Collections"), ("recent", "Recent folders"), ("pins", "Pinned folders"), ("tree", "Folder tree"), ("drives", "Drives")];
+pub fn has(list: &str, w: &str) -> bool { list.split(',').any(|x| x == w) }
+/// The same list with `w` in it, or without it.
+pub fn flip(list: &str, w: &str) -> String { let v: Vec<&str> = list.split(',').filter(|x| !x.is_empty()).collect(); if v.contains(&w) { v.into_iter().filter(|x| *x != w).collect::<Vec<_>>() } else { v.into_iter().chain([w]).collect() }.join(",") }
+/// The same with `w` one place further up.
+pub fn raise(list: &str, w: &str) -> String { let mut v: Vec<&str> = list.split(',').collect(); if let Some(i) = v.iter().position(|x| *x == w).filter(|i| *i > 0) { v.swap(i, i - 1); } v.join(",") }
 impl Opts {
     fn tame(&mut self) {
-        for (v, lo, hi) in [(&mut self.glass, 0.0, 100.0), (&mut self.round, 0.0, 180.0), (&mut self.gap, 0.0, 220.0), (&mut self.zoom, 70.0, 200.0), (&mut self.rows, 24.0, 64.0), (&mut self.thumb, 45.0, 320.0), (&mut self.print, 70.0, 260.0), (&mut self.side, 150.0, 460.0), (&mut self.prev, 0.12, 0.85), (&mut self.col, 130.0, 460.0), (&mut self.split, 0.18, 0.82), (&mut self.wsize, 62.0, 200.0), (&mut self.wdate, 84.0, 320.0), (&mut self.wkind, 60.0, 280.0)] { *v = v.clamp(lo, hi); }
+        for (v, lo, hi) in [(&mut self.glass, 0.0, 100.0), (&mut self.round, 0.0, 180.0), (&mut self.gap, 0.0, 220.0), (&mut self.zoom, 70.0, 200.0), (&mut self.rows, 24.0, 64.0), (&mut self.thumb, 45.0, 320.0), (&mut self.print, 70.0, 260.0), (&mut self.side, 150.0, 460.0), (&mut self.prev, 0.12, 0.85), (&mut self.col, 130.0, 460.0), (&mut self.split, 0.18, 0.82), (&mut self.wsize, 62.0, 200.0), (&mut self.wdate, 84.0, 320.0), (&mut self.wkind, 60.0, 280.0), (&mut self.wcame, 84.0, 320.0), (&mut self.wend, 46.0, 160.0), (&mut self.wtags, 60.0, 320.0), (&mut self.wplace, 80.0, 420.0), (&mut self.full, 0.0, 500.0), (&mut self.large, 50.0, 20_000.0), (&mut self.months, 1.0, 60.0), (&mut self.loud, 0.0, 100.0), (&mut self.secs, 1.0, 30.0)] { *v = v.clamp(lo, hi); }
         // A word nobody knows gives what is normal.
         let looks: Vec<&str> = LOOKS.iter().map(|l| l.0).collect();
-        for (v, known) in [(&mut self.look, looks.as_slice()), (&mut self.feel, &["heavy", "springy", "relaxed", "quick", "snap", "none"]), (&mut self.dates, &["ago", "date"]), (&mut self.start, &["home", "last"]), (&mut self.hotkey, &["off", "alt", "ctrl", "ctrlalt"])] { if !known.contains(&v.as_str()) { *v = known[0].into(); } }
+        for (v, known) in [(&mut self.look, looks.as_slice()), (&mut self.feel, &["heavy", "springy", "relaxed", "quick", "snap", "none"]), (&mut self.dates, &["ago", "date"]), (&mut self.start, &["home", "last", "all"]), (&mut self.linux, &["mnt", "short"]), (&mut self.hotkey, &["off", "alt", "ctrl", "ctrlalt"])] { if !known.contains(&v.as_str()) { *v = known[0].into(); } }
+        for (v, d) in [(&mut self.day, "paper"), (&mut self.night, "tint")] { if !looks.contains(&v.as_str()) { *v = d.into(); } }
+        for (v, known) in [(&mut self.blocks, BLOCKS.map(|b| b.0).as_slice()), (&mut self.parts, PARTS.map(|b| b.0).as_slice())] { let mut had = vec![]; for w in v.split(',') { if known.contains(&w) && !had.contains(&w) { had.push(w) } } *v = had.join(","); }
+        if self.lang != "auto" && !crate::lang::LANGS.iter().any(|l| l.0 == self.lang) { self.lang = "auto".into(); }
+        for v in [&mut self.font, &mut self.own, &mut self.folded, &mut self.warned] { v.retain(|c| !c.is_control()); if v.chars().count() > 600 { v.clear(); } }
     }
     /// What only a new person gets: nothing that keeps running, listens for keys or reads along unless asked for.
     fn newcomer() -> Opts {
@@ -116,13 +174,36 @@ impl View {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sheet { Rows, Grid, Wall, Time, Board }
 const SHEETS: [(Sheet, &str); 5] = [(Sheet::Rows, "rows"), (Sheet::Grid, "grid"), (Sheet::Wall, "wall"), (Sheet::Time, "time"), (Sheet::Board, "board")];
-const SORTS: [(Sort, &str); 4] = [(Sort::Name, "name"), (Sort::Newest, "newest"), (Sort::Largest, "largest"), (Sort::Kind, "kind")];
+const SORTS: [(Sort, &str); 6] = [(Sort::Changed, "changed"), (Sort::Ending, "ending"), (Sort::Name, "name"), (Sort::Newest, "newest"), (Sort::Largest, "largest"), (Sort::Kind, "kind")];
+/// What the files of one place are gathered under.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum By { Nothing, Date, Kind, Size }
+const BYS: [(By, &str); 4] = [(By::Nothing, "nothing"), (By::Date, "date"), (By::Kind, "kind"), (By::Size, "size")];
+/// A column of the full list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Field { Size, Changed, Came, Kind, Ending, Place, Tags }
+impl Field {
+    pub const ALL: [Field; 7] = [Field::Size, Field::Changed, Field::Came, Field::Kind, Field::Ending, Field::Place, Field::Tags];
+    pub fn name(self) -> &'static str { ["Size", "Changed", "Came here", "Kind", "Ending", "Where", "Tags"][self as usize] }
+    fn word(self) -> &'static str { ["size", "changed", "came", "kind", "ending", "place", "tags"][self as usize] }
+    /// The setting that says how wide it is.
+    pub fn key(self) -> &'static str { ["wsize", "wdate", "wcame", "wkind", "wend", "wplace", "wtags"][self as usize] }
+}
+pub const FIELDS: [Field; 3] = [Field::Kind, Field::Changed, Field::Size];
 /// What was chosen for one place.
 #[derive(Clone, Default, PartialEq)]
-pub struct Kept { pub place: String, pub sort: Option<Sort>, pub sheet: Option<Sheet> }
+pub struct Kept { pub place: String, pub sort: Option<Sort>, pub sheet: Option<Sheet>, pub turn: bool, pub by: Option<By>, pub cols: Option<Vec<Field>> }
+/// A window that was open when Tide stopped.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Shown { pub at: [i32; 4], pub view: View, pub max: bool, pub path: String }
 
 #[derive(Clone, Default)]
-pub struct Prefs { pub o: Opts, pub pins: Vec<PathBuf>, pub recent: Vec<PathBuf>, pub window: Option<[i32; 4]>, pub fresh: bool, pub shape: View, pub second: Option<PathBuf>, pub kept: Vec<Kept>, pub colls: Vec<Coll> }
+pub struct Prefs { pub o: Opts, pub pins: Vec<PathBuf>, pub recent: Vec<PathBuf>, pub window: Option<[i32; 4]>, pub fresh: bool, pub shape: View, pub second: Option<PathBuf>, pub kept: Vec<Kept>, pub colls: Vec<Coll>,
+    /// Folders no search looks into, and what was searched for lately.
+    pub skip: Vec<PathBuf>, pub asked: Vec<String>, /// Another name for a pinned folder in the side bar, and the group it stands in.
+    pub label: HashMap<PathBuf, String>, pub group: HashMap<PathBuf, String>, pub moves: Vec<Rule>, /// Commands with a key of a person's own choice. An empty key: none.
+    pub binds: Vec<(String, String)>, pub shown: Vec<Shown>, /// Looks somebody made, by name.
+    pub looks: Vec<(String, String)> }
 impl std::ops::Deref for Prefs { type Target = Opts; fn deref(&self) -> &Opts { &self.o } }
 thread_local! {
     /// All windows remember the same things: the last one to change something wins, and the others take it over.
@@ -135,6 +216,9 @@ static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(10
 pub fn zoom() -> f32 { ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0 }
 /// The settings could not be read this time, so they are not written either.
 static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+use tide_core::kind::Kind;
+/// The kinds a rule can be about.
+pub const KINDS: [(Kind, &str); 13] = [(Kind::Picture, "picture"), (Kind::Video, "video"), (Kind::Audio, "audio"), (Kind::Pdf, "pdf"), (Kind::Document, "document"), (Kind::Sheet, "sheet"), (Kind::Slides, "slides"), (Kind::Page, "page"), (Kind::Archive, "archive"), (Kind::Program, "program"), (Kind::Model, "model"), (Kind::Code, "code"), (Kind::Data, "data")];
 impl Kept { /// Rather than one of Tide's own places.
     pub fn is_folder(&self) -> bool { self.place.contains('\\') } }
 /// A line of its own in the file. Other systems allow line breaks in names; those are not remembered.
@@ -169,9 +253,21 @@ impl Prefs {
                 "second" => p.second = Some(v2.into()),
                 "pin" if p.pins.len() < 500 => p.pins.push(v2.into()), "recent" if p.recent.len() < 20 => p.recent.push(v2.into()),
                 "window" => { let n: Vec<i32> = v2.split(',').filter_map(|x| x.parse().ok()).collect(); p.window = n.try_into().ok() }
-                "kept" if p.kept.len() < 400 => { let mut f = v2.splitn(3, '|'); if let (Some(o), Some(h), Some(place)) = (f.next(), f.next(), f.next()) { p.kept.push(Kept { place: place.into(), sort: SORTS.iter().find(|s| s.1 == o).map(|s| s.0), sheet: SHEETS.iter().find(|s| s.1 == h).map(|s| s.0) }); } }
+                "kept" if p.kept.len() < 400 => { let mut f = v2.splitn(3, '|'); if let (Some(o), Some(h), Some(place)) = (f.next(), f.next(), f.next()) { p.kept.push(Kept { place: place.into(), sort: SORTS.iter().find(|s| s.1 == o).map(|s| s.0), sheet: SHEETS.iter().find(|s| s.1 == h).map(|s| s.0), ..Default::default() }); } }
                 "colls" => own = true,
-                "coll" => { let f: Vec<&str> = v2.splitn(5, '|').collect(); if let [id, only, deep, icon, name] = f[..] { if !p.colls.iter().any(|c| c.id == id) && p.colls.len() < 60 { p.colls.push(Coll { id: id.into(), name: name.into(), icon: icon.parse().unwrap_or(0), only: tide_core::kind::Group::read(only).unwrap_or_default(), deep: deep == "yes", from: vec![] }) } } }
+                "coll" => { let f: Vec<&str> = v2.splitn(5, '|').collect(); if let [id, only, deep, icon, name] = f[..] { if !p.colls.iter().any(|c| c.id == id) && p.colls.len() < 60 { p.colls.push(Coll { id: id.into(), name: name.into(), icon: icon.parse().unwrap_or(0), only: tide_core::kind::Group::read(only).unwrap_or_default(), deep: deep == "yes", from: vec![], ask: String::new() }) } } }
+                "ask" => if let Some(c) = p.colls.last_mut() { c.ask = v2.into(); },
+                "theme" if p.looks.len() < 40 => if let Some((n, o)) = v2.split_once('|') { p.looks.push((n.into(), Own::read(o).word())); },
+                "skip" if p.skip.len() < 200 => p.skip.push(v2.into()),
+                "asked" if p.asked.len() < 20 => p.asked.push(v2.into()),
+                "label" | "group" => if let Some((n, path)) = v2.split_once('|') { let m = if k == "label" { &mut p.label } else { &mut p.group }; if m.len() < 500 { m.insert(path.into(), n.into()); } },
+                "bind" if p.binds.len() < 200 => if let Some((c, key)) = v2.split_once('|') { p.binds.push((c.into(), key.into())); },
+                "shown" if p.shown.len() < 30 => { let f: Vec<&str> = v2.splitn(3, '|').collect(); if let [at, v, path] = f[..] { let n: Vec<i32> = at.split(',').filter_map(|x| x.parse().ok()).collect(); if let Ok(at) = n.try_into() { p.shown.push(Shown { at, view: View::read(v.trim_end_matches('+')).unwrap_or_default(), max: v.ends_with('+'), path: path.into() }) } } }
+                "rule" if p.moves.len() < 60 => { let f: Vec<&str> = v2.splitn(7, '|').collect(); if let [on, kind, more, less, name, folder, to] = f[..] { p.moves.push(Rule { on: on == "yes", kind: KINDS.iter().find(|k| k.1 == kind).map(|k| k.0), bigger: more.parse().ok(), smaller: less.parse().ok(), name: name.into(), folder: folder.into(), to: to.into() }) } }
+                "keptmore" => { let f: Vec<&str> = v2.splitn(4, '|').collect(); if let [turn, by, cols, place] = f[..] {
+                    let i = p.kept.iter().position(|k| k.place == place).unwrap_or_else(|| { p.kept.push(Kept { place: place.into(), ..Default::default() }); p.kept.len() - 1 });
+                    if i < 400 { let k = &mut p.kept[i]; k.turn = turn == "yes"; k.by = BYS.iter().find(|b| b.1 == by).map(|b| b.0); if cols != "-" { let mut v: Vec<Field> = vec![]; for c in cols.split(',') { if let Some(f) = Field::ALL.into_iter().find(|f| f.word() == c) { if !v.contains(&f) { v.push(f) } } } k.cols = Some(v); } }
+                } }
                 "from" => if let (Some(c), Some((col, path))) = (p.colls.last_mut(), v2.split_once('|')) { if c.from.len() < 60 { c.from.push(Source { path: path.into(), colour: u32::from_str_radix(col, 16).unwrap_or(crate::colls::COLOURS[0]) & 0xffffff }) } },
                 k => p.o.set(k, v2),
             }
@@ -183,10 +279,14 @@ impl Prefs {
     pub fn keep(&mut self, place: &str, f: impl FnOnce(&mut Kept)) {
         let mut k = match self.kept.iter().position(|k| k.place == place) { Some(i) => self.kept.remove(i), None => Kept { place: place.into(), ..Default::default() } };
         f(&mut k);
-        if k.sort.is_some() || k.sheet.is_some() { self.kept.push(k); }
+        if k != (Kept { place: k.place.clone(), ..Default::default() }) { self.kept.push(k); }
         if self.kept.len() > 400 { self.kept.remove(0); }
         self.save();
     }
+    /// What a pinned folder is called in the side bar, when a person gave it a name there.
+    pub fn called(&self, p: &Path) -> Option<&String> { self.label.get(p).filter(|n| !n.is_empty()) }
+    /// What was searched for, for the next time. Nothing when remembering is off.
+    pub fn searched(&mut self, q: &str) { let q = q.trim(); if !self.remember || q.chars().count() < 3 || q.chars().any(char::is_control) { return; } self.asked.retain(|a| a != q); self.asked.insert(0, q.into()); self.asked.truncate(12); self.publish(); }
     pub fn coll(&self, id: &str) -> Option<&Coll> { self.colls.iter().find(|c| c.id == id) }
     pub fn publish(&self) -> u64 { NUDGE.set(true); ZOOM.store(self.zoom as u32, std::sync::atomic::Ordering::Relaxed); LATEST.with(|l| { let mut l = l.borrow_mut(); l.0 += 1; l.1 = self.clone(); l.0 }) }
     /// Takes over what another window changed since `had`. True when there was something.
@@ -202,9 +302,18 @@ impl Prefs {
         s += "colls=own\n";
         for c in &self.colls {
             s += &line("coll", &format!("{}|{}|{}|{}|{}", c.id, c.only.key(), Val::word(&c.deep), c.icon, c.name));
+            if !c.ask.is_empty() { s += &line("ask", &c.ask); }
             for f in &c.from { s += &line("from", &format!("{:06x}|{}", f.colour, place(&f.path))); }
         }
-        for k in self.kept.iter().filter(|k| self.remember || !k.is_folder()) { s += &line("kept", &format!("{}|{}|{}", SORTS.iter().find(|s| Some(s.0) == k.sort).map_or("", |s| s.1), SHEETS.iter().find(|s| Some(s.0) == k.sheet).map_or("", |s| s.1), k.place)); }
+        for k in self.kept.iter().filter(|k| self.remember || !k.is_folder()) { s += &line("kept", &format!("{}|{}|{}", SORTS.iter().find(|s| Some(s.0) == k.sort).map_or("", |s| s.1), SHEETS.iter().find(|s| Some(s.0) == k.sheet).map_or("", |s| s.1), k.place));
+            if k.turn || k.by.is_some() || k.cols.is_some() { s += &line("keptmore", &format!("{}|{}|{}|{}", Val::word(&k.turn), BYS.iter().find(|b| Some(b.0) == k.by).map_or("", |b| b.1), k.cols.as_ref().map_or("-".into(), |c| c.iter().map(|f| f.word()).collect::<Vec<_>>().join(",")), k.place)); } }
+        for p in &self.skip { s += &line("skip", &place(p)); }
+        if self.remember { for q in &self.asked { s += &line("asked", q); } for w in &self.shown { s += &line("shown", &format!("{},{},{},{}|{}{}|{}", w.at[0], w.at[1], w.at[2], w.at[3], w.view.word(), if w.max { "+" } else { "" }, w.path)); } }
+        for (k, m) in [("label", &self.label), ("group", &self.group)] { let mut v: Vec<_> = m.iter().filter(|x| self.pins.contains(x.0)).collect(); v.sort(); for (p, n) in v { s += &line(k, &format!("{}|{}", n.replace('|', " "), place(p))); } }
+        for (n, o) in &self.looks { s += &line("theme", &format!("{}|{o}", n.replace('|', " "))); }
+        for (c, k) in &self.binds { s += &line("bind", &format!("{c}|{k}")); }
+        let n = |x: Option<u64>| x.map_or(String::new(), |x| x.to_string());
+        for r in &self.moves { s += &line("rule", &format!("{}|{}|{}|{}|{}|{}|{}", Val::word(&r.on), KINDS.iter().find(|k| Some(k.0) == r.kind).map_or("", |k| k.1), n(r.bigger), n(r.smaller), r.name.replace('|', " "), place(&r.folder), place(&r.to))); }
         s
     }
     pub fn save(&self) {
@@ -253,7 +362,7 @@ mod tests {
     #[test]
     fn every_look_can_be_read_on_every_desktop() {
         for (look, _) in LOOKS { for glass in [0.0, 25.0, 50.0, 75.0, 100.0] { for desk in [0u32, 0x808080, 0xffffff] {
-            let t = theme(look).with(&Opts { glass, ..Default::default() });
+            let t = if look == "own" { Own::read("777777 808080 7f7f70 0 0").theme() } else { theme(look) }.with(&Opts { glass, ..Default::default() });
             let under = blend(desk, t.tint.0, t.tint.1);
             assert!(contrast(t.text.0, under) >= 4.4 && contrast(t.dim.0, under) >= 3.2 && contrast(t.accent.0, under) >= 2.9, "{look} at {glass} on {desk:06x}: {:.1} {:.1}", contrast(t.text.0, under), contrast(t.dim.0, under));
         } } }
@@ -271,6 +380,17 @@ mod tests {
         p.colls = vec![c, Coll::new("empty".into(), "", 0)];
         let q = Prefs::read(&p.write());
         assert_eq!((q.o.clone(), &q.pins, &q.colls), (p.o.clone(), &p.pins, &p.colls));
+        let r = Rule { on: true, folder: r"C:\in".into(), name: "*.pdf;a".into(), kind: Some(Kind::Pdf), bigger: Some(7), smaller: None, to: r"D:\out".into() };
+        let mut p = Prefs { skip: vec![r"C:\cache".into()], asked: vec!["over 1 GB = big".into()], moves: vec![r], binds: vec![("undo".into(), "Ctrl+U".into())], pins: vec![r"C:\a".into()], shown: vec![Shown { at: [-5, 1, 900, 700], view: View::Wall, path: r"C:\a|b".into() }], ..Default::default() };
+        p.colls = vec![Coll { ask: "pdf last week".into(), ..Coll::new("own2".into(), "Found", 1) }];
+        p.label.insert(r"C:\a".into(), "Mine".into());
+        p.group.insert(r"C:\a".into(), "Work".into());
+        p.kept = vec![Kept { place: r"c:\a".into(), turn: true, by: Some(By::Size), cols: Some(vec![Field::Tags, Field::Size]), ..Default::default() }];
+        let q = Prefs::read(&p.write());
+        assert!(q.skip == p.skip && q.asked == p.asked && q.moves == p.moves && q.binds == p.binds && q.colls == p.colls && q.label == p.label && q.group == p.group && q.shown == p.shown && q.kept == p.kept);
+        p.o.set("remember", "no");
+        let q = Prefs::read(&p.write());
+        assert!(q.asked.is_empty() && q.shown.is_empty(), "nothing of what was done is kept");
         assert!(Prefs::read(&Prefs::default().write()).colls.is_empty(), "taking all collections away lasts");
     }
     #[test]

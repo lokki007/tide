@@ -55,7 +55,20 @@ pub fn run(args: &[String]) -> Result<()> {
             "unseen" => println!("unseen {} sel {:?} fit {}", a.unseen, a.sel, a.fit.len()),
             "view" => a.view_to(prefs::View::ALL[v.parse::<usize>().unwrap() - 1]),
             "flip" => a.flip(),
-            "preview" => println!("preview {:?}", a.folded.2),
+            "preview" => println!("preview {:?}", a.read.paras.iter().map(|p| p.text.clone()).collect::<Vec<_>>().join("\n")),
+            // Where the inside of a file stands.
+            "inside" => println!("inside {:.0},{:.0} {:.0}x{:.0}", a.look_at.x, a.look_at.y, a.look_at.w, a.look_at.h),
+            "panel" => println!("panel {}", a.panel_words()),
+            "focus" => println!("focus {:?}", a.focused().map(|i| (format!("{:?}", a.hot[i].act), a.hot[i].name.clone()))),
+            "hot" => for h in a.hot.iter().filter(|h| h.r.w > 0.0 && h.r.h > 0.0 && format!("{:?}", h.act).starts_with(v)) { println!("hot {:?} {:?} {:?} {:.0},{:.0}", h.act, h.name, h.role, h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) },
+            "run" => { let r = a.run(v); finish(&mut a, r) }
+            // What the right-click menu would offer for what is selected, and doing one of it.
+            "menu" => { let v2 = a.chosen(); let (l, s) = crate::menu::lines(&a, &v2); for x in l { println!("menu {}{:?} {:?}", if x.2 > 0 { format!("[{}] ", s[x.2 - 1]) } else { String::new() }, x.0, x.1) } }
+            "undo" => println!("undo {:?} redo {}", a.undo.borrow().iter().map(|u| u.1.said()).collect::<Vec<_>>(), a.redo.borrow().len()),
+            "backup" => std::fs::write(v, crate::keep::backup(&a.prefs)).unwrap(),
+            "restore" => a.take_settings(&crate::keep::text(std::path::Path::new(v)).unwrap()),
+            "missed" => for m in crate::lang::missed() { println!("missed {m}") },
+            "sec" => { let s = crate::set::Sec::ALL[v.parse::<usize>().unwrap()]; a.setting = None; a.setup(Some(s)) }
             "looks" => println!("looks {:?} {:?}", a.view(), a.sheet()),
             "drag" => { let p = |s: &str| { let (x, y) = s.split_once(',').unwrap(); (x.parse::<f32>().unwrap(), y.parse::<f32>().unwrap()) }; let (f, t) = v.split_once(' ').unwrap(); let (f, t) = (p(f), p(t)); a.pressed(f.0, f.1, false, false); a.moved(t.0, t.1); a.moved(t.0, t.1); if !matches!(a.press, Some((_, _, Act::Big, _))) { a.released(t.0, t.1, false, false); } }
             // A drag that has not been let go of yet.
@@ -65,13 +78,7 @@ pub fn run(args: &[String]) -> Result<()> {
             "land" => { let (x, y) = v.split_once(',').unwrap(); println!("lands {:?}", a.landing(x.parse().unwrap(), y.parse().unwrap()).map(|l| l.0)); }
             "pins" => a.prefs.pins = v.split(';').filter(|s| !s.is_empty()).map(|s| s.into()).collect(),
             "type" => for c in v.chars() { a.char(c) },
-            "key" => { let mut k = v.split('+').collect::<Vec<_>>(); let n = u16::from_str_radix(k.pop().unwrap(), 16).unwrap(); let r = a.key(n, k.contains(&"ctrl"), k.contains(&"shift"), k.contains(&"alt")); match r {
-                After::None => {}
-                // As the window does it, with whatever clipboard this session has.
-                After::Clip(v, cut) => { if let Err(e) = crate::shell::copy(&v, cut, Default::default()) { println!("copy: {}", e.message()) } }
-                After::Paste(d) => { let (v, cut) = crate::shell::clip_files(); if cut { crate::shell::clip_clear(); } a.work.push(work::Job::Op(crate::shell::Op::Put(v, d, cut))); }
-                r => println!("after {r:?}"),
-            } }
+            "key" => { let mut k = v.split('+').collect::<Vec<_>>(); let n = u16::from_str_radix(k.pop().unwrap(), 16).unwrap(); let r = a.key(n, k.contains(&"ctrl"), k.contains(&"shift"), k.contains(&"alt")); finish(&mut a, r) }
             "pick" => { let n = v.to_lowercase(); if let Some(i) = a.rows().iter().position(|r| r.name.to_lowercase() == n) { a.pick(i, false, false) } else { println!("not there: {v}") } }
             "click" => { let (x, y) = v.split_once(',').unwrap(); let (x, y) = (x.parse().unwrap(), y.parse().unwrap()); a.moved(x, y); a.pressed(x, y, false, false); a.released(x, y, false, false); }
             // The second of two clicks: "click" is the first.
@@ -79,7 +86,7 @@ pub fn run(args: &[String]) -> Result<()> {
             "ctrl" => { let n = v.to_lowercase(); if let Some(i) = a.rows().iter().position(|r| r.name.to_lowercase() == n) { a.pick(i, true, false); println!("cur {:?}", a.cur.and_then(|c| a.rows().get(c)).map(|r| r.name.clone())) } }
             "remove" => { let _ = a.act(Act::Coll(crate::set::CollDo::Remove(v.into())), false, false); }
             "over" => { let (x, y) = v.split_once(',').unwrap(); a.moved(x.parse().unwrap(), y.parse().unwrap()); }
-            "wheel" => a.wheel(v.trim_start_matches("ctrl ").parse().unwrap(), v.starts_with("ctrl ")),
+            "wheel" => { let mut f: Vec<&str> = v.split(' ').collect(); let d = f.pop().unwrap().parse().unwrap(); a.wheel(d, f.contains(&"ctrl"), f.contains(&"shift")) }
             "wait" => settle(&mut a, v.parse().unwrap_or(900))?,
             "ready" => { let t = Instant::now(); while a.work.status().1 && t.elapsed().as_secs() < 40 { std::thread::sleep(Duration::from_millis(20)); } println!("ready after {:?}", t.elapsed()); a.reload(); }
             // What the window would do with these, without a window.
@@ -95,6 +102,15 @@ pub fn run(args: &[String]) -> Result<()> {
         i += 1;
     }
     std::process::exit(0)
+}
+/// As the window does it, with whatever clipboard this session has.
+fn finish(a: &mut App, r: After) {
+    match r {
+        After::None => {}
+        After::Clip(v, cut) => match crate::shell::copy(&v, cut, Default::default()) { Ok(()) => if cut { crate::shell::cut_these(v) }, Err(e) => println!("copy: {}", e.message()) },
+        After::Paste(d) => { let (v, cut) = crate::shell::clip_files(); if cut { crate::shell::clip_clear(); } a.work.push(work::Job::Op(crate::shell::Op::Put(v, d, cut))); }
+        r => println!("after {r:?}"),
+    }
 }
 /// Plain 32-bit bitmaps, top row first.
 fn read(f: &str) -> Pixels {
