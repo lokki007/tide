@@ -62,7 +62,8 @@ try:
     ok("nothing is left among the temporary files", wait(lambda: not os.listdir(TMP)))
     ok("it comes back, with its place in the Start menu", run(EXE, "--install") == 0 and os.path.exists(menu))
     ok("with the settings as well this time", run(at, "--uninstall", "--quiet", "--all") == 0 and wait(lambda: not os.path.exists(os.path.dirname(at))) and not os.path.exists(menu))
-    ok("only a file that isn't Tide's is still there", os.path.isdir(store) and os.listdir(store) == ["mine.txt"])
+    left = os.listdir(store) if os.path.isdir(store) else None
+    ok(f"only a file that isn't Tide's is still there {left if left != ['mine.txt'] else ''}", left == ["mine.txt"])
     ok("nothing is left among the temporary files", wait(lambda: not os.listdir(TMP)))
     left = []
     def look(key):

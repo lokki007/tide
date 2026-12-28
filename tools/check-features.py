@@ -309,7 +309,7 @@ def _(t):
     b = open(t.at(next(x for x in v if x != "a.png")), "rb").read() if len(v) == 2 else b""; i = max(b.find(b"\xff\xc0"), b.find(b"\xff\xc2")); t.ok("as large as asked", i > 0 and struct.unpack(">HH", b[i + 5:i + 9]) == (320, 640), len(b))
 @f(53)
 def _(t):
-    p = t.put("held.txt"); h = subprocess.Popen([sys.executable, "-c", f"import time;f=open({p!r},'a');time.sleep(12)"], creationflags=0x08000000); time.sleep(1); o = t.go("pick held.txt", "run who", "wait 1500", "panel", "hot Panel"); h.kill(); t.has("who holds it", o, "locked Some(1)")
+    p = t.put("held.txt"); h = subprocess.Popen([sys.executable, "-c", f"import time;f=open({p!r},'a');print('open',flush=True);time.sleep(20)"], creationflags=0x08000000, stdout=subprocess.PIPE); h.stdout.readline(); o = t.go("pick held.txt", "run who", "wait 1500", "panel", "hot Panel"); h.kill(); t.has("who holds it", o, "locked Some(1)")
     o = t.go("pick held.txt", "run who", "wait 1500", "panel"); t.has("and that nobody does", o, "locked Some(0)")
 @f(56)
 def _(t):

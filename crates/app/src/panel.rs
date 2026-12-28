@@ -412,9 +412,9 @@ impl App {
         self.plan(title, &format!("{} files move. It can be undone in one go.", v.len()), rows, "Move them", move |a| { a.work.push(Job::Op(Op::Sort(v.clone()))); After::None })
     }
     pub fn empty_bin(&mut self) {
-        self.asked(|_| crate::bin::size(), |a, (bytes, n)| {
-            if n == 0 { return a.say("The Recycle Bin is empty"); }
-            a.ask("Empty the Recycle Bin?", &format!("{} items, {}. This can't be undone.", crate::view::thousands(n), size_words(bytes)), None, "Delete for good", |a, _| {
+        self.asked(|_| crate::bin::size(), |a, size| {
+            let help = match size { Some((_, 0)) => return a.say("The Recycle Bin is empty"), Some((bytes, n)) => format!("{} items, {}. This can't be undone.", crate::view::thousands(n), size_words(bytes)), None => "This can't be undone.".into() };
+            a.ask("Empty the Recycle Bin?", &help, None, "Delete for good", |a, _| {
                 a.say("Emptying the Recycle Bin");
                 a.work.later(|_| crate::bin::empty(), |a, r| { a.say(&match r { Ok(()) => "The Recycle Bin is empty".to_string(), Err(e) => e }); a.reload_all() });
                 After::None

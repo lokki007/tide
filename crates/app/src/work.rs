@@ -113,8 +113,9 @@ impl Line {
     pub fn quiet(&self, no: u64) { self.work.ask.hold().retain(|x| x.1.no != no); if let Some(s) = self.work.hunts.hold().remove(&no) { s.1.store(true, SeqCst) } }
     /// Works something out on a thread of its own, and hands it to the window that asked.
     pub fn later<R: Send + 'static>(&self, f: impl FnOnce(&Arc<Work>) -> R + Send + 'static, then: impl FnOnce(&mut crate::app::App, R) + Send + 'static) {
-        let (w, id) = (self.work.clone(), self.id);
+        let (w, id, on) = (self.work.clone(), self.id, Under::way(&self.work));
         std::thread::spawn(move || unsafe {
+            let _on = on;
             let _ = windows::Win32::System::Ole::OleInitialize(None);
             let r = f(&w);
             w.tell(id, News::Then(Box::new(move |a| then(a, r))));

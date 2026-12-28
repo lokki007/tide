@@ -23,7 +23,7 @@ if ended is not None: sys.exit(f'it ended by itself, with {ended:#x}')
 m=sorted({os.path.basename(x.strip()).lower() for x in m if x.strip().lower().endswith(('.dll','.drv'))}); print(len(m),'parts loaded')
 if len(m)<30: sys.exit('too few to mean anything')
 def one(d):
-    f=f'{here}\\t\\{d}'; os.makedirs(f,exist_ok=True); shutil.copy(exe,f); open(f'{f}\\{d}','w').write('not a program')
+    f=f'{here}\\t\\{d}'; os.makedirs(f,exist_ok=True); shutil.copy(exe,f+r'\tide.exe'); open(f'{f}\\{d}','w').write('not a program')
     env=dict(os.environ,TIDE_STORE=f+r'\s')
     try: r=subprocess.run([f+r'\tide.exe']+args,env=env,capture_output=True,timeout=40); ok=b'ran:' in r.stdout and pic.encode() in r.stdout
     except subprocess.TimeoutExpired: ok=False

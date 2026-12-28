@@ -163,20 +163,21 @@ fn gone(p: &Path, l: &shell::Live) -> std::io::Result<()> {
     }
     Ok(())
 }
-/// Bytes and things in the bins of all drives, as Windows counts them. For a worker: a full bin takes seconds.
-pub fn size() -> (u64, u64) {
+/// Bytes and things in the bins of all drives, as Windows counts them. For a worker: a full bin takes seconds. Nothing when
+/// Windows can't say, which is not the same as empty.
+pub fn size() -> Option<(u64, u64)> {
     let mut i = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
-    if unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut i) }.is_err() { return (0, 0); }
+    if unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut i) }.is_err() { return None; }
     // Not aligned to eight bytes on every Windows, so they are copied out.
     let (a, b) = (i.i64Size, i.i64NumItems);
-    (a.max(0) as u64, b.max(0) as u64)
+    Some((a.max(0) as u64, b.max(0) as u64))
 }
 /// Empties the bins of all drives. Windows does it, and does not ask: the caller has. For a worker.
 pub fn empty() -> std::result::Result<(), String> {
     match unsafe { SHEmptyRecycleBinW(None, PCWSTR::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) } {
         Ok(()) => Ok(()),
         // That is also what it says when there was nothing in it.
-        Err(_) if size().1 == 0 => Ok(()),
+        Err(_) if size().is_some_and(|s| s.1 == 0) => Ok(()),
         Err(e) => { let m = e.message(); Err(if m.is_empty() { "Windows would not empty the Recycle Bin".into() } else { m }) }
     }
 }
@@ -206,7 +207,7 @@ mod tests {
         let (x, y) = (of(&v, "a.txt"), of(&v, "deep"));
         assert_eq!((x.size, x.dir, &x.from, y.dir, y.size), (3, false, &a, true, 4));
         assert!(tide_core::now().abs_diff(x.gone) < 60);
-        assert!(size().1 >= 3);
+        assert!(size().unwrap().1 >= 3);
         // The name is taken by now: the one from the bin gets a number, and undo takes it back there.
         std::fs::write(&a, "new").unwrap();
         let (done, words) = put_back(&[x.id.clone()]).unwrap();

@@ -550,7 +550,9 @@ fn pages_of_a_pdf() {
     println!("opened in {:?}", t.elapsed());
     // The file is free while the pages are still being looked at.
     use std::os::windows::fs::OpenOptionsExt;
-    drop(std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&f).unwrap());
+    // A virus scanner may look at a new file for a moment.
+    let free = || std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&f).is_ok();
+    assert!((0..100).any(|_| free() || { std::thread::sleep(std::time::Duration::from_millis(50)); false }));
     std::fs::remove_file(&f).unwrap();
     let round = |i| { let s = p.size(i); (s.0.round(), s.1.round()) };
     assert_eq!((p.pages(), round(0), round(1)), (2, (400.0, 533.0), (800.0, 267.0)));
