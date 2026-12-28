@@ -53,7 +53,7 @@ fn read_stash() -> Option<Vec<PathBuf>> {
     let (f, more) = stash_files();
     let mut v: Vec<PathBuf> = vec![];
     for f in [f, more] {
-        match tide_core::store::read(&f, 4 << 20) {
+        match tide_core::store::own(&f, 4 << 20) {
             Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => return None,
             t => for l in String::from_utf8_lossy(&t.unwrap_or_default()).lines() {
                 if let Some((a, b)) = l.strip_prefix('\t').and_then(|l| l.split_once('\t')) { v = follow(v, &[(a.into(), Some(PathBuf::from(b)).filter(|b| b.is_absolute()))]); continue; }
@@ -943,7 +943,7 @@ impl App {
                 // A window out of sight reads its folder again when it is shown.
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
                 News::Kept(d) => self.unspoilt(d),
-                News::Grew(d, v) => self.grew(d, &v),
+                News::Grew(d, v) => self.grew(d, v),
                 News::Stash => self.keep_stash(),
                 News::Parted(r) => {
                     let off = |a: &mut App| {
@@ -1066,16 +1066,15 @@ impl App {
     /// It could not be taken back, so it stands in its line again, on top of those that were to follow.
     pub fn unspoilt(&mut self, d: Done) { if matches!(d, Done::Undone(..)) { self.redo.borrow_mut().push(d) } else { self.wait_on(); self.can_undo(d); } }
     /// Undoing would take something along that came later. That is asked first; until then the step stands in its line again.
-    fn grew(&mut self, d: Done, v: &[(PathBuf, Option<PathBuf>)]) {
+    fn grew(&mut self, d: Done, v: Vec<shell::Grown>) {
         let redo = matches!(d, Done::Undone(..));
         let n = if redo { self.redo.borrow_mut().push(d); None } else { self.wait_on(); Some(self.can_undo(d)) };
-        let tr = crate::lang::tr;
-        let mut t = tr("What was added or changed goes along:").into_owned();
-        for (p, to) in v.iter().take(6) { t.push_str(&format!("\n{} \u{2192} {}", shell::place(p), to.as_deref().and_then(Path::parent).map_or_else(|| tr("Recycle Bin").into_owned(), shell::place))); }
-        if v.len() > 6 { t.push_str(&format!("\n+{}", v.len() - 6)); }
-        self.ask("Something has changed since", &t, None, "Go on", move |a, _| {
+        let rows = v.iter().map(|g| (shell::place(&g.at), g.to.as_deref().and_then(Path::parent).map_or_else(|| crate::lang::tr("Recycle Bin").into_owned(), shell::place))).collect();
+        let (title, help) = if v.iter().any(|g| g.sure) { ("Something has changed since", "What was added or changed goes along:") } else { ("Something may have changed since", "Tide can't tell. What was added or changed would go along:") };
+        let named: Vec<PathBuf> = v.into_iter().map(|g| g.at).collect();
+        self.plan(title, help, rows, "Go on", move |a| {
             let d = match n { Some(n) => { let mut u = a.undo.borrow_mut(); u.iter().position(|x| x.0 == n).map(|i| u.remove(i).1) } None => a.redo.borrow_mut().pop() };
-            match d { Some(d) => { a.toast = None; a.work.push(Job::Op(Op::Sure(d))) } None => a.say("Something else was done meanwhile. Look at the list again") }
+            match d { Some(d) => { a.toast = None; a.work.push(Job::Op(Op::Sure(d, named.clone()))) } None => a.say("Something else was done meanwhile. Look at the list again") }
             After::None
         });
     }
@@ -1173,7 +1172,7 @@ impl App {
         }
         let (f, more) = stash_files();
         // What the last Tide could only write beside it is in there now, too.
-        if more.exists() { if tide_core::store::save(&f, self.stash_text().as_bytes()).is_ok() { let _ = std::fs::remove_file(more); } }
+        if more.exists() { if tide_core::store::keep(&f, self.stash_text().as_bytes()).is_ok() { let _ = std::fs::remove_file(more); } }
         else { tide_core::store::later(f, self.stash_text().into()); }
         NUDGE.set(true);
     }

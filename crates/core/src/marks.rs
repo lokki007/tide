@@ -65,7 +65,7 @@ impl Marks {
         use std::io::Read;
         let mut m = Marks { file: file.into(), version: VERSION, ..Default::default() };
         let mut b = vec![];
-        match std::fs::File::open(file) {
+        match std::fs::File::open(crate::store::newest(file)) {
             Err(e) => { m.blind = e.kind() != std::io::ErrorKind::NotFound; return m; }
             Ok(f) => match f.take(MOST_BYTES).read_to_end(&mut b) { Err(_) => { m.blind = true; return m; } Ok(n) => if n as u64 == MOST_BYTES { m.strange = true; return m; } }
         }
@@ -267,7 +267,7 @@ pub fn save(m: &Mutex<Marks>) -> std::io::Result<()> {
     let (file, text, strange) = { let mut m = hold(m); if !m.changed { return Ok(()); } m.changed = false; (m.file.clone(), m.text(), std::mem::take(&mut m.strange)) };
     let r = (|| {
         if strange && dir::here(&file) { std::fs::rename(&file, crate::rename::free(file.parent().unwrap_or(Path::new("")), "marks-not-read.txt", false, &dir::here))?; }
-        crate::store::save(&file, text.as_bytes())?;
+        crate::store::keep(&file, text.as_bytes())?;
         let more = beside(&file);
         if dir::here(&more) { std::fs::remove_file(more)?; }
         Ok(())

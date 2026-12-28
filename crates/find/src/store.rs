@@ -30,21 +30,60 @@ fn replace(new: &Path, p: &Path) -> Result<()> {
         match std::fs::rename(new, p) { Err(e) if n < 10 && matches!(e.raw_os_error(), Some(5 | 32)) => { n += 1; std::thread::sleep(std::time::Duration::from_millis(20 * n)) } r => return r }
     }
 }
+/// Where the newest goes as long as another program holds the file itself.
+fn kept(p: &Path) -> PathBuf { let mut n = p.as_os_str().to_owned(); n.push(".kept"); n.into() }
+/// For what must not be lost: when the file can't be written, all of it goes beside it, and `own` finds it there.
+pub fn keep(p: &Path, b: &[u8]) -> Result<()> {
+    let k = kept(p);
+    match save(p, b) { Ok(()) => { if k.exists() { let _ = std::fs::remove_file(k); } Ok(()) } Err(e) => save(&k, b).map_err(|_| e) }
+}
+/// Which of the two is the newest. One that could not be taken away again is older than the file.
+pub fn newest(p: &Path) -> PathBuf {
+    let (k, at) = (kept(p), |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok());
+    match (at(&k), at(p)) { (Some(a), Some(b)) if a >= b => k, (Some(_), None) => k, _ => p.into() }
+}
+/// Reads what `keep` wrote.
+pub fn own(p: &Path, most: u64) -> Result<Vec<u8>> { read(&newest(p), most) }
 /// What is to be written, only the newest of each file, and whether somebody is at it.
 static DUE: Mutex<(Vec<(PathBuf, Vec<u8>)>, bool)> = Mutex::new((vec![], false));
+/// What could not be written at all, for the next try, and nothing while that is made. Only asked for while `DUE` is held.
+static LEFT: Mutex<Vec<(PathBuf, Option<Vec<u8>>)>> = Mutex::new(vec![]);
+fn left() -> std::sync::MutexGuard<'static, Vec<(PathBuf, Option<Vec<u8>>)>> { LEFT.lock().unwrap_or_else(|e| e.into_inner()) }
 static DONE: Condvar = Condvar::new();
 /// Who hears of it when a file could not be written after all.
 pub static FAILED: OnceLock<Box<dyn Fn(&Path, &Error) + Send + Sync>> = OnceLock::new();
 fn due() -> std::sync::MutexGuard<'static, (Vec<(PathBuf, Vec<u8>)>, bool)> { DUE.lock().unwrap_or_else(|e| e.into_inner()) }
-/// The same as `save`, but nobody waits for the disk. What comes for the same file meanwhile takes the place of the older one.
+/// The same as `keep`, but nobody waits for the disk. What comes for the same file meanwhile takes the place of the older one.
 pub fn later(p: PathBuf, b: Vec<u8>) {
     let mut d = due();
     d.0.retain(|x| x.0 != p);
+    for x in left().iter_mut().filter(|x| x.0 == p) { x.1 = None }
     d.0.push((p, b));
+    start(d);
+}
+/// Tries once more what could not be written before.
+pub fn again() {
+    let mut d = due();
+    for x in left().iter_mut() { if let Some(b) = x.1.take() { d.0.push((x.0.clone(), b)) } }
+    if !d.0.is_empty() { start(d) }
+}
+fn start(mut d: std::sync::MutexGuard<'static, (Vec<(PathBuf, Vec<u8>)>, bool)>) {
     if std::mem::replace(&mut d.1, true) { return; }
     let work = || loop {
         let Some((p, b)) = ({ let mut d = due(); let n = (!d.0.is_empty()).then(|| d.0.remove(0)); d.1 = n.is_some(); n }) else { DONE.notify_all(); return };
-        if let (Err(e), Some(f)) = (save(&p, &b), FAILED.get()) { f(&p, &e) }
+        let r = keep(&p, &b);
+        let d = due();
+        let mut l = left();
+        let known = l.iter().any(|x| x.0 == p);
+        l.retain(|x| x.0 != p);
+        if let Err(e) = r {
+            // Something newer is on its way already.
+            let b = (!d.0.iter().any(|x| x.0 == p)).then_some(b);
+            l.push((p.clone(), b));
+            drop((l, d));
+            // Said once, not with every try.
+            if let (false, Some(f)) = (known, FAILED.get()) { f(&p, &e) }
+        }
     };
     drop(d);
     if std::thread::Builder::new().name("writes".into()).spawn(work).is_err() { work() }
@@ -57,6 +96,7 @@ pub fn ours(n: &str) -> bool {
     matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "marks-not-read.txt" | "marks-more.txt" | "stash.txt" | "stash-more.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt")
         || n.strip_suffix(".idx").is_some_and(|l| l.len() == 1 && l.as_bytes()[0].is_ascii_uppercase())
         || n.strip_prefix("marks-not-read (").and_then(|n| n.strip_suffix(").txt")).is_some_and(digits)
+        || n.strip_suffix(".kept").is_some_and(|n| matches!(n, "tide.txt" | "marks.txt" | "stash.txt"))
         || half(n)
 }
 /// One that was being written: "marks.txt.<program>-<number>.new", or as 0.3 called it.
@@ -83,6 +123,37 @@ mod tests {
         rest();
         for f in ["a.txt", "b.txt"] { assert_eq!(read(&d.join(f), 99).unwrap(), format!("{f} 499").as_bytes()); }
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn what_another_program_holds_is_kept_beside_it() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("tide-kept-{}", std::process::id()));
+        let (f, k) = (d.join("stash.txt"), d.join("stash.txt.kept"));
+        keep(&f, b"one").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+        keep(&f, b"two").unwrap();
+        assert_eq!(own(&f, 9).unwrap(), b"two", "even now");
+        drop(held);
+        assert_eq!((own(&f, 9).unwrap(), std::fs::read(&f).unwrap()), (b"two".to_vec(), b"one".to_vec()));
+        keep(&f, b"three").unwrap();
+        assert!(own(&f, 9).unwrap() == b"three" && !k.exists());
+        // One that nobody could take away is older than what was written after it.
+        std::fs::write(&k, "two").unwrap();
+        std::fs::File::options().write(true).open(&k).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        assert_eq!(own(&f, 9).unwrap(), b"three");
+        std::fs::remove_file(&k).unwrap();
+        // Neither works: it is tried again later, unless there is something newer by then.
+        std::fs::create_dir(&k).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+        later(f.clone(), b"four".into());
+        rest();
+        drop(held);
+        assert_eq!(read(&f, 9).unwrap(), b"three");
+        again();
+        rest();
+        assert_eq!(read(&f, 9).unwrap(), b"four");
+        assert!(ours("stash.txt.kept") && ours("stash.txt.kept.1-2.new") && !ours("Report.txt.kept") && !ours("stash.txt.kept.kept"));
         std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]

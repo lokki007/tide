@@ -53,7 +53,15 @@ fn settle(me: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 /// What the last update had to leave behind.
-pub fn sweep_old() { for n in 1..10 { let f = place().with_extension(format!("old{n}")); if f.exists() { let _ = std::fs::remove_file(f); } } }
+pub fn sweep_old() { for f in parts(&place()).skip(2) { if f.exists() { let _ = std::fs::remove_file(f); } } }
+/// The program, one that was being put in its place, and older ones that were still running then.
+fn parts(exe: &Path) -> impl Iterator<Item = PathBuf> + use<> { let p = exe.to_path_buf(); [p.clone(), p.with_extension("new")].into_iter().chain((1..10).map(move |n| p.with_extension(format!("old{n}")))) }
+/// Whether all of these can be deleted. Whoever looks for viruses may have one open for a moment.
+fn free(v: &[PathBuf]) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    let held = |p: &PathBuf| std::fs::OpenOptions::new().access_mode(0x0001_0000).share_mode(7).custom_flags(0x0220_0000).open(p).is_err_and(|e| e.raw_os_error() == Some(32));
+    (0..20).any(|n| { if n > 0 { std::thread::sleep(Duration::from_millis(150)) } !v.iter().any(held) })
+}
 /// The number a program carries in its file.
 fn version(p: &Path) -> Option<(u32, u32)> {
     use windows::Win32::Storage::FileSystem::*;
@@ -134,12 +142,16 @@ pub fn remove(quiet: bool, all: bool) -> i32 {
     let Some(all) = (if quiet { Some(all) } else { sure() }) else { return 1602 };
     let no = |t: &str| { if !quiet { unsafe { MessageBoxW(None, &HSTRING::from(&*tr(t)), w!("Tide"), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); } } 1 };
     if !stop_the_other(Duration::from_secs(30), false) { return no("Tide is still busy with your files. Let it finish, then remove it"); }
+    // Whoever holds a part of the program would leave it behind for good, so all of it has to be free before anything goes.
+    let mine = link().filter(|l| crate::shell::shortcut(l).is_some_and(|(t, _)| tide_core::dir::same(Path::new(&t), &to)));
+    let busy = "Another program has some of Tide's own files open. Close it and remove Tide again";
+    if !free(&parts(&to).chain(mine.clone()).collect::<Vec<_>>()) { return no(busy); }
     // First Windows gets its folders back. Without that the program has to stay, or folders would open with nothing.
     if crate::takeover::give_back().is_err() { return no("Windows did not allow to give the folders back, so Tide stays"); }
     // As long as something of it stays, the program does as well, so that it can be tried again.
-    if all && !forget(&crate::work::store()) { return no("Another program has some of Tide's own files open. Close it and remove Tide again"); }
+    if all && !forget(&crate::work::store()) { return no(busy); }
     crate::takeover::forget_start();
-    if let Some(l) = link() { if crate::shell::shortcut(&l).is_some_and(|(t, _)| tide_core::dir::same(Path::new(&t), &to)) { let _ = std::fs::remove_file(l); } }
+    if mine.is_some_and(|l| (0..20).all(|n| { if n > 0 { std::thread::sleep(Duration::from_millis(150)) } std::fs::remove_file(&l).is_err() && l.exists() })) { return no(busy); }
     if std::env::current_exe().is_ok_and(|me| tide_core::dir::same(&me, &to)) { if hand_over(&to).is_err() { return no("The program itself could not be removed. It can be deleted by hand"); } } else { sweep(&to); }
     drop_key(ENTRY);
     // What Windows wrote down about this very file.

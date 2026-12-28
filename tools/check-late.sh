@@ -78,6 +78,37 @@ since() {
     says "what came in since is asked about" "Something has changed since" "$O"; says "no leaves it as it is, and it can still be undone" 'undo ["Moved Book to a"] redo 0' "$O"
     says "and yes takes it along" 'undo [] redo 1' "$O"; is "all of it is there" "b/Book/later.txt b/Book/x.txt " "$(there since)"
 }
-for f in late back colls words blocks gone held freed gone_on since; do $f > "$P/$f.out" & done; wait
+kept() {
+    # Another program gets hold of the stash, the tags and the settings while Tide is open, and keeps them until after it ended.
+    new kept; for n in x y; do echo $n > "$P/kept/a/$n.txt"; done; printf '%s\\a\\x.txt\n' "$W" > "$P/kept/store/stash.txt"; printf 'tide-marks 1\ntag=e3aa5c\tAmber\nat=%s\\a\\x.txt\ttag=Amber\n' "$W" > "$P/kept/store/marks.txt"
+    powershell -NoProfile -Command "while (!(Test-Path '$W\\go')) { Start-Sleep -Milliseconds 20 }; \$f='stash.txt','marks.txt','tide.txt' | %{ [IO.File]::Open('$W\\store\\'+\$_,'Open','Read','None') }; New-Item '$W\\c\\ready' | Out-Null; while (!(Test-Path '$W\\end')) { Start-Sleep -Milliseconds 50 }; \$f | %{ \$_.Close() }" & H=$!
+    O=$( (sleep 1.2; touch "$P/kept/go") & T kept "go $W\\a" "wait 4000" "move $W\\a\\x.txt|$W\\b" "done" "wait 200" "pick y.txt" "run stash" "run star" "set size 1.3" "wait 300" "say x" "close"); [ -e "$P/kept/c/ready" ] && ok "they were taken while it was open" || no "never taken" ""
+    touch "$P/kept/end"; wait $H; echo other > "$P/kept/a/x.txt"
+    never "nobody needs to hear of it" "could not be saved" "$O"
+    is "the files themselves are as they were" "$W\\a\\x.txt" "$(tr -d '\r' < "$P/kept/store/stash.txt")"
+    O=$(T kept "go $W\\c" "wait 500" "press StashHere(false" "done" "wait 200" "pick y.txt" "run star" "wait 200" "close")
+    is "the next Tide copies the file that was meant, and not the new one of that name" "x y" "$(cat "$P/kept/c/x.txt" "$P/kept/c/y.txt" | tr '\n' ' ' | sed 's/ $//')"
+    M="$(cat "$P/kept/store/marks.txt")"; says "the tag went along" "$W\\b\\x.txt	tag=Amber" "$M"; never "and not to the other one" "$W\\a\\x.txt	tag=Amber" "$M"
+}
+partly() {
+    # Two are deleted, one of them gets a namesake, and only the other one comes back.
+    new partly; for n in map other; do echo $n > "$P/partly/a/$n.txt"; done; mkdir "$P/partly/b/Box"; echo in > "$P/partly/b/Box/in.txt"; echo o > "$P/partly/b/o.txt"
+    ( while [ -e "$P/partly/a/map.txt" ]; do sleep 0.05; done; sleep 0.3; echo stranger > "$P/partly/a/map.txt"; while [ -e "$P/partly/b/Box" ]; do sleep 0.05; done; sleep 0.3; mkdir "$P/partly/b/Box"; echo stranger > "$P/partly/b/Box/in.txt" ) &
+    O=$(T partly "go $W\\b\\Box" "wait 300" "pick in.txt" "run star" "wait 100" "go $W\\a" "wait 300" "pick map.txt" "run star" "wait 100" "key ctrl+41" "run delete" "done" "wait 900" "key ctrl+5A" "done" "wait 200" "say x" "go $W\\b" "wait 300" "key ctrl+41" "run delete" "done" "wait 900" "key ctrl+5A" "done" "wait 200" "say x" "close"); wait
+    says "one of two came back" "Put back 1 of 2. Something else has the other names now" "$O"; is "and the stranger was left alone" "stranger other" "$(cat "$P/partly/a/map.txt" "$P/partly/a/other.txt" | tr '\n' ' ' | sed 's/ $//')"
+    is "a star stays with what lies in the bin" 2 "$(grep -c 'star.*gone=' "$P/partly/store/marks.txt")"
+}
+open_question() {
+    # While somebody reads the question, something else is changed as well.
+    new open_question; mkdir "$P/open_question/b/Orders" "$P/open_question/b/Receipts"; for n in Orders Receipts; do echo x > "$P/open_question/b/$n/x.txt"; done; for n in $(seq 9); do mkdir "$P/open_question/b/F$n"; echo $n > "$P/open_question/b/F$n/x.txt"; done
+    ( while [ ! -e "$P/open_question/a/Receipts/x.txt" ]; do sleep 0.05; done; sleep 0.3; echo later > "$P/open_question/a/Orders/later.txt"; until [ -e "$P/open_question/store/asked" ]; do sleep 0.05; done; echo later > "$P/open_question/a/Receipts/later.txt" ) &
+    O=$(T open_question "go $W\\a" "wait 300" "put $W\\b\\Orders;$W\\b\\Receipts|$W\\a" "done" "wait 1500" "key ctrl+5A" "wait 700" "panel" "backup $W\\store\\asked" "wait 1500" "key 0D" "wait 700" "panel" "key 1b" "wait 100" "undo"); wait
+    A=$(grep 'panel plan' <<<"$O" | head -1); Z=$(grep 'panel plan' <<<"$O" | tail -1)
+    says "the question names what was changed" "Orders -> Recycle Bin" "$A"; never "and only that" "Receipts" "$A"; says "what was changed while it was open is asked about as well" "Orders -> Recycle Bin | Receipts -> Recycle Bin" "$Z"; is "until then nothing goes" "4" "$(ls "$P/open_question/a/"{Orders,Receipts}/* | wc -l)"
+    ( while [ ! -e "$P/open_question/c/F9/x.txt" ]; do sleep 0.05; done; sleep 0.3; for n in 1 2 3 4 5 6 7 8 9; do echo later > "$P/open_question/c/F$n/later.txt"; done ) &
+    O=$(T open_question "go $W\\c" "wait 300" "put $(for n in $(seq 9); do printf '%s' "$W\\b\\F$n;"; done | sed 's/;$//')|$W\\c" "done" "wait 2500" "key ctrl+5A" "wait 700" "panel" "key 1b"); wait
+    is "every one of them is named" 9 "$(grep 'panel plan' <<<"$O" | grep -o 'F[1-9] -> Recycle Bin' | wc -l)"
+}
+for f in late back colls words blocks gone held freed gone_on since kept partly open_question; do $f > "$P/$f.out" & done; wait
 cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
 [ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

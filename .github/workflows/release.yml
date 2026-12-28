@@ -19,7 +19,7 @@ jobs:
       - run: python tools/no-network.py target/release/tide.exe
       - name: Nothing beside the program gets loaded into it
         run: python tools/check-planted.py ${{ runner.temp }}/planted
-      - name: Installed, updated and removed again without a trace
+      - name: Installed, put over itself and removed again without a trace
         run: python tools/check-install.py ${{ runner.temp }}/install
       - shell: bash
         run: |

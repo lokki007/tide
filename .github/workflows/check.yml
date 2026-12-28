@@ -24,7 +24,7 @@ jobs:
         run: python tools/check-features.py ${{ runner.temp }}/features
       - name: What somebody hears who has the screen read out
         run: python -m pip install --quiet comtypes==1.4.16 && python tools/check-reader.py ${{ runner.temp }}/reader
-      - name: Installed, updated and removed again without a trace
+      - name: Installed, put over itself and removed again without a trace
         run: python tools/check-install.py ${{ runner.temp }}/install
       - name: Menus, the folder picker, the clock and Win+E on a real desktop
         run: python tools/check-desktop.py ${{ runner.temp }}/desktop

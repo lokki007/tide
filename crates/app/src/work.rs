@@ -71,13 +71,13 @@ pub enum News {
     Who(PathBuf, String),
     /// Bytes, files, and whether that is all of it.
     Weight(PathBuf, u64, u64, bool),
-    /// And whether it was something taken back, or done again after that.
     /// Not taken back yet: somebody did something with these since, and it would go along.
-    Grew(shell::Done, Vec<(PathBuf, Option<PathBuf>)>),
+    Grew(shell::Done, Vec<shell::Grown>),
     /// This drive is gone.
     Parted(String),
     /// The stash of last time may be there to read now.
     Stash,
+    /// And whether it was something taken back, or done again after that.
     Did(Result<(Option<shell::Done>, String), String>, bool),
     Changed,
     /// Files that have another name or place now, or none.
@@ -268,7 +268,7 @@ impl Work {
         let mut slots: Vec<Arc<Slot>> = drives.into_iter().filter(|d| d.fixed).map(|d| Arc::new(Slot::new(d.root, d.spins))).collect();
         slots.sort_by_key(|s| s.spins);
         let w = Arc::new(Work { jobs: Default::default(), bell: Default::default(), home_due: Mutex::new(false), home_bell: Condvar::new(), words: Default::default(), clear: Default::default(), marks: Mutex::new(Marks::load(&store().join("marks.txt"))), wants: Default::default(), glances: Default::default(), passed: Default::default(), hunts: Default::default(), under: AtomicUsize::new(0), made: Default::default(), tidied: Default::default(), busy: AtomicUsize::new(0), ask: Default::default(), ask_bell: Condvar::new(), slots: RwLock::new(slots), stirs: AtomicUsize::new(0), seen: AtomicUsize::new(0), colls: Default::default(), reads: AtomicBool::new(false), desks: Default::default(), desk_bell: Condvar::new(), watch_no: AtomicU64::new(0), stop: AtomicBool::new(false) });
-        { let w = w.clone(); let _ = tide_core::store::FAILED.set(Box::new(move |_, e| w.all(|| News::Say(format!("The settings could not be saved: {}", shell::words(e)))))); }
+        { let w = w.clone(); let _ = tide_core::store::FAILED.set(Box::new(move |p, e| { let stash = p.ends_with("stash.txt"); w.all(|| News::Say(if stash { format!("The stash could not be saved: {}", shell::words(e)) } else { format!("The settings could not be saved: {}", shell::words(e)) })) })); }
         if live { named("sweeps", || tide_core::store::sweep(&store())); }
         for lane in [0, 0, 0, 1, 1, 1, 1] { let w = w.clone(); named(if lane == 0 { "lists" } else { "pictures" }, move || w.labour(lane)); }
         { let w = w.clone(); named("home", move || w.homemaker()); }
@@ -306,7 +306,11 @@ impl Work {
     pub fn marked(&self) -> std::sync::MutexGuard<'_, Marks> { self.marks.hold() }
     fn write_marks(&self) {
         if marks::late(&self.marks) { self.all(|| News::Marks); }
-        if let Err(e) = marks::save(&self.marks) { self.all(|| News::Say(format!("The tags could not be saved: {}", shell::words(&e)))) }
+        // Said once, not with every try.
+        static TOLD: AtomicBool = AtomicBool::new(false);
+        let r = marks::save(&self.marks);
+        let told = TOLD.swap(r.is_err(), Relaxed);
+        if let (Err(e), false) = (r, told) { self.all(|| News::Say(format!("The tags could not be saved: {}", shell::words(&e)))) }
     }
     /// Whether a link leads to another computer that nobody said yes to. Then nothing at `p` may be asked for.
     fn away(&self, p: &Path) -> bool { dir::abroad(p).is_some_and(|l| !self.passed.hold().iter().any(|d| dir::same(&l, d))) }
@@ -338,8 +342,10 @@ impl Work {
                 let _on = on;
                 unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
                 match j {
-                    Job::Op(shell::Op::Undo(d)) if { let v = d.grown(); let ask = !v.is_empty(); if ask { w.tell(id, News::Grew(d.clone(), v)); } ask } => {}
-                    Job::Op(o) => { let o = if let shell::Op::Sure(d) = o { shell::Op::Undo(d) } else { o };
+                    // Asked again when there is more by now than what the question named.
+                    Job::Op(shell::Op::Undo(d)) if w.asks(id, &d, &[]) => {}
+                    Job::Op(shell::Op::Sure(d, named)) if w.asks(id, &d, &named) => {}
+                    Job::Op(o) => { let o = if let shell::Op::Sure(d, _) = o { shell::Op::Undo(d) } else { o };
                         let again = match &o { shell::Op::Undo(d) if d.stays() => Some(d.clone()), _ => None };
                         let back = matches!(o, shell::Op::Undo(_));
                         let returned = if let shell::Op::Undo(d) = &o { d.returns() } else { vec![] };
@@ -349,7 +355,8 @@ impl Work {
                         let (moved, paths) = match &r { Ok((Some(d), _)) => (d.went(), d.paths()), _ => Default::default() };
                         w.notice(&paths);
                         if !moved.is_empty() || !paths.is_empty() {
-                            let there: Vec<PathBuf> = returned.into_iter().filter(|p| r.is_ok() && dir::here(p)).collect();
+                            // Only what really came back: something else may have that name now.
+                            let there: Vec<PathBuf> = returned.into_iter().filter(|p| paths.contains(p)).collect();
                             { let mut m = w.marks.hold(); m.moved(&moved, now()); m.came(&there); }
                             w.write_marks();
                         }
@@ -370,6 +377,13 @@ impl Work {
         drop(q);
         self.bell[lane].notify_one();
     }
+    /// Whether taking this back would move something along that came since, and was not named yet. Then the window asks.
+    fn asks(&self, id: isize, d: &shell::Done, named: &[PathBuf]) -> bool {
+        let v = d.grown();
+        let more = v.iter().any(|g| !named.contains(&g.at));
+        if more { self.tell(id, News::Grew(d.clone(), v)) }
+        more
+    }
     /// Brings what is known by name up to date for these.
     fn notice(&self, v: &[PathBuf]) {
         for s in self.drives() {
@@ -382,6 +396,7 @@ impl Work {
     /// The program ends: what was learned is kept, unless a disk takes too long for that.
     pub fn close(&self) {
         self.stop.store(true, Relaxed);
+        tide_core::store::again();
         // A star that was given a moment ago.
         self.write_marks();
         for _ in 0..20 { if !self.marks.hold().waiting() { break; } std::thread::sleep(Duration::from_millis(50)); if marks::late(&self.marks) { let _ = marks::save(&self.marks); } }
@@ -610,6 +625,7 @@ impl Work {
             std::thread::sleep(Duration::from_secs(10));
             if self.stop.load(Relaxed) { return; }
             self.write_marks();
+            tide_core::store::again();
             if crate::app::UNREAD.load(Relaxed) { self.all(|| News::Stash); }
             // Twice in a row: some drives are away for a moment when the PC wakes up.
             let gone = walk::gone(&self.drives().iter().map(|s| s.root.clone()).collect::<Vec<_>>());

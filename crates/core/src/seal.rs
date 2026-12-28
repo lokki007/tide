@@ -4,19 +4,71 @@ use crate::marks::{look, number, Id};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::Path;
+use std::time::Instant;
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 
+/// What shows that a file was changed: its size, when it was written, and when Windows last saw something happen to it. A
+/// program can give a file any day it likes, but hardly ever thinks of the last one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct State { size: u64, written: u64, touched: u64 }
+/// All that lies in a folder, at whatever depth, put into one number: names, sizes and days, without and with `touched`.
+type Print = (u64, u64);
 #[derive(Clone, Debug, PartialEq)]
-pub struct Seal { id: Option<Id>, made: u64, size: u64, written: u64, /// When this was noted, on the clock that files use.
-    at: u64 }
-/// The clock of the disks. The finer one is a little ahead of it.
-fn clock() -> u64 { unsafe { let mut t: FILETIME = std::mem::zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut t); (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64 } }
+pub struct Seal { id: Option<Id>, made: u64, state: State, /// Of a folder, unless that took too long.
+    inside: Option<Print> }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Since { Nothing, Something, /// It was touched, but maybe only by something that keeps files in step. Or there is too much in it to tell.
+    Perhaps }
+/// Another name counts as something that happened to a file. When Tide itself gave it, nobody has to hear of that: what a
+/// file was before leads to what it was before that.
+static NAMED: std::sync::Mutex<std::collections::BTreeMap<(u64, u64, u64), u64>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Asked before Tide moves or renames a file, and answered when it did.
+pub struct Naming(Option<State>);
+impl Naming {
+    pub fn of(p: &Path) -> Naming { Naming(look(p).filter(|f| f.metadata().is_ok_and(|m| !m.is_dir())).and_then(|f| State::of(&f))) }
+    pub fn now(self, p: &Path) {
+        let (Some(a), Some(b)) = (self.0, look(p).and_then(|f| State::of(&f))) else { return };
+        let a = a.settled();
+        if (a.size, a.written) != (b.size, b.written) || a == b { return; }
+        let mut n = NAMED.lock().unwrap_or_else(|e| e.into_inner());
+        if n.len() >= 50_000 { n.clear() }
+        n.insert((b.size, b.written, b.touched), a.touched);
+    }
+}
+impl State {
+    fn of(f: &std::fs::File) -> Option<State> {
+        let m = f.metadata().ok()?;
+        // SAFETY: Windows fills in the whole of it, or says that it didn't.
+        let touched = unsafe { let mut i: FILE_BASIC_INFO = std::mem::zeroed(); if GetFileInformationByHandleEx(f.as_raw_handle(), FileBasicInfo, &mut i as *mut _ as *mut _, size_of::<FILE_BASIC_INFO>() as u32) == 0 { 0 } else { i.ChangeTime as u64 } };
+        Some(State { size: m.file_size(), written: m.last_write_time(), touched })
+    }
+    fn settled(self) -> State { State { touched: NAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(self.size, self.written, self.touched)).copied().unwrap_or(self.touched), ..self } }
+}
+/// `None` when it can't be read, or not until then. A thousand folders take a few milliseconds.
+fn print(p: &Path, until: Instant) -> Option<Print> {
+    use std::hash::{Hash, Hasher};
+    let of = |x: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| { let mut h = std::collections::hash_map::DefaultHasher::new(); x(&mut h); h.finish() };
+    let mut sum = (0u64, 0u64);
+    let mut todo = vec![(p.to_path_buf(), 0u64)];
+    while let Some((d, over)) = todo.pop() {
+        if Instant::now() > until { return None; }
+        inside(&d, |name, attrs, s| {
+            let folder = attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0;
+            let n = of(&|h| (over, name, folder).hash(h));
+            if folder { todo.push((d.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(name)), n)); }
+            // In no particular order, so they are added up. The days of a folder only say that its own name was changed.
+            let s = if folder { State { size: 0, written: 0, touched: 0 } } else { s.settled() };
+            sum = (sum.0.wrapping_add(of(&|h| (n, s.size, s.written).hash(h))), sum.1.wrapping_add(of(&|h| (n, s).hash(h))));
+        }).ok()?;
+    }
+    Some(sum)
+}
 impl Seal {
-    /// A worker's job. `None` when it is not there.
-    pub fn of(p: &Path) -> Option<Seal> {
+    /// A worker's job. `None` when it is not there. How much time there is for looking into a folder, `until` says.
+    pub fn of(p: &Path, until: Instant) -> Option<Seal> {
         let f = look(p)?;
         let m = f.metadata().ok()?;
-        Some(Seal { id: number(&f), made: m.creation_time(), size: m.file_size(), written: m.last_write_time(), at: clock() })
+        Some(Seal { id: number(&f), made: m.creation_time(), state: State::of(&f)?, inside: if m.is_dir() && !m.file_type().is_symlink() { print(p, until) } else { None } })
     }
     /// Whether what has this name now is still that one. It may have been written in since, also by a program that saves
     /// by putting a new file in the old one's place: such a file keeps the day it was made, and the old one is no more.
@@ -32,28 +84,24 @@ impl Seal {
         }
     }
     /// Whether something was done since with this file, or in this folder at whatever depth: written, added or taken away.
-    /// When that can't be found out in three seconds, the answer is yes.
-    pub fn stirred(&self, p: &Path) -> bool {
-        let t = std::time::Instant::now();
-        let folder = |m: &std::fs::Metadata| m.is_dir() && !m.file_type().is_symlink();
-        match dir::itself(p) { Err(_) => return dir::here(p), Ok(m) if !folder(&m) => return !self.untouched(p), _ => {} }
-        let mut todo = vec![p.to_path_buf()];
-        while let Some(d) = todo.pop() {
-            // A folder's own name may have been another one meanwhile, which says nothing about what is in it.
-            if t.elapsed().as_secs() >= 3 || dir::itself(&d).map_or(true, |m| m.last_write_time() > self.at) { return true; }
-            let mut new = false;
-            if changes(&d, |name, attrs, at| {
-                if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 { todo.push(d.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(name))) } else { new |= at > self.at }
-            }).is_err() || new { return true; }
-        }
-        false
+    pub fn since(&self, p: &Path, until: Instant) -> Since {
+        let Some(f) = look(p) else { return if dir::here(p) { Since::Perhaps } else { Since::Nothing } };
+        let (Some(now), Ok(m)) = (State::of(&f), f.metadata()) else { return Since::Perhaps };
+        let (was, now) = if m.is_dir() && !m.file_type().is_symlink() {
+            match (self.inside, print(p, until)) { (Some(a), Some(b)) => (a, b), _ => return Since::Perhaps }
+        } else {
+            let (a, b) = (self.state.settled(), now.settled());
+            if (a.size, a.written) != (b.size, b.written) { return Since::Something; }
+            ((0, a.touched), (0, b.touched))
+        };
+        if was == now { Since::Nothing } else if was.0 != now.0 { Since::Something } else { Since::Perhaps }
     }
     fn dated(&self, f: &std::fs::File) -> bool { f.metadata().is_ok_and(|m| m.creation_time() == self.made) }
     /// Still that one, with nothing written in it since.
-    pub fn untouched(&self, p: &Path) -> bool { Seal::of(p).is_some_and(|s| s.size == self.size && s.written == self.written) && self.same(p) }
+    pub fn untouched(&self, p: &Path) -> bool { look(p).and_then(|f| State::of(&f)).is_some_and(|s| (s.size, s.written) == (self.state.size, self.state.written)) && self.same(p) }
 }
-/// What lies in a folder, and when Windows last saw something happen to it. A program can give a file any day it likes, but not that one.
-fn changes(d: &Path, mut f: impl FnMut(&[u16], u32, u64)) -> std::io::Result<()> {
+/// What lies in a folder: each name, its attributes, and what its file is like.
+fn inside(d: &Path, mut f: impl FnMut(&[u16], u32, State)) -> std::io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     let h = std::fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY).share_mode(7).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir::exact(d))?;
     let mut b = vec![0u64; 8 << 10];
@@ -66,7 +114,7 @@ fn changes(d: &Path, mut f: impl FnMut(&[u16], u32, u64)) -> std::io::Result<()>
         loop {
             // SAFETY: Windows filled the buffer with entries of this kind, each at the distance the one before it says.
             let (i, name) = unsafe { let i = &*((b.as_ptr() as *const u8).add(at) as *const FILE_FULL_DIR_INFO); (i, std::slice::from_raw_parts(std::ptr::addr_of!(i.FileName) as *const u16, i.FileNameLength as usize / 2)) };
-            if !matches!(name, [46] | [46, 46]) { f(name, i.FileAttributes, i.ChangeTime.max(i.LastWriteTime) as u64); }
+            if !matches!(name, [46] | [46, 46]) { f(name, i.FileAttributes, State { size: i.EndOfFile as u64, written: i.LastWriteTime as u64, touched: i.ChangeTime as u64 }); }
             if i.NextEntryOffset == 0 { break; }
             at += i.NextEntryOffset as usize;
         }
@@ -112,13 +160,64 @@ pub fn sweep(d: &Path) -> bool { !dir::is_link(d) && !laden(d) && std::fs::remov
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn soon() -> Instant { Instant::now() + std::time::Duration::from_secs(9) }
+    fn seal(p: &Path) -> Seal { Seal::of(p, soon()).unwrap() }
+    fn put_back(p: &Path, b: &str, m: &std::fs::Metadata) { let f = std::fs::File::options().write(true).truncate(true).open(p).unwrap(); std::io::Write::write_all(&mut &f, b.as_bytes()).unwrap(); f.set_modified(m.modified().unwrap()).unwrap(); }
+    #[test]
+    fn whatever_was_done_since_is_noticed() {
+        let d = std::env::temp_dir().join(format!("tide-since-{}", std::process::id()));
+        std::fs::create_dir_all(d.join(r"in\deep")).unwrap();
+        let (a, b, i) = (d.join("a.txt"), d.join("b.txt"), d.join("in"));
+        for p in [&a, &i.join("x.txt"), &i.join(r"deep\y.txt")] { std::fs::write(p, "first").unwrap(); }
+        let now = |s: &Seal, p: &Path| s.since(p, soon());
+        let (one, all) = (seal(&a), seal(&i));
+        std::fs::read(&a).unwrap();
+        assert_eq!((now(&one, &a), now(&all, &i)), (Since::Nothing, Since::Nothing));
+        // At once, however fast: added, taken away, written with another size.
+        std::fs::write(i.join(r"deep\new.txt"), "").unwrap();
+        assert_eq!(now(&all, &i), Since::Something);
+        std::fs::remove_file(i.join(r"deep\new.txt")).unwrap();
+        assert_eq!(now(&all, &i), Since::Nothing);
+        std::fs::create_dir(i.join("empty")).unwrap();
+        assert_eq!(now(&all, &i), Since::Something);
+        std::fs::remove_dir(i.join("empty")).unwrap();
+        // An older one put in its place, with the day that one had.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(9999);
+        std::fs::write(d.join("old.txt"), "older").unwrap();
+        std::fs::File::options().write(true).open(d.join("old.txt")).unwrap().set_modified(old).unwrap();
+        std::fs::copy(d.join("old.txt"), i.join(r"deep\y.txt")).unwrap();
+        assert_eq!(now(&all, &i), Since::Something);
+        // The same size and the same day: only Windows knows, and that may have been anybody.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let all = seal(&i);
+        for p in [&a, &i.join("x.txt")] { put_back(p, "other", &std::fs::metadata(p).unwrap()); }
+        assert_eq!((now(&one, &a), now(&all, &i)), (Since::Perhaps, Since::Perhaps));
+        // Names that Tide gave and took back again are nothing, wherever the file lies.
+        let (one, all) = (seal(&a), seal(&i));
+        for (p, q) in [(a.clone(), b.clone()), (i.join("x.txt"), i.join("z.txt"))] {
+            for (p, q) in [(&p, &q), (&q, &p)] { std::thread::sleep(std::time::Duration::from_millis(30)); let n = Naming::of(p); std::fs::rename(p, q).unwrap(); n.now(q); }
+        }
+        assert_eq!((now(&one, &a), now(&all, &i)), (Since::Nothing, Since::Nothing));
+        // Nor does that hide what somebody did in between.
+        let n = Naming::of(&a);
+        std::fs::rename(&a, &b).unwrap();
+        n.now(&b);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        put_back(&b, "third", &std::fs::metadata(&b).unwrap());
+        let n = Naming::of(&b);
+        std::fs::rename(&b, &a).unwrap();
+        n.now(&a);
+        assert_eq!(now(&one, &a), Since::Perhaps);
+        assert_eq!((all.since(&i, Instant::now()), Seal::of(&i, Instant::now()).unwrap().since(&i, soon())), (Since::Perhaps, Since::Perhaps), "no time to look");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn another_file_of_that_name_is_not_the_same() {
         let d = std::env::temp_dir().join(format!("tide-seal-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (a, b) = (d.join("a.txt"), d.join("b.txt"));
         std::fs::write(&a, "one").unwrap();
-        let s = Seal::of(&a).unwrap();
+        let s = seal(&a);
         assert!(s.same(&a) && s.untouched(&a));
         std::fs::write(&a, "one more").unwrap();
         assert!(s.same(&a) && !s.untouched(&a), "written in");
@@ -130,7 +229,7 @@ mod tests {
         // The way a word processor saves: a new file, the old name, the old one gone.
         std::fs::remove_file(&a).unwrap();
         std::fs::rename(&b, &a).unwrap();
-        let s = Seal::of(&a).unwrap();
+        let s = seal(&a);
         let new = d.join("new.tmp");
         std::fs::write(&new, "saved").unwrap();
         std::fs::rename(&a, d.join("old.tmp")).unwrap();
@@ -138,12 +237,12 @@ mod tests {
         // Another program, such as one that looks for viruses, may still have the old one open.
         let held = std::fs::File::open(d.join("old.tmp")).unwrap();
         std::fs::remove_file(d.join("old.tmp")).unwrap();
-        let kept = Seal::of(&a).unwrap().made == s.made;
+        let kept = seal(&a).made == s.made;
         assert_eq!(s.same(&a), kept, "saved by a program");
         drop(held);
         assert_eq!(s.same(&a), kept);
         // Saved the way Windows offers for it, the day is kept on every drive.
-        let s = Seal::of(&a).unwrap();
+        let s = seal(&a);
         std::fs::write(&new, "again").unwrap();
         let w = |p: &Path| dir::wide(p, "");
         assert!(unsafe { ReplaceFileW(w(&a).as_ptr(), w(&new).as_ptr(), std::ptr::null(), 0, std::ptr::null(), std::ptr::null()) } != 0);

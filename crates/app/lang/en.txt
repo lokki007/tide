@@ -1173,3 +1173,9 @@ More from Tide
 Something has changed since
 What was added or changed goes along:
 Another program has some of Tide's own files open. Close it and remove Tide again
+{} of {} done again
+{w}. Something else has the other names now
+Something else has the other names now
+Something may have changed since
+Tide can't tell. What was added or changed would go along:
+The stash could not be saved: {}

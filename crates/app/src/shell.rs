@@ -15,7 +15,7 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::PropertiesSystem::{PDOPSTATUS, PDOPS_CANCELLED, PDOPS_RUNNING};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use tide_core::{rename::settled, seal::{laden, sweep, Seal}};
+use tide_core::{rename::settled, seal::{laden, sweep, Naming, Seal, Since}};
 
 pub fn wide(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
 /// Windows' shell can't be told this name: it drops a dot or a space at the end and would act on the neighbour that is
@@ -387,7 +387,7 @@ pub mod tests {
         let u = run_op(0, Op::Put(vec![a.clone(), b.clone()], d.0.join("to"), true)).unwrap().0.unwrap();
         let u = run_op(0, Op::Undo(u)).unwrap().0.unwrap();
         d.put(r"to\a.txt", b"other");
-        assert_eq!(run_op(0, Op::Undo(u)).unwrap().1, "1 of 2 done again");
+        assert_eq!(run_op(0, Op::Undo(u)).unwrap().1, "1 of 2 done again. Something else has the other names now");
         assert!(a.exists() && !b.exists());
     }
     fn short(p: &Path) -> bool {
@@ -639,7 +639,10 @@ pub mod tests {
         two(r"Sub\c.txt");
         let (u, w) = run_op(0, Op::Put(vec![p(r"First\Sub"), p(r"Second\Sub")], p("Out"), true)).unwrap();
         YES.with(|y| y.set(FILEOPERATION_FLAGS(0)));
-        assert!(w.ends_with("can't be undone") && matches!(u.unwrap().bare(), Done::Fixed(..)), "{w}");
+        let u = u.unwrap();
+        assert!(w.ends_with("can't be undone") && matches!(u.bare(), Done::Fixed(..)), "{w}");
+        // The two folders are no more: whoever follows one must not find a later one of that name.
+        for n in ["First", "Second"] { assert!(u.went().contains(&(p(n).join("Sub"), None)), "{:?}", u.went()); }
     }
     #[test]
     fn half_a_copy_is_called_that() {
@@ -676,9 +679,9 @@ pub mod tests {
             d.put(r"to\Packet\beside.txt", b"x");
             assert_eq!(u.grown(), []);
             d.put(r"to\Packet\Nest\later.txt", b"x");
-            assert_eq!(u.grown(), [(p(r"to\Packet\Nest"), moving.then(|| p(r"from\Packet\Nest")))]);
+            assert_eq!(u.grown(), [grown(p(r"to\Packet\Nest"), moving.then(|| p(r"from\Packet\Nest")))]);
             std::fs::remove_file(p(r"to\Packet\beside.txt")).unwrap();
-            let back = go(Op::Sure(u));
+            let back = go(Op::Sure(u, vec![]));
             assert_eq!(back.grown(), [], "and what undoing did is known as it is now");
             if moving { std::fs::remove_file(p(r"from\Packet\Nest\later.txt")).unwrap(); }
         }
@@ -693,7 +696,57 @@ pub mod tests {
         drop(f);
         d.put(r"to\Receipts\new.txt", b"x");
         std::fs::write(p(r"to\single.txt"), "longer").unwrap();
-        assert_eq!(u.grown(), ["Orders", "Receipts", "single.txt"].map(|n| (p("to").join(n), None)));
+        assert_eq!(u.grown(), ["Orders", "Receipts", "single.txt"].map(|n| grown(p("to").join(n), None)));
+        // Taken back and done again it is known as it is now. An older file with its own day, put in with Windows' own copying, is noticed.
+        std::fs::create_dir(p("last")).unwrap();
+        let old = d.put("old.txt", b"o");
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(700_000)).unwrap();
+        for moving in [false, true] {
+            let u = go(Op::Put(vec![p(r"from\Orders")], p("last"), moving));
+            assert_eq!(u.grown(), []);
+            std::fs::copy(&old, p(r"last\Orders\In\1.txt")).unwrap();
+            assert_eq!(u.grown(), [grown(p(r"last\Orders"), moving.then(|| p(r"from\Orders")))]);
+            let r = go(Op::Sure(u, vec![]));
+            assert_eq!(r.grown(), []);
+        }
+        // A new text file that somebody wrote in, also when it got another name first.
+        let u = go(Op::Text(p("last")));
+        assert_eq!(u.grown(), []);
+        let new = p(r"last\New text file.txt");
+        let n = go(Op::Rename(new.clone(), "Notes.txt".into()));
+        std::fs::write(p(r"last\Notes.txt"), "work").unwrap();
+        assert_eq!(n.grown(), [], "only its name goes back");
+        run_op(0, Op::Undo(n)).unwrap();
+        assert_eq!(u.grown(), [grown(new, None)]);
+        // Names and places that Tide gave are not somebody's work.
+        let (one, u) = (p(r"last\single.txt"), go(Op::Put(vec![p(r"from\single.txt")], p("last"), false)));
+        for op in [Op::Rename(one.clone(), "other.txt".into()), Op::Put(vec![one.clone()], p("to").join("Receipts"), true), Op::Bin(vec![one])] { std::thread::sleep(Duration::from_millis(20)); let x = go(op); run_op(0, Op::Undo(x)).unwrap(); assert_eq!(u.grown(), []); }
+    }
+    fn grown(at: PathBuf, to: Option<PathBuf>) -> Grown { Grown { at, to, sure: true } }
+    #[test]
+    fn stopped_half_way_an_empty_folder_is_still_somewhere() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("stopped");
+        let p = |n: &str| d.0.join(n);
+        std::fs::create_dir(p("Out")).unwrap();
+        for n in ["A", "B"] { for e in [r"Packet\Empty", r"Packet\One\Two", "Plan"] { std::fs::create_dir_all(p(n).join(e)).unwrap(); } d.put(&format!(r"{n}\Packet\{n}.txt"), n.as_bytes()); }
+        let was = tree(&d.0);
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(p(r"B\Packet\B.txt")).unwrap();
+        // The question about the one in use is closed, which stops it.
+        let (u, w) = run_op(0, Op::Put(["A", "B"].into_iter().flat_map(|n| ["Packet", "Plan"].map(|e| p(n).join(e))).collect(), p("Out"), true)).unwrap();
+        assert!(w.starts_with("Stopped"), "{w}");
+        let v = tree(&d.0);
+        for n in ["A", "B"] { for e in [r"Packet\Empty\", r"Packet\One\Two\", r"Plan\"] { assert!(v.contains(&format!(r"{n}\{e}")) || v.contains(&format!(r"Out\{e}")), "{n} {e} {v:?}"); } }
+        assert!(!v.contains(&r"Out\Plan\".to_string()), "nothing that nobody needs: {v:?}");
+        if let Some(u) = u {
+            let (r, _) = run_op(0, Op::Undo(u)).unwrap();
+            assert_eq!(tree(&d.0), was);
+            run_op(0, Op::Undo(r.unwrap())).unwrap();
+            assert_eq!(tree(&d.0), v);
+        }
+        drop(held);
     }
     #[test]
     fn empty_folders_are_wanted_too() {
@@ -736,8 +789,17 @@ pub mod tests {
         let (u, _) = run_op(0, Op::Put(vec![p("x.txt"), p("y.txt")], p("Out"), true)).unwrap();
         d.put("x.txt", b"other");
         let (r, w) = run_op(0, Op::Undo(u.unwrap())).unwrap();
-        assert_eq!((w.as_str(), r.as_ref().unwrap().said().as_str()), ("1 of 2 undone", "Moved y.txt to Out"));
+        assert_eq!((w.as_str(), r.as_ref().unwrap().said().as_str()), ("1 of 2 undone. Something else has the other names now", "Moved y.txt to Out"));
         assert_eq!(run_op(0, Op::Undo(r.unwrap())).unwrap().1, "Moved y.txt to Out, again");
+        // The same for copies that are done again.
+        for n in ["x.txt", "y.txt"] { std::fs::remove_file(p("Out").join(n)).unwrap(); }
+        for n in ["x.txt", "y.txt", "z.txt"] { d.put(n, n.as_bytes()); }
+        let (u, _) = run_op(0, Op::Put(["x.txt", "y.txt", "z.txt"].map(p).to_vec(), p("Out"), false)).unwrap();
+        let (r, _) = run_op(0, Op::Undo(u.unwrap())).unwrap();
+        d.put(r"Out\y.txt", b"other");
+        let (u, w) = run_op(0, Op::Undo(r.unwrap())).unwrap();
+        assert_eq!((w.as_str(), u.unwrap().paths()), ("2 of 3 done again. Something else has the other names now", ["x.txt", "z.txt"].map(|n| p("Out").join(n)).to_vec()));
+        assert_eq!(std::fs::read(p(r"Out\y.txt")).unwrap(), b"other");
     }
     #[test]
     fn many_deletions_at_once_all_reach_the_bin() {
@@ -790,7 +852,7 @@ pub mod tests {
         assert_eq!(run_op(0, Op::Put(vec![d.0.join("b")], d.0.join(r"b\in"), true)).unwrap_err(), "A folder can't go into itself");
         // One of them is left to Windows, which says no.
         let j = joined(&[d.0.join("b")], &d.0.join(r"b\in"), &|| false).unwrap();
-        assert_eq!((j.out, j.empty, j.made), (vec![(d.0.join("b"), d.0.join(r"b\in"))], vec![], vec![]));
+        assert!(j.out == [(d.0.join("b"), d.0.join(r"b\in"))] && j.empty.is_empty() && j.made.is_empty());
     }
     #[test]
     fn the_taskbar_can_be_told() {
@@ -971,6 +1033,9 @@ pub enum Done { Renamed(PathBuf, PathBuf), /// A new empty folder or file.
     /// What was done, and what each file was right after it. Taking it back leaves alone what is another file by then.
     Sealed(Box<Done>, Seals) }
 type Seals = std::collections::HashMap<PathBuf, Seal>;
+/// Something that was changed since, with where it would go, or `None` for the bin. `sure`: it was, and not only maybe.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grown { pub at: PathBuf, pub to: Option<PathBuf>, pub sure: bool }
 impl Done {
     /// Every name something has now because of this.
     fn stands(&self) -> Vec<PathBuf> {
@@ -980,12 +1045,23 @@ impl Done {
             Done::Binned(v) => v.iter().filter_map(|x| x.1.clone()).collect(), Done::Steps { steps, .. } => steps.iter().flat_map(Done::stands).collect(), _ => vec![],
         }
     }
-    /// What was changed since, or has something new in it, and would go along with this: with where it would go, or `None` for the bin.
-    pub fn grown(&self) -> Vec<(PathBuf, Option<PathBuf>)> {
-        fn all(d: &Done, v: &mut Vec<(PathBuf, Option<PathBuf>)>) { match d { Done::Put(p) => v.extend(p.iter().map(|x| (x.1.clone(), x.0.clone()))), Done::Steps { steps, .. } => for s in steps { all(s, v) }, _ => {} } }
+    /// What was changed since, or has something new in it, and would go along with this.
+    pub fn grown(&self) -> Vec<Grown> {
+        fn all(d: &Done, v: &mut Vec<(PathBuf, Option<PathBuf>)>) {
+            match d {
+                Done::Put(p) => v.extend(p.iter().map(|x| (x.1.clone(), x.0.clone()))), Done::Steps { steps, .. } => for s in steps { all(s, v) },
+                // A folder only goes when it is empty, and so does a file. One that was written in goes to the bin.
+                Done::Made(p) => if tide_core::dir::itself(p).is_ok_and(|m| m.is_file() && m.len() > 0) || p.is_file() && laden(p) { v.push((p.clone(), None)) },
+                _ => {}
+            }
+        }
         match self {
             Done::Undone(_, d) => d.grown(),
-            Done::Sealed(d, s) => { let mut v = vec![]; all(d, &mut v); v.retain(|x| s.get(&x.0).is_some_and(|s| s.stirred(&x.0))); v }
+            Done::Sealed(d, s) => {
+                let (mut v, until) = (vec![], Instant::now() + Duration::from_secs(3));
+                all(d, &mut v);
+                v.into_iter().filter_map(|(at, to)| match s.get(&at)?.since(&at, until) { Since::Nothing => None, x => Some(Grown { at, to, sure: x == Since::Something }) }).collect()
+            }
             _ => vec![],
         }
     }
@@ -1006,7 +1082,7 @@ impl Done {
         all(&self, &|p| v.contains(&low(p)), &mut put, &mut bin, &mut n);
         if put.len() + bin.len() == n { self } else if !put.is_empty() { Done::Put(put) } else if !bin.is_empty() { Done::Binned(bin) } else { self }
     }
-    fn sealed(self) -> Done { let s = self.stands().into_iter().filter_map(|p| { let s = Seal::of(&p)?; Some((p, s)) }).collect(); Done::Sealed(Box::new(self), s) }
+    fn sealed(self) -> Done { let until = Instant::now() + Duration::from_secs(2); let s = self.stands().into_iter().filter_map(|p| { let s = Seal::of(&p, until)?; Some((p, s)) }).collect(); Done::Sealed(Box::new(self), s) }
     /// The thing itself, without what the files were.
     pub fn bare(&self) -> &Done { match self { Done::Sealed(d, _) => d.bare(), d => d } }
     /// What taking this back brings back from the bin.
@@ -1081,8 +1157,8 @@ fn so_many<'a>(v: impl Iterator<Item = &'a PathBuf>) -> String {
 #[derive(Clone, Debug)]
 pub enum Op { Bin(Vec<PathBuf>), Rename(PathBuf, String), Renames(Vec<(PathBuf, String)>), /// A picture from the clipboard, already a PNG.
     Picture(PathBuf, Vec<u8>), Folder(PathBuf), Put(Vec<PathBuf>, PathBuf, bool), /// Also does it again, when given what undoing gave back.
-    Undo(Done), /// The same, after a person said that what came in since may go along.
-    Sure(Done),
+    Undo(Done), /// The same, after a person said that what came in since into these may go along.
+    Sure(Done, Vec<PathBuf>),
     /// A second one of each, beside it.
     Copy2(Vec<PathBuf>),
     /// An empty text file in this folder.
@@ -1222,7 +1298,7 @@ fn engine(owner: isize, live: &Arc<Live>, flags: FILEOPERATION_FLAGS, into: Opti
         f.SetProgressDialog(&d)?;
         let log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>> = Default::default();
         let lost: std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>> = Default::default();
-        let sink: IFileOperationProgressSink = Sink { log: log.clone(), lost: lost.clone(), into, live: live.clone(), was: Default::default() }.into();
+        let sink: IFileOperationProgressSink = Sink { log: log.clone(), lost: lost.clone(), into, live: live.clone(), was: Default::default(), naming: Default::default() }.into();
         let c = f.Advise(&sink)?;
         let r = add(&f).and_then(|_| f.PerformOperations());
         let _ = f.Unadvise(c);
@@ -1254,9 +1330,17 @@ pub fn run_op(owner: isize, op: Op) -> Out {
     // What Tide itself has to say about it, once it is known which files came of it.
     act(owner, op).map(|(d, w)| (d.map(|d| match d { Done::Undone(was, by) => Done::Undone(was, Box::new(by.sealed())), d @ (Done::Fixed(..) | Done::Coll(..)) => d, d => d.sealed() }), w))
 }
+const TAKEN: &str = ". Something else has the other names now";
 fn act(owner: isize, op: Op) -> Out {
     match op {
-        Op::Undo(Done::Undone(was, by)) => { let (d, w) = undo(owner, *by, &Seals::new())?; Ok((d, match w.strip_suffix(" undone") { Some(part) => format!("{part} done again"), None if w.is_empty() => w, None => format!("{}, again", was.said()) })) }
+        Op::Undo(Done::Undone(was, by)) => {
+            let n = by.count();
+            let (d, w) = undo(owner, *by, &Seals::new())?;
+            // Not all of it, because something else has some of the names now, or some of it is no more.
+            let came = d.as_ref().map_or(0, Done::count);
+            let w = if w.is_empty() { w } else if came < n { format!("{came} of {n} done again{}", if w.ends_with(TAKEN) { TAKEN } else { "" }) } else { format!("{}, again", was.said()) };
+            Ok((d, w))
+        }
         Op::Undo(d) => {
             let was = d.clone();
             let (by, w) = undo(owner, d, &Seals::new())?;
@@ -1265,7 +1349,7 @@ fn act(owner: isize, op: Op) -> Out {
             let w = if w.ends_with("ndone") && !bin.is_empty() { format!("{w}. In the Recycle Bin now: {}", so_many(bin.into_iter())) } else { w };
             Ok((by.map(|by| Done::Undone(Box::new(was.only(&by)), Box::new(by))), w))
         }
-        Op::Sure(d) => act(owner, Op::Undo(d)),
+        Op::Sure(d, _) => act(owner, Op::Undo(d)),
         Op::Bin(paths) => bin(owner, paths),
         Op::Put(paths, to, moving) => put(owner, paths, to, moving),
         Op::Rename(from, name) => {
@@ -1396,7 +1480,7 @@ fn joined(paths: &[PathBuf], to: &Path, stop: &dyn Fn() -> bool) -> std::result:
             first.entry(low).or_insert(out.len());
         }
         match if goes && folder(&t) { std::fs::read_dir(exact(&p)).ok() } else { None } {
-            Some(v) => { todo.extend(v.flatten().map(|e| (p.join(e.file_name()), t.clone()))); j.empty.push(p); }
+            Some(v) => { let n = todo.len(); todo.extend(v.flatten().map(|e| (p.join(e.file_name()), t.clone()))); j.empty.push(Left { bare: todo.len() == n, at: p, to: t }); }
             None => out.push(Some((p, d))),
         }
     }
@@ -1406,7 +1490,9 @@ fn joined(paths: &[PathBuf], to: &Path, stop: &dyn Fn() -> bool) -> std::result:
 }
 /// What goes into which folder, the folders that a move leaves empty, those inside first, and the ones made for it, the outermost first.
 #[derive(Default)]
-struct Joined { out: Vec<(PathBuf, PathBuf)>, empty: Vec<PathBuf>, made: Vec<PathBuf> }
+struct Joined { out: Vec<(PathBuf, PathBuf)>, empty: Vec<Left>, made: Vec<PathBuf> }
+/// A folder that joins another one. `bare`: there was nothing in it.
+struct Left { at: PathBuf, to: PathBuf, bare: bool }
 impl Joined { fn undo(&mut self) { while let Some(d) = self.made.pop() { sweep(&d); } } }
 fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     let (to, paths) = (spelled(&to), paths.iter().map(|p| clean(p)).collect::<Vec<_>>());
@@ -1451,12 +1537,19 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
             if !there.contains(&low(&t)) && tide_core::dir::here(&t) && (!moving || !tide_core::dir::here(p)) { ran.log.push((moving.then(|| p.clone()), t)); }
         }
     }
-    // A folder that still holds something, because that was passed over, stays.
-    let swept: Vec<PathBuf> = if moving { empty.iter().filter(|d| sweep(d)).cloned().collect() } else { vec![] };
+    let halfway = ran.wrong.is_some() || l.stopped();
+    // The ones made for it go again when nothing came, those inside first.
+    let mut made = std::mem::take(&mut j.made);
+    made.reverse();
+    made.retain(|d| !halfway && bare.contains(d) || !sweep(d));
+    made.reverse();
+    // A folder that still holds something, because that was passed over, stays. So does one that has no counterpart in the
+    // other place, and when it was stopped, one that was empty: there is always one of the two.
+    let there_too = |d: &Path| tide_core::dir::itself(d).is_ok_and(|m| m.is_dir() && (!halfway || std::fs::read_dir(tide_core::dir::exact(d)).is_ok_and(|mut v| v.next().is_some())));
+    let swept: Vec<PathBuf> = if moving { empty.iter().filter(|d| !(halfway && d.bare) && there_too(&d.to) && sweep(&d.at)).map(|d| d.at.clone()).collect() } else { vec![] };
     // Only the things that were asked for, not every file inside them.
     let ours: std::collections::HashSet<String> = into.iter().map(|p| low(p)).collect();
     let came = ran.log.iter().filter(|(_, t)| t.parent().is_some_and(|d| ours.contains(&low(d)))).count();
-    let halfway = ran.wrong.is_some() || l.stopped();
     let mut once = std::collections::HashSet::new();
     let top: Vec<&(Option<PathBuf>, PathBuf)> = ran.log.iter().filter(|(_, t)| t.parent().is_some_and(|d| ours.contains(&low(d))) && once.insert(low(t))).collect();
     let mixed = moving && rivals.values().any(|v| {
@@ -1464,8 +1557,7 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
         let names: std::collections::HashSet<String> = ran.log.iter().filter(|x| x.0.as_ref().is_some_and(|f| v.iter().any(|p| alike(f, p)))).map(|x| low(&x.1)).collect();
         came > names.len()
     });
-    j.made.retain(|d| !halfway && bare.contains(d) || !sweep(d));
-    if top.is_empty() && swept.is_empty() && j.made.is_empty() { return match ran.wrong { Some(e) if !called_off(&e) => Err(plain(e)), _ => Ok((None, if empty.is_empty() { "Stopped, nothing changed" } else { "Nothing new to put there" }.into())) }; }
+    if top.is_empty() && swept.is_empty() && made.is_empty() { return match ran.wrong { Some(e) if !called_off(&e) => Err(plain(e)), _ => Ok((None, if empty.is_empty() { "Stopped, nothing changed" } else { "Nothing new to put there" }.into())) }; }
     // In folders that were joined, some of it may have been passed over.
     let less = halfway || !empty.is_empty() && came < asked;
     let what = if !empty.is_empty() { so_many(paths.iter()) } else if top.len() == 1 { file_name(&top[0].1) } else { format!("{} items", top.len()) };
@@ -1477,11 +1569,13 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
         let mut last = std::collections::HashSet::new();
         let mut went: Vec<(PathBuf, Option<PathBuf>)> = ran.log.iter().rev().filter_map(|(f, t)| { let f = f.as_ref()?; let new = last.insert(low(t)); (!tide_core::dir::here(f)).then(|| (f.clone(), new.then(|| t.clone()))) }).collect();
         went.reverse();
+        // And the folders that are no more, or whoever follows one of them would take a new one of that name for it.
+        went.extend(swept.into_iter().map(|d| (d, None)));
         return Ok((Some(Done::Fixed(words.clone(), went)), words)); }
-    let new = j.made.iter().cloned().map(Done::Made);
+    let new = made.iter().cloned().map(Done::Made);
     let done = if !moving {
         let d = Done::Put(top.into_iter().cloned().collect());
-        if matches!(&d, Done::Put(v) if v.is_empty()) { Some(step(format!("Copied {what} to {}", place(&to)), new.collect())) } else { Some(if less { step(part("Copied"), new.chain([d]).collect()) } else if j.made.is_empty() { d } else { step(format!("Copied {what} to {}", place(&to)), new.chain([d]).collect()) }) }
+        if matches!(&d, Done::Put(v) if v.is_empty()) { Some(step(format!("Copied {what} to {}", place(&to)), new.collect())) } else { Some(if less { step(part("Copied"), new.chain([d]).collect()) } else if made.is_empty() { d } else { step(format!("Copied {what} to {}", place(&to)), new.chain([d]).collect()) }) }
     } else if empty.is_empty() {
         let v = moves(&ran.log);
         if less && !v.is_empty() { Some(step(part("Moved"), v)) } else { as_one(part("Moved"), v) }
@@ -1626,7 +1720,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
         Done::Put(v) => {
             let n = v.len();
             let l = going(owner, format!("Putting back {}", so_many(v.iter().map(|x| &x.1))), false);
-            let (mut put, mut away, mut no) = (vec![], vec![], None);
+            let (mut put, mut away, mut no, mut taken) = (vec![], vec![], None, 0);
             for (from, to) in v {
                 if let Err(e) = sure(&to) { no = Some(e); continue; }
                 match from {
@@ -1635,7 +1729,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
                         if let Some(Err(w)) = f.parent().map(|d| make_way(d, &mut vec![])) { no = Some(w); continue; }
                         if move_exact(&to, &f).is_ok() || move_far(owner, &l, &to, &f) { put.push((Some(to), f)) }
                     }
-                    Some(_) => if !here(&to) { no = Some("It is not there any more".into()) },
+                    Some(_) => if here(&to) { taken += 1 } else { no = Some("It is not there any more".into()) },
                     // A copy goes to the bin, never straight away: it may have been changed since.
                     None => away.push(to),
                 }
@@ -1644,7 +1738,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
             let mut back = put.len();
             let mut steps = if put.is_empty() { vec![] } else { vec![Done::Put(put)] };
             if !away.is_empty() { match bin(owner, away) { Ok((Some(d), _)) => { if let Done::Binned(b) = &d { back += b.len() } steps.push(d) } Ok((None, w)) | Err(w) => no = Some(w) } }
-            if back == 0 { Err(no.unwrap_or("Could not put it back, something is in the way".into())) } else { Ok((as_one("Put back".into(), steps), if back == n { "Undone".into() } else { format!("{back} of {n} undone") })) }
+            if back == 0 { Err(no.unwrap_or("Could not put it back, something is in the way".into())) } else { Ok((as_one("Put back".into(), steps), if back == n { "Undone".into() } else { format!("{back} of {n} undone{}", if back + taken == n { TAKEN } else { "" }) })) }
         }
         Done::Renamed(from, to) => { sure(&to)?; move_exact(&to, &from)?; let w = format!("{} has its old name back", file_name(&from)); Ok((Some(Done::Renamed(to, from)), w)) }
         Done::Renames(v) => { for (_, p) in settled(&v) { sure(&p)?; } let n = v.len(); many_names(&v.iter().map(|(a, b)| (b.clone(), a.clone())).collect::<Vec<_>>(), true)?; Ok((Some(Done::Unnamed(v)), format!("{n} have their old names back"))) }
@@ -1666,10 +1760,10 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
         Done::Turned(p, right) => { if seals.get(&p).is_some_and(|s| here(&p) && !s.untouched(&p)) { return Err(format!("{} was changed since, so it was left alone", file_name(&p))); } (makers()?.turn)(&p, !right)?; let d = Done::Turned(p, !right); let w = d.said(); Ok((Some(d), w)) }
         Done::Binned(v) => {
             let n = v.len();
-            let (mut left, mut back, mut other) = (vec![], vec![], false);
+            let (mut left, mut back, mut other) = (vec![], vec![], 0);
             // What was deleted for good has no name in the bin, and what lies there under its old place is another one.
             for (p, b) in v.iter().filter_map(|(p, b)| Some((p, b.as_ref()?))) {
-                if here(p) && here(b) { other = true; }
+                if here(p) && here(b) { other += 1; }
                 if here(p) || !here(b) || sure(b).is_err() { continue; }
                 match b.file_name().and_then(|n| n.to_str()?.strip_prefix("$R")) {
                     Some(id) if move_exact(b, p).is_ok() => {
@@ -1681,9 +1775,9 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
                 }
             }
             if !left.is_empty() { restore(&left).map_err(plain)?; back.extend(left.into_iter().map(|x| x.0).filter(|p| here(p))); }
-            if back.is_empty() && other { return Err("Something else has that name now. It is still in the Recycle Bin".into()); }
+            if back.is_empty() && other > 0 { return Err("Something else has that name now. It is still in the Recycle Bin".into()); }
             if back.is_empty() { return Err("Not found in the Recycle Bin any more".into()); }
-            let w = if back.len() == n { format!("Put back {}", if n == 1 { file_name(&v[0].0) } else { format!("{n} items") }) } else { format!("Put back {} of {n}", back.len()) };
+            let w = if back.len() == n { format!("Put back {}", if n == 1 { file_name(&v[0].0) } else { format!("{n} items") }) } else { format!("Put back {} of {n}{}", back.len(), if back.len() + other == n { TAKEN } else { "" }) };
             Ok((Some(Done::Put(back.into_iter().map(|p| (None, p)).collect())), w))
         }
         Done::Steps { said, steps, .. } => {
@@ -1736,11 +1830,13 @@ pub fn words(e: &std::io::Error) -> String {
 /// Never replaces anything, unlike the standard library's rename.
 pub fn move_exact(from: &Path, to: &Path) -> std::result::Result<(), String> {
     use windows::Win32::Storage::FileSystem::*;
-    let (a, b) = (tide_core::dir::wide(from, ""), tide_core::dir::wide(to, ""));
+    let (a, b, n) = (tide_core::dir::wide(from, ""), tide_core::dir::wide(to, ""), Naming::of(from));
     unsafe { MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVE_FILE_FLAGS(0)) }.map_err(|_| {
         let e = std::io::Error::last_os_error();
         if matches!(e.raw_os_error(), Some(80 | 183)) { "Something with that name is already there".into() } else { words(&e) }
-    })
+    })?;
+    n.now(to);
+    Ok(())
 }
 /// All of them or none: when one can't be done, the ones before it are put back. What lies inside a folder
 /// goes before the folder itself, and after it on the way back.
@@ -1781,13 +1877,14 @@ fn unshort(p: PathBuf) -> PathBuf {
 /// Hears from Windows what every file ended up being called.
 #[implement(IFileOperationProgressSink)]
 struct Sink { log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>>, lost: std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>>, into: Option<Vec<PathBuf>>, live: Arc<Live>, /// Shortened names, and the real ones, asked while the thing was still there.
-    was: std::cell::RefCell<std::collections::HashMap<PathBuf, PathBuf>> }
+    was: std::cell::RefCell<std::collections::HashMap<PathBuf, PathBuf>>, naming: std::cell::Cell<Option<Naming>> }
 impl Sink {
     /// `meant`: where it was to go. Windows gives no answer for a path that is longer than it likes, though the file is there.
     fn add(&self, from: Option<&IShellItem>, hr: HRESULT, new: Option<&IShellItem>, meant: Option<PathBuf>) {
         let over = self.live.over.swap(false, Relaxed);
         if hr.is_err() { return; }
         let Some(n) = new.and_then(on_disk).or_else(|| meant.filter(|p| !over && tide_core::dir::here(p))) else { return };
+        if let Some(x) = self.naming.take() { x.now(&n) }
         if self.into.as_ref().is_some_and(|v| !v.iter().any(|d| n.parent().is_some_and(|p| alike(p, d)))) { return; }
         self.log.borrow_mut().push((from.and_then(called).map(|p| self.was.borrow_mut().remove(&p).unwrap_or(p)), n));
     }
@@ -1796,7 +1893,7 @@ impl Sink {
         let n = if n.is_empty() { PathBuf::from(on_disk(i?)?.file_name()?) } else { n.into() };
         Some(on_disk(d?)?.join(n))
     }
-    fn note(&self, i: Option<&IShellItem>) { if let Some(p) = i.and_then(called) { let q = unshort(p.clone()); if q != p { self.was.borrow_mut().insert(p, q); } } }
+    fn note(&self, i: Option<&IShellItem>) { self.naming.set(None); if let Some(p) = i.and_then(called) { let q = unshort(p.clone()); if q != p { self.was.borrow_mut().insert(p, q); } } }
     /// Notes whether a file of that name is there, which will be written over if the person says so.
     fn before(&self, i: Option<&IShellItem>, d: Option<&IShellItem>, name: &PCWSTR) {
         self.note(i);
@@ -1828,11 +1925,11 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn FinishOperations(&self, _: HRESULT) -> Result<()> { Ok(()) }
     fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
     fn PostRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
-    fn PreMoveItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, n: &PCWSTR) -> Result<()> { self.before(i.as_ref(), d.as_ref(), n); Ok(()) }
+    fn PreMoveItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, n: &PCWSTR) -> Result<()> { self.before(i.as_ref(), d.as_ref(), n); self.naming.set(i.as_ref().and_then(called).map(|p| Naming::of(&p))); Ok(()) }
     fn PostMoveItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, w: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(i.as_ref(), hr, n.as_ref(), Sink::meant(i.as_ref(), d.as_ref(), w)); Ok(()) }
     fn PreCopyItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, n: &PCWSTR) -> Result<()> { self.before(i.as_ref(), d.as_ref(), n); Ok(()) }
     fn PostCopyItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, w: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(None, hr, n.as_ref(), Sink::meant(i.as_ref(), d.as_ref(), w)); Ok(()) }
-    fn PreDeleteItem(&self, _: u32, i: Ref<IShellItem>) -> Result<()> { self.note(i.as_ref()); Ok(()) }
+    fn PreDeleteItem(&self, _: u32, i: Ref<IShellItem>) -> Result<()> { self.note(i.as_ref()); self.naming.set(i.as_ref().and_then(called).map(|p| Naming::of(&p))); Ok(()) }
     fn PostDeleteItem(&self, _: u32, i: Ref<IShellItem>, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> {
         // "I will ask about this one" counts as a success, too. Gone is what was deleted (0), or a folder with all in it (270008).
         if matches!(hr.0 as u32, 0 | 0x0027_0008) && n.is_none() { if let Some(p) = i.as_ref().and_then(called).filter(|p| !tide_core::dir::here(p)) { let p = self.was.borrow().get(&p).cloned().unwrap_or(p); self.lost.borrow_mut().push(p) } }

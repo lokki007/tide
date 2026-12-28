@@ -36,10 +36,10 @@ def drop(key):
                 except OSError: break
         R.DeleteKey(R.HKEY_CURRENT_USER, key)
     except OSError: pass
-def hold(p):
-    # Nobody else may read, write or delete it until the answer is called.
+def hold(p, share=0):
+    # Nobody else may read, write or delete it until the answer is called. With 3 only deleting is forbidden.
     k.CreateFileW.restype = C.c_void_p; k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, C.c_void_p]; k.CloseHandle.argtypes = [C.c_void_p]
-    h = k.CreateFileW(p, 0x80000000, 0, None, 3, 0, None); assert h != C.c_void_p(-1).value
+    h = k.CreateFileW(p, 0x80000000, share, None, 3, 0, None); assert h != C.c_void_p(-1).value
     return lambda: k.CloseHandle(h)
 def wait(f):
     t = time.time()
@@ -69,6 +69,11 @@ try:
     ok("the settings were kept", all(os.path.exists(os.path.join(store, n)) for n in ("tide.txt", "marks.txt", "C.idx")))
     ok("nothing is left among the temporary files", wait(lambda: not os.listdir(TMP)))
     ok("it comes back, with its place in the Start menu", run(EXE, "--install") == 0 and os.path.exists(menu))
+    # Whoever holds a part of the program: nothing goes, and it says so.
+    old = os.path.join(APP, r"Programs\Tide\tide.old1"); open(old, "w").write("x")
+    for name, p in (("the program", at), ("its place in the Start menu", menu), ("an older program", old)):
+        held = hold(p, 3); r = run(at, "--uninstall", "--quiet", "--all"); all_there = all(os.path.exists(x) for x in (at, menu, old, os.path.join(store, "tide.txt"))) and entry() is not None; held()
+        ok(f"when another program has {name} open, all of it stays, and that is no success", r != 0 and all_there)
     held = hold(os.path.join(store, "marks.txt")); r = run(at, "--uninstall", "--quiet", "--all"); kept = r != 0 and os.path.exists(at) and entry() is not None; held()
     ok("with the settings as well this time", run(at, "--uninstall", "--quiet", "--all") == 0 and wait(lambda: not os.path.exists(os.path.dirname(at))) and not os.path.exists(menu))
     ok("what another program has open keeps the rest here, and that is no success", kept)

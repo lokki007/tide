@@ -246,7 +246,7 @@ impl Prefs {
         let p = loop {
             store::rest();
             let f = crate::work::store().join("tide.txt");
-            match store::read(&f, LARGEST) {
+            match store::own(&f, LARGEST) {
                 Ok(b) => {
                     // Not as Tide writes it: what can be read of it counts, and all of it is kept beside.
                     if !b.starts_with(b"version=") { odd(&f); }
