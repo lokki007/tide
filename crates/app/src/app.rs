@@ -777,7 +777,7 @@ impl App {
                 News::Did(r) => self.did(r),
                 // A window out of sight reads its folder again when it is shown.
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
-                News::Kept(d) => { self.can_undo(d); }
+                News::Kept(d) => self.unspoilt(d),
                 News::Say(t) => self.say(&t, false),
                 News::Go(_, _, n) if n != self.quest => {}
                 News::Go(f, point, _) => {
@@ -824,7 +824,7 @@ impl App {
                 if !words.is_empty() { self.say(&words, false); if let Some(t) = &mut self.toast { t.2 = no; } }
                 self.next_undo();
             }
-            Err(e) => { self.queue.clear(); if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e, false) } }
+            Err(e) => { self.wait_on(); if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e, false) } }
         }
         NUDGE.set(true);
         self.reload_all();
@@ -873,6 +873,10 @@ impl App {
         if u.len() > 200 { u.remove(0); }
         n
     }
+    /// It could not be taken back, so it stands in its line again, on top of those that were to follow.
+    pub fn unspoilt(&mut self, d: Done) { if matches!(d, Done::Undone(..)) { self.redo.borrow_mut().push(d) } else { self.wait_on(); self.can_undo(d); } }
+    /// What was still to be undone after the one that failed goes back in the line.
+    fn wait_on(&mut self) { for d in std::mem::take(&mut self.queue) { self.can_undo(d); } }
     /// Whether what the message offers can still be taken back: another window may have done so meanwhile.
     pub fn offers(&self) -> Option<u64> { self.toast.as_ref()?.2.filter(|n| self.undo.borrow().iter().any(|u| u.0 == *n)) }
     /// Fetches the large look at whatever is selected.

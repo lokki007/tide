@@ -145,9 +145,9 @@ pub mod tests {
     /// Does it, takes it back, does it again and takes it back once more, and looks at the disk each time.
     fn round(d: &Path, op: Op, said: &str) -> Vec<String> {
         let before = tree(d);
-        let (done, _) = run_op(0, op).unwrap();
+        let (done, w) = run_op(0, op).unwrap();
         let after = tree(d);
-        let done = done.unwrap();
+        let done = done.unwrap_or_else(|| panic!("{said}: {w} {after:?}"));
         assert_eq!(done.said(), said);
         let (u, _) = run_op(0, Op::Undo(done)).unwrap();
         assert_eq!(tree(d), before, "{said}: undone");
@@ -238,6 +238,40 @@ pub mod tests {
         let s = s.unwrap();
         assert!(run_op(0, Op::Undo(s.clone())).is_err() && s.stays());
         assert_eq!((std::fs::read(&a).unwrap(), std::fs::read(d.0.join(r"x\a.txt")).unwrap()), (b"other".to_vec(), b"a".to_vec()));
+    }
+    #[test]
+    fn undo_says_what_it_did() {
+        let _alone = quiet();
+        unseen();
+        fakes();
+        let d = Own::new("honest");
+        let (a, b) = (d.put("a.txt", b"a"), d.put("b.txt", b"b"));
+        // A folder that was unpacked and worked in since goes to the bin, and that is said.
+        let (o, _) = run_op(0, Op::Unpack(a.clone())).unwrap();
+        d.put(r"out\mine.txt", b"mine");
+        let (u, w) = run_op(0, Op::Undo(o.unwrap())).unwrap();
+        assert_eq!(w, "Undone. In the Recycle Bin now: out");
+        run_op(0, Op::Undo(u.unwrap())).unwrap();
+        assert!(d.0.join(r"out\mine.txt").exists());
+        // Only one of two finds its place free.
+        let (s, _) = run_op(0, Op::Sort(vec![(a.clone(), d.0.join(r"x\a.txt")), (b.clone(), d.0.join(r"x\b.txt"))])).unwrap();
+        std::fs::write(&a, "other").unwrap();
+        let (_, w) = run_op(0, Op::Undo(s.unwrap())).unwrap();
+        assert_eq!(w, "1 of 2 undone");
+        assert!(b.exists() && std::fs::read(&a).unwrap() == b"other" && d.0.join(r"x\a.txt").exists());
+    }
+    #[test]
+    fn the_longest_names_are_copied_and_undone_too() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("long");
+        let p = d.0.join(format!("{}.txt", "n".repeat(245)));
+        std::fs::write(tide_core::dir::exact(&p), "x").unwrap();
+        round(&d.0, Op::Copy2(vec![p.clone()]), &format!("Made a copy of {}", file_name(&p)));
+        std::fs::create_dir(d.0.join("to")).unwrap();
+        round(&d.0, Op::Put(vec![p.clone()], d.0.join("to"), false), &format!("Copied {} to to", file_name(&p)));
+        round(&d.0, Op::Put(vec![p.clone()], d.0.join("to"), true), &format!("Moved {} to to", file_name(&p)));
+        round(&d.0, Op::Bin(vec![p.clone()]), &format!("Moved {} to the Recycle Bin", file_name(&p)));
     }
     #[test]
     fn sorting_never_writes_over_and_passes_what_is_in_use() {
@@ -398,7 +432,9 @@ pub mod tests {
         let (done, w) = run_op(0, Op::Put(vec![from.clone()], d.0.join("b"), true)).unwrap();
         assert!(done.is_none() && ASKED.swap(0, Relaxed) > 0, "{done:?} {w}");
         assert!(std::fs::read(from.join("old.txt")).unwrap() == b"other" && std::fs::read(d.0.join(r"b\in\old.txt")).unwrap() == br"b\in\old.txt");
-        // A folder into itself is left to Windows, which says no.
+        // Into itself: no window of Windows, a word is enough.
+        assert_eq!(run_op(0, Op::Put(vec![d.0.join("b")], d.0.join(r"b\in"), true)).unwrap_err(), "A folder can't go into itself");
+        // One of them is left to Windows, which says no.
         assert_eq!(joined(&[d.0.join("b")], &d.0.join(r"b\in"), &|| false), (vec![(d.0.join("b"), d.0.join(r"b\in"))], vec![]));
     }
     #[test]
@@ -633,6 +669,14 @@ impl Done {
             Done::Steps { steps, name, .. } => name.clone().or_else(|| steps.iter().rev().find_map(|s| match s { Done::Made(_) | Done::Binned(_) => None, s => s.shows() })), Done::Undone(_, by) => by.shows(), _ => None,
         }
     }
+    /// What this left in the Recycle Bin.
+    fn binned(&self) -> Vec<&PathBuf> {
+        match self { Done::Binned(v) => v.iter().filter(|x| x.1.is_some()).map(|x| &x.0).collect(), Done::Steps { steps, .. } => steps.iter().flat_map(Done::binned).collect(), _ => vec![] }
+    }
+    /// How many things this moved, copied or renamed. Folders made on the way don't count.
+    fn count(&self) -> usize {
+        match self { Done::Put(v) => v.len(), Done::Binned(v) => v.len(), Done::Renames(v) | Done::Unnamed(v) => v.len(), Done::Renamed(..) | Done::Turned(..) => 1, Done::Steps { steps, .. } => steps.iter().map(Done::count).sum(), _ => 0 }
+    }
     /// Something new that a person will want to name now: open the field for it.
     pub fn to_name(&self) -> Option<&PathBuf> { match self { Done::Made(p) => Some(p), Done::Steps { name, .. } => name.as_ref(), _ => None } }
     /// Whether it may be tried again when taking it back did not work: everything that is still as it was then.
@@ -781,7 +825,7 @@ fn engine(owner: isize, live: &Arc<Live>, flags: FILEOPERATION_FLAGS, into: Opti
         f.SetProgressDialog(&d)?;
         let log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>> = Default::default();
         let lost: std::rc::Rc<std::cell::Cell<usize>> = Default::default();
-        let sink: IFileOperationProgressSink = Sink { log: log.clone(), lost: lost.clone(), into, live: live.clone() }.into();
+        let sink: IFileOperationProgressSink = Sink { log: log.clone(), lost: lost.clone(), into, live: live.clone(), was: Default::default() }.into();
         let c = f.Advise(&sink)?;
         let r = add(&f).and_then(|_| f.PerformOperations());
         let _ = f.Unadvise(c);
@@ -812,7 +856,14 @@ type Out = std::result::Result<(Option<Done>, String), String>;
 pub fn run_op(owner: isize, op: Op) -> Out {
     match op {
         Op::Undo(Done::Undone(was, by)) => { let (d, w) = undo(owner, *by)?; Ok((d, if w.is_empty() { w } else { format!("{}, again", was.said()) })) }
-        Op::Undo(d) => { let was = d.clone(); let (by, w) = undo(owner, d)?; Ok((by.map(|by| Done::Undone(Box::new(was), Box::new(by))), w)) }
+        Op::Undo(d) => {
+            let was = d.clone();
+            let (by, w) = undo(owner, d)?;
+            // Something may have been written into it since, so nobody should have to guess where it went.
+            let bin: Vec<&PathBuf> = by.iter().flat_map(Done::binned).collect();
+            let w = if w.ends_with("ndone") && !bin.is_empty() { format!("{w}. In the Recycle Bin now: {}", so_many(bin.into_iter())) } else { w };
+            Ok((by.map(|by| Done::Undone(Box::new(was), Box::new(by))), w))
+        }
         Op::Bin(paths) => bin(owner, paths),
         Op::Put(paths, to, moving) => put(owner, paths, to, moving),
         Op::Rename(from, name) => {
@@ -925,6 +976,7 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     // Whatever is here already belongs to somebody: merging into it must not make undo carry it off.
     let there: std::collections::HashSet<String> = std::fs::read_dir(&to).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
     if moving && same { return Ok((None, String::new())); }
+    if paths.iter().any(|p| to.starts_with(p) || alike(&to, p)) { return Err("A folder can't go into itself".into()); }
     let l = going(owner, format!("{} {} to {}", if moving { "Moving" } else { "Copying" }, so_many(paths.iter()), place(&to)), true);
     let (v, empty) = joined(&paths, &to, &|| l.stopped());
     let mut by: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> = Default::default();
@@ -1134,18 +1186,19 @@ fn undo(owner: isize, d: Done) -> Out {
             Ok((Some(Done::Put(back.into_iter().map(|p| (None, p)).collect())), w))
         }
         Done::Steps { said, steps, .. } => {
-            let mut by = vec![];
+            let (mut by, mut n, mut back) = (vec![], 0, 0);
             for s in steps.into_iter().rev() {
                 // Somebody put something else into a folder that was made for this: then it stays.
                 if let Done::Made(p) = &s { if std::fs::read_dir(exact(p)).is_ok_and(|mut d| d.next().is_some()) { continue; } }
+                let all = s.count();
                 match undo(owner, s) {
-                    Ok((d, _)) => by.extend(d),
+                    Ok((d, _)) => { n += all; if all > 0 { back += d.as_ref().map_or(0, Done::count).min(all) } by.extend(d) }
                     // All of it or nothing: what was taken back already is done again.
                     Err(e) => { for d in by.into_iter().rev() { let _ = undo(owner, d); } return Err(e); }
                 }
             }
             if by.is_empty() { return Err("Could not put it back".into()); }
-            Ok((Some(step(said, by)), "Undone".into()))
+            Ok((Some(step(said, by)), if back < n { format!("{back} of {n} undone") } else { "Undone".into() }))
         }
     }
 }
@@ -1207,22 +1260,42 @@ fn move_far(owner: isize, live: &Arc<Live>, from: &Path, to: &Path) -> bool {
     let r = engine(owner, live, FILEOPERATION_FLAGS(0), Some(vec![]), |f| unsafe { f.MoveItem(&item(from)?, &item(d)?, &HSTRING::from(to.file_name().unwrap_or_default()), None) });
     r.is_ok_and(|r| r.wrong.is_none()) && tide_core::dir::here(to) && !tide_core::dir::here(from)
 }
-fn on_disk(i: &IShellItem) -> Option<PathBuf> { unsafe { let s = i.GetDisplayName(SIGDN_FILESYSPATH).ok()?; let t = s.to_string().ok(); CoTaskMemFree(Some(s.0 as _)); t.map(PathBuf::from) } }
+fn called(i: &IShellItem) -> Option<PathBuf> { unsafe { let s = i.GetDisplayName(SIGDN_FILESYSPATH).ok()?; let t = s.to_string().ok(); CoTaskMemFree(Some(s.0 as _)); t.map(|t| bare(&t)) } }
+/// Without the sign in front that Windows puts before a long path.
+fn bare(t: &str) -> PathBuf { match t.strip_prefix(r"\\?\UNC\") { Some(r) => format!(r"\\{r}").into(), None => t.strip_prefix(r"\\?\").unwrap_or(t).into() } }
+fn on_disk(i: &IShellItem) -> Option<PathBuf> { called(i).map(unshort) }
+/// Windows shortens a long path to names like "PICTUR~1". This is the name a person gave it, while it is there to be asked.
+fn unshort(p: PathBuf) -> PathBuf {
+    if !p.as_os_str().to_string_lossy().contains('~') { return p; }
+    let w = tide_core::dir::wide(&p, "");
+    let mut b = vec![0u16; 33_000];
+    let n = unsafe { windows::Win32::Storage::FileSystem::GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut b)) } as usize;
+    if n == 0 || n >= b.len() { return p; }
+    bare(&String::from_utf16_lossy(&b[..n]))
+}
 /// Hears from Windows what every file ended up being called.
 #[implement(IFileOperationProgressSink)]
-struct Sink { log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>>, lost: std::rc::Rc<std::cell::Cell<usize>>, into: Option<Vec<PathBuf>>, live: Arc<Live> }
+struct Sink { log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>>, lost: std::rc::Rc<std::cell::Cell<usize>>, into: Option<Vec<PathBuf>>, live: Arc<Live>, /// Shortened names, and the real ones, asked while the thing was still there.
+    was: std::cell::RefCell<std::collections::HashMap<PathBuf, PathBuf>> }
 impl Sink {
-    fn add(&self, from: Option<&IShellItem>, hr: HRESULT, new: Option<&IShellItem>) {
-        self.live.over.store(false, Relaxed);
+    /// `meant`: where it was to go. Windows gives no answer for a path that is longer than it likes, though the file is there.
+    fn add(&self, from: Option<&IShellItem>, hr: HRESULT, new: Option<&IShellItem>, meant: Option<PathBuf>) {
+        let over = self.live.over.swap(false, Relaxed);
         if hr.is_err() { return; }
-        let Some(n) = new.and_then(on_disk) else { return };
+        let Some(n) = new.and_then(on_disk).or_else(|| meant.filter(|p| !over && tide_core::dir::here(p))) else { return };
         if self.into.as_ref().is_some_and(|v| !v.iter().any(|d| n.parent().is_some_and(|p| alike(p, d)))) { return; }
-        self.log.borrow_mut().push((from.and_then(on_disk), n));
+        self.log.borrow_mut().push((from.and_then(called).map(|p| self.was.borrow_mut().remove(&p).unwrap_or(p)), n));
     }
+    fn meant(i: Option<&IShellItem>, d: Option<&IShellItem>, name: &PCWSTR) -> Option<PathBuf> {
+        let n = if name.is_null() { String::new() } else { unsafe { name.to_string() }.ok()? };
+        let n = if n.is_empty() { PathBuf::from(on_disk(i?)?.file_name()?) } else { n.into() };
+        Some(on_disk(d?)?.join(n))
+    }
+    fn note(&self, i: Option<&IShellItem>) { if let Some(p) = i.and_then(called) { let q = unshort(p.clone()); if q != p { self.was.borrow_mut().insert(p, q); } } }
     /// Notes whether a file of that name is there, which will be written over if the person says so.
     fn before(&self, i: Option<&IShellItem>, d: Option<&IShellItem>, name: &PCWSTR) {
-        let at = || { let n = if name.is_null() { String::new() } else { unsafe { name.to_string() }.ok()? }; let n = if n.is_empty() { PathBuf::from(on_disk(i?)?.file_name()?) } else { n.into() }; Some(on_disk(d?)?.join(n)) };
-        self.live.over.store(at().is_some_and(|p| tide_core::dir::itself(&p).is_ok_and(|m| !m.is_dir())), Relaxed);
+        self.note(i);
+        self.live.over.store(Self::meant(i, d, name).is_some_and(|p| tide_core::dir::itself(&p).is_ok_and(|m| !m.is_dir())), Relaxed);
     }
 }
 /// Stands where Windows would show its own window for this, and is asked by it, for every megabyte, whether to go on.
@@ -1251,11 +1324,11 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
     fn PostRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
     fn PreMoveItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, n: &PCWSTR) -> Result<()> { self.before(i.as_ref(), d.as_ref(), n); Ok(()) }
-    fn PostMoveItem(&self, _: u32, i: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(i.as_ref(), hr, n.as_ref()); Ok(()) }
+    fn PostMoveItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, w: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(i.as_ref(), hr, n.as_ref(), Sink::meant(i.as_ref(), d.as_ref(), w)); Ok(()) }
     fn PreCopyItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, n: &PCWSTR) -> Result<()> { self.before(i.as_ref(), d.as_ref(), n); Ok(()) }
-    fn PostCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(None, hr, n.as_ref()); Ok(()) }
-    fn PreDeleteItem(&self, _: u32, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
-    fn PostDeleteItem(&self, _: u32, i: Ref<IShellItem>, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { if hr.is_ok() && n.is_none() { self.lost.set(self.lost.get() + 1) } self.add(i.as_ref(), hr, n.as_ref()); Ok(()) }
+    fn PostCopyItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, w: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(None, hr, n.as_ref(), Sink::meant(i.as_ref(), d.as_ref(), w)); Ok(()) }
+    fn PreDeleteItem(&self, _: u32, i: Ref<IShellItem>) -> Result<()> { self.note(i.as_ref()); Ok(()) }
+    fn PostDeleteItem(&self, _: u32, i: Ref<IShellItem>, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { if hr.is_ok() && n.is_none() { self.lost.set(self.lost.get() + 1) } self.add(i.as_ref(), hr, n.as_ref(), None); Ok(()) }
     fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
     fn PostNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
     fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> { Ok(()) }
