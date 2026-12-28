@@ -520,6 +520,33 @@ def _(t):
 def _(t):
     t.put("a.txt", "\n".join(f"line {n}" for n in range(900))); o = t.go("pick a.txt", "wait 500", "run big", "wait 300", "looked", "key 22", "wait 300", "looked", "say x"); t.ok("Page Down reads on", len(set(re.findall(r"looked .*", o))) == 2 and 'sel ["a.txt"]' in o, o)
     t.put("b.txt"); o = t.go("pick b.txt", "key shift+2E", "done", "say x", "key ctrl+5A", "done"); t.has("Shift and Delete asks the Recycle Bin, too", o, "Recycle Bin"); t.ok("so it comes back", "b.txt" in t.there(), t.there())
+@f(119)
+def _(t):
+    t.put("a.txt", "trip one\nother\ntrip two\n"); o = t.go("pick a.txt", "wait 400", "run big", "wait 200", "run find", "type trip", "wait 100", "reader", "run bar", "type trip 1", "key 08", "key 08", "wait 200", "reader")
+    v = re.findall(r'reads (?:\* )?Edit\("([^"]*)"\) "([^"]*)"', o); t.ok("the find bar leaves the keys to the search bar", ("trip", "Find in this file") in v and any(a == "trip" and b.startswith("Search") for a, b in v), v)
+@f(120)
+def _(t):
+    for n in ("left/one.txt", "left/two.txt", "left/three.txt", "right/red.txt", "right/blue.txt"): t.put(n)
+    both = (f"go {t.at('left')}", "wait 250", "view 4", "flip", f"go {t.at('right')}", "wait 250", "flip", "wait 100"); o = t.run(*both, "pick two.txt", "reader")
+    v = re.findall(r'Row \{ on: (\w+), at: (\d), of: (\d) \} "([a-z]+\.txt)', o); t.ok("both sides are read with their own names", sorted(x[3] for x in v) == ["blue.txt", "one.txt", "red.txt", "three.txt", "two.txt"] and [x[3] for x in v if x[0] == "true"] == ["two.txt"], v); t.has("each list has its name", o, 'List "left"', 'List "right"')
+    o = t.run(*both, "late red.txt | ", "say x"); t.has("what is pressed there happens there", o, "\\right |", 'red.txt"]')
+@f(121)
+def _(t):
+    for n in ("a.txt", "b.txt", "c.txt"): t.put(n)
+    start = ("pick a.txt", "ctrl b.txt", "ctrl c.txt", "key 71", "wait 100"); o = t.go(*start, *["key 09", "focus"] * 14); v = [m or "" for m in re.findall(r'^focus (?:None|Some\(\("([^(]*)\()', o, re.M)]
+    t.ok("Tab reaches every button and comes round again", v.count("BatchPick") >= 7 and "Batch" in v and v.count("") >= 2, o)
+    o = t.go(*start, "type new {n}", *["key 09"] * (v.index("Batch") + 2), "focus", "key 0D", "done"); t.ok("and Enter there does it", t.there() == ["new 01.txt", "new 02.txt", "new 03.txt"], (o, t.there()))
+    o = t.go("pick new 01.txt", "ctrl new 02.txt", "ctrl new 03.txt", "key 71", "wait 100", "reader", size="520x400@1"); t.has("one name at least is seen in a small window", o, 'Words "new 01.txt"')
+@f(122)
+def _(t):
+    o = t.go("set look own", "sec 0", "wait 100", *["key 09", "focus"] * 60); v = re.findall(r"^focus (.*)$", o, re.M); n = next((i for i, x in enumerate(v) if '"@own' in x), None)
+    if n is None: return t.ok("a slider of an own colour can be reached", False, o)
+    o = t.go("set look own", "sec 0", "wait 100", *["key 09"] * (n + 1), "get own", "key 27", "get own", "key 27", "get own"); v = re.findall(r"^get.*$|^own.*$", o, re.M) or o.splitlines(); t.ok("arrow keys go on from where it stands", len(set(v)) == 3, v)
+@f(123)
+def _(t):
+    for n in ("left/one.txt", "right/red.txt"): t.put(n)
+    o = t.run("set lang de", f"go {t.at('left')}", "wait 250", "view 4", "flip", f"go {t.at('right')}", "wait 250", "flip", "wait 100", "pick one.txt", "wait 100", "hot Across", "reader", size="520x600@1")
+    v = [int(x) for x in re.findall(r"^hot Across.* (-?\d+),-?\d+$", o, re.M)]; t.ok("copying across stays in its side", len(v) == 2 and all(0 < x < 260 for x in v), o)
 def one(n):
     t = T(n)
     try: LIST[n](t)

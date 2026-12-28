@@ -71,7 +71,11 @@ pub fn contrast(a: u32, b: u32) -> f32 {
     let l = |c: u32| [(16, 0.2126), (8, 0.7152), (0, 0.0722)].iter().map(|(s, k)| { let v = (c >> s & 255) as f32 / 255.0; k * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f32>();
     let (a, b) = (l(a), l(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
+/// `c`, moved towards `text` as far as it takes to be seen on `under`.
+pub fn seen_on(c: u32, text: u32, under: u32, least: f32) -> Col { Col((0..=20).map(|n| blend(c, text, n as f32 / 20.0)).find(|c| contrast(*c, under) >= least).unwrap_or(text), 1.0) }
 impl Theme {
+    /// The colour of its glass over whatever is hardest to read on.
+    pub fn under(&self) -> u32 { blend(if self.light { 0 } else { 0xffffff }, self.tint.0, self.tint.1) }
     /// The same look with a person's own wishes on top.
     pub fn with(mut self, o: &Opts) -> Theme {
         // Bright colours are hard to see on paper, so there they are darkened.
@@ -81,11 +85,9 @@ impl Theme {
         let (behind, own) = (if self.light { 0 } else { 0xffffff }, self.tint.1);
         let least = (0..=100).map(|n| n as f32 / 100.0).find(|a| contrast(self.text.0, blend(behind, self.tint.0, *a)) >= 4.5).unwrap_or(1.0);
         self.tint.1 = f32::max(least, if g < 50.0 { own * g / 50.0 } else { own + (1.0 - own) * (g - 50.0) / 50.0 });
-        let under = blend(behind, self.tint.0, self.tint.1);
-        let plain = self.dim.0;
-        self.dim.0 = (0..=20).map(|n| blend(plain, self.text.0, n as f32 / 20.0)).find(|c| contrast(*c, under) >= 3.3).unwrap_or(self.text.0);
-        let plain = self.accent.0;
-        self.accent.0 = (0..=20).map(|n| blend(plain, self.text.0, n as f32 / 20.0)).find(|c| contrast(*c, under) >= 3.0).unwrap_or(self.text.0);
+        let under = self.under();
+        self.dim = seen_on(self.dim.0, self.text.0, under, 3.3);
+        self.accent = seen_on(self.accent.0, self.text.0, under, 3.0);
         self.radius *= o.round / 100.0;
         if !self.one { self.gap = (self.gap * o.gap / 100.0).max(2.0); }
         self

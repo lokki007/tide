@@ -19,8 +19,11 @@ pub struct V<'a> { pub g: &'a Gfx, pub t: Col, pub d: Col, pub s: Col, pub acc: 
     pub hand: bool, /// Words that come up when the pointer rests: where, what, and the command whose key belongs to it.
     pub tips: Vec<(Rect, String, String)>, /// What the next controls are about, for those who hear them.
     pub about: String, /// Some file has a tag or a star.
-    marks: bool, cut: Vec<PathBuf> }
+    marks: bool, cut: Vec<PathBuf>, /// The colour everything stands on.
+    under: u32 }
 impl V<'_> {
+    /// A colour with a meaning, moved towards the text until it can be seen on this look.
+    pub fn ink(&self, c: u32) -> Col { crate::prefs::seen_on(c, self.t.0, self.under, 3.0) }
     pub fn over(&self, r: Rect) -> bool { r.has(self.mouse.0, self.mouse.1) }
     pub fn on(&mut self, r: Rect, act: Act) { self.role(r, act, "", Role::Button) }
     /// The same, with a name for those who can't see it.
@@ -63,7 +66,9 @@ impl V<'_> {
             if h && self.g.width(label, Font::Text) > room + 1.0 { self.tips.push((r, label.into(), String::new())); }
         }
         if label.is_empty() { let (t, k) = says(&act); self.tip(r, t, k); }
-        if able { self.role(r, act, label, Role::Button); }
+        // One of several that can be on says so.
+        let role = if matches!(act, Act::Order(_) | Act::View(_) | Act::Narrow(..) | Act::Only(_)) { Role::Switch(lit) } else { Role::Button };
+        if able { self.role(r, act, label, role); }
     }
     /// A line between two pieces that can be dragged. It shows itself when the pointer is near.
     fn grip(&mut self, r: Rect, g: Grip) {
@@ -110,7 +115,7 @@ impl V<'_> {
 /// What a control does, in a few words, and the command it stands for.
 pub fn says(a: &Act) -> (&'static str, &'static str) {
     match a {
-        Act::Slide("@seek", ..) => ("Place in the film", ""), Act::Slide("loud", ..) => ("Volume", ""), Act::Slide("secs", ..) => ("Seconds for each picture", ""),
+        Act::Slide("@seek", ..) => ("Place in the film", ""), Act::Slide("loud", ..) => ("Volume", ""),
         Act::Back => ("Back. Hold for the way here", "back"), Act::Forward => ("Forward", "forward"), Act::Up => ("One folder up", "up"),
         Act::Min => ("Minimize", ""), Act::Max => ("Maximize", ""), Act::Close => ("Close", "close"),
         Act::Views => ("Another way to look", ""), Act::NewWindow => ("New window", "new-window"), Act::Setup(_) => ("Settings", "settings"),
@@ -129,7 +134,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let th = a.theme.clone();
     g.heard.replace(a.listens.then(Default::default));
     g.wrote.borrow_mut().clear();
-    let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marked().is_empty(), cut: shell::cut_now() };
+    let mut v = V { under: th.under(), g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marked().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
     let (m, gap) = (8.0, th.gap);
     if th.one {
@@ -545,7 +550,7 @@ fn drive(v: &mut V, r: Rect, y: f32, d: &tide_core::walk::Drive, here: bool) {
         if v.over(b) || here { v.g.fill(b, 12.0, v.s); }
         let left = d.free as f32 / d.total as f32;
         let low = left < 0.08;
-        let warn = Col(0xe0a458, 1.0);
+        let warn = v.ink(0xe0a458);
         let fr = tr(&format!("{} free", size_words(d.free))).into_owned();
         let fw = v.g.width(&fr, Font::Small);
         v.g.text(&fr, Font::Small, rect(b.x, b.y + 4.0, b.w - 11.0, 22.0), Side::Right, if low { warn } else { v.d });
@@ -601,21 +606,23 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
     let ago = if full.is_some() { String::new() } else { a.ago(it.landed) };
     v.g.text(&ago, Font::Small, rect(right - 84.0, r.y, 84.0, r.h), Side::Right, v.d);
     right -= if ago.is_empty() { 0.0 } else { 94.0 };
-    if let Some((g, t, c)) = m.git { let b = rect(right - 16.0, r.y, 16.0, r.h); v.g.text(g, Font::Small, b, Side::Mid, Col(c, 1.0)); v.tip(b, t, ""); right -= 22.0; }
-    if m.star { v.g.text("\u{E735}", Font::Glyph, rect(right - 18.0, r.y, 18.0, r.h), Side::Mid, Col(0xe8c04f, 1.0)); right -= 24.0; }
+    if let Some((g, t, c)) = m.git { let b = rect(right - 16.0, r.y, 16.0, r.h); v.g.text(g, Font::Small, b, Side::Mid, v.ink(c)); v.tip(b, t, ""); right -= 22.0; }
+    if m.star { v.g.text("\u{E735}", Font::Glyph, rect(right - 18.0, r.y, 18.0, r.h), Side::Mid, v.ink(0xe8c04f)); right -= 24.0; }
     for (t, c) in m.tags.iter().take(3) { let b = rect(right - 14.0, r.y, 14.0, r.h); v.g.fill(rect(b.x + 2.0, r.y + r.h / 2.0 - 5.0, 10.0, 10.0), 5.0, Col(*c, 1.0)); v.tips.push((b, t.clone(), String::new())); right -= 16.0; }
     if let Some((p, e)) = &a.rename { if p == &it.path { let f = rect(x - 6.0, r.y + 3.0, right - x, r.h - 6.0); v.g.fill(f, 7.0, v.well); v.g.line(f, 7.0, v.acc); v.edit(e, f.pad(6.0, 0.0), Font::Text); v.on(r, Act::Drag); return; } }
     let room = right - x;
     let nw = v.g.width(&it.name, Font::Text);
     let mut name = room;
     if !it.note.is_empty() && room > 120.0 {
-        let want = v.g.width(&it.note, Font::Small);
+        // Mostly the name of a folder, which stays as it is.
+        let said = if it.note.ends_with(" more") { tr(&it.note) } else { it.note.as_str().into() };
+        let want = v.g.width(&said, Font::Small);
         // The name comes first; what is left goes to the note.
         let note = (room - nw - 16.0).max(room * 0.28).min(want);
         name = room - note - 14.0;
         let b = rect(right - note, r.y, note, r.h);
-        v.g.text(&it.note, Font::Small, b, Side::Right, v.d.a(0.85));
-        if want > note + 1.0 { v.tips.push((b, it.note.clone(), String::new())); }
+        v.g.text(&said, Font::Small, b, Side::Right, v.d.a(0.85));
+        if want > note + 1.0 { v.tips.push((b, said.to_string(), String::new())); }
     }
     v.g.name(&it.name, Font::Text, rect(x, r.y, name, r.h), Side::Left, v.t.a(faint));
     // A name that had to be cut is there in full when the pointer rests on it.
@@ -841,18 +848,18 @@ fn legend(a: &App, v: &mut V, r: Rect) -> f32 {
     let Some(c) = a.prefs.coll(id).filter(|c| c.from.len() > 1) else { return 0.0 };
     let (mut x, mut y) = (r.x, r.y);
     for (n, s) in c.from.iter().enumerate() {
-        let t = c.label(n) + if !a.work.there(&s.path) { " (not there)" } else { "" };
+        // Only drives that are always there are asked: one that sleeps would hold up the drawing.
+        let away = !a.work.there(&s.path);
+        let t = if away { tr(&format!("{} (not there)", c.label(n))).into_owned() } else { c.label(n) };
         let w = v.g.width(&t, Font::Small) + 36.0;
         if x + w > r.right() && x > r.x { x = r.x; y += 30.0; if y > r.y + 61.0 { y -= 30.0; break; } }
         let b = rect(x, y, w.min(r.w), 28.0);
         let lit = a.only.as_ref() == Some(&s.path);
         if lit || v.over(b) { v.g.fill(b, 9.0, v.s.a(if lit { 1.25 } else { 0.8 })); }
-        // Only drives that are always there are asked: one that sleeps would hold up the drawing.
-        let away = !a.work.there(&s.path);
         let on = (lit || a.only.is_none()) && !away;
         v.g.fill(rect(b.x + 10.0, b.y + 9.0, 10.0, 10.0), 5.0, Col(s.colour, if on { 1.0 } else { 0.35 }));
         v.g.text(&t, Font::Small, rect(b.x + 26.0, b.y, b.w - 30.0, b.h), Side::Left, if lit { v.t } else { v.d.a(if on { 1.0 } else { 0.7 }) });
-        v.on(b, Act::Only(Some(s.path.clone())));
+        v.role(b, Act::Only(Some(s.path.clone())), &t, Role::Switch(lit));
         x += w + 2.0;
     }
     y + 36.0 - r.y
@@ -981,9 +988,15 @@ fn across(a: &mut App, v: &mut V, th: &Theme, r: Rect, on: bool) {
     let to = if on { a.other.as_ref().and_then(|o| match (&o.place, &o.hits) { (Place::Dir(_) | Place::Coll(_), None) => Some(a.title(&o.place)), _ => None }) } else { None };
     if let (true, Some(to), false) = (on, to, a.chosen().is_empty()) {
         let short = short(&to, 21);
-        let left = v.chips(b.right(), b.y + 3.0, &[("\u{E8C8}", &format!("Copy to {short}"), Act::Across(false), false), ("\u{E8DE}", &format!("Move to {short}"), Act::Across(true), false)]);
+        let (copy, mv) = (format!("Copy to {short}"), format!("Move to {short}"));
+        let need = v.g.width(&tr(&copy), Font::Text) + v.g.width(&tr(&mv), Font::Text) + 96.0;
+        let left = if need < b.w { v.chips(b.right(), b.y + 3.0, &[("\u{E8C8}", &copy, Act::Across(false), false), ("\u{E8DE}", &mv, Act::Across(true), false)]) } else {
+            // No room for the words: the signs, and the words when the pointer rests on them.
+            for (n, (sign, t, m)) in [("\u{E8DE}", &mv, true), ("\u{E8C8}", &copy, false)].into_iter().enumerate() { v.small(rect(b.right() - 32.0 - 34.0 * n as f32, b.y + 3.0, 32.0, 30.0), sign, t, Act::Across(m), true); }
+            b.right() - 68.0
+        };
         let n = a.sel.len();
-        v.g.text(&if n == 1 { "1 selected".into() } else { format!("{n} selected") }, Font::Small, rect(b.x + 8.0, b.y, left - b.x - 12.0, b.h), Side::Left, v.d);
+        if left - b.x > 60.0 { v.put(&if n == 1 { "1 selected".into() } else { format!("{n} selected") }, Font::Small, rect(b.x + 8.0, b.y, left - b.x - 12.0, b.h), Side::Left, v.d); }
         return;
     }
     let at = match &a.place { Place::Dir(d) => d.to_string_lossy().into_owned(), _ => a.called() };
@@ -1130,7 +1143,7 @@ fn home(a: &mut App, v: &mut V, r: Rect) {
         if look[*t].is_none() { continue; }
         if *t == 3 || bands.last().is_none_or(|b| b.len() >= cols || b == &[3]) { bands.push(vec![*t]) } else { bands.last_mut().unwrap().push(*t) }
     }
-    if bands.is_empty() { v.put("Everything is hidden here. The settings bring it back, under Design", Font::Text, r, Side::Mid, v.d); a.room = 0.0; a.fit.clear(); return; }
+    if bands.is_empty() { v.put("Everything is hidden here. The settings bring it back, under First screen", Font::Text, r, Side::Mid, v.d); a.room = 0.0; a.fit.clear(); return; }
     // Screens are wide, so their pictures are, too. A second line of them only where there is nothing below.
     let strip = |b: &[usize]| {
         let w = if b.len() == 1 { inner.w } else { cw * 2.0f32.min(cols as f32) + if cols > 1 { gap } else { 0.0 } };
@@ -1156,7 +1169,8 @@ fn home(a: &mut App, v: &mut V, r: Rect) {
             let head = rect(x, y, w, 34.0);
             let (name, glyph, go) = look[t].clone().unwrap();
             v.g.text(glyph, Font::Glyph, rect(x + 11.0, y, 22.0, 34.0), Side::Left, v.acc);
-            let name = tr(&name).into_owned();
+            // A collection is called what a person calls it.
+            let name = if matches!(go, Some(Place::Coll(_))) { name } else { tr(&name).into_owned() };
             let tw = v.g.text(&name, Font::Strong, rect(x + 41.0, y, w - 60.0, 34.0), Side::Left, v.t);
             if let Some(p) = go { let b = rect(x + 4.0, y, tw + 62.0, 34.0); if v.over(b) { v.g.text("\u{E76C}", Font::Glyph, rect(x + 48.0 + tw, y, 14.0, 34.0), Side::Left, v.d); } v.named(b, Act::Go(p), &name); }
             let list = &tiles[t];
@@ -1249,7 +1263,7 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     v.g.text(&facts.join(", "), Font::Small, rect(r.x + pad + 4.0, y + 24.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
     let place = if a.in_bin() { it.note.clone() } else { it.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() };
     v.g.text(&place, Font::Small, rect(r.x + pad + 4.0, y + 44.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
-    if let Some(m) = &mark { let mut x = r.right() - pad - 4.0; if m.star { v.g.text("\u{E735}", Font::Glyph, rect(x - 18.0, y, 18.0, 26.0), Side::Right, Col(0xe8c04f, 1.0)); x -= 24.0; } let all = a.work.marked().tags().to_vec(); for t in m.tags.iter().take(4) { let c = all.iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour); let w = v.g.width(t, Font::Small) + 26.0; let b = rect(x - w, y + 2.0, w, 22.0); v.g.fill(b, 11.0, Col(c, 0.22)); v.g.fill(rect(b.x + 8.0, b.y + 7.0, 8.0, 8.0), 4.0, Col(c, 1.0)); v.g.text(t, Font::Small, rect(b.x + 20.0, b.y, w - 22.0, b.h), Side::Left, v.t); v.named(b, Act::Go(Place::Tag(t.clone())), t); x -= w + 4.0; } }
+    if let Some(m) = &mark { let mut x = r.right() - pad - 4.0; if m.star { v.g.text("\u{E735}", Font::Glyph, rect(x - 18.0, y, 18.0, 26.0), Side::Right, v.ink(0xe8c04f)); x -= 24.0; } let all = a.work.marked().tags().to_vec(); for t in m.tags.iter().take(4) { let c = all.iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour); let w = v.g.width(t, Font::Small) + 26.0; let b = rect(x - w, y + 2.0, w, 22.0); v.g.fill(b, 11.0, Col(c, 0.22)); v.g.fill(rect(b.x + 8.0, b.y + 7.0, 8.0, 8.0), 4.0, Col(c, 1.0)); v.g.text(t, Font::Small, rect(b.x + 20.0, b.y, w - 22.0, b.h), Side::Left, v.t); v.named(b, Act::Go(Place::Tag(t.clone())), t); x -= w + 4.0; } }
     let (mut x, mut by) = (r.x + pad - 6.0, y + 74.0);
     for (gl, t, act) in tools {
         let w = if t.is_empty() { 36.0 } else { v.g.width(&tr(t), Font::Text) + 44.0 };
@@ -1258,7 +1272,7 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
         x += w + 2.0;
     }
 }
-pub fn thousands(n: u64) -> String { let s = n.to_string(); let mut o = String::new(); for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { o.push(','); } o.push(c); } o }
+pub fn thousands(n: u64) -> String { let s = n.to_string(); let mut o = String::new(); for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { o.push(crate::lang::marks().1); } o.push(c); } o }
 fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let undo = tr("Undo").into_owned();
     // What the message offers to do: take it back, or go and look.

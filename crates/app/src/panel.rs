@@ -1,7 +1,7 @@
 //! What comes up over the window for a moment: lists to pick from, one question, and the sheets for a plan,
 //! converting and the tour. All of them work from the keyboard alone.
 use crate::app::*;
-use crate::cmds::{self, unreal};
+use crate::cmds;
 use crate::colls::{self, Coll};
 use crate::gfx::*;
 use crate::lang::tr;
@@ -155,9 +155,9 @@ impl App {
                 let (by, f): (Vec<Holder>, _) = (by.iter().filter(|h| h.can_ask).cloned().collect(), files.clone());
                 let t = self.turn;
                 self.work.later(move |_| { let r = crate::locks::ask_to_close(&by, Duration::from_secs(12)); (r, crate::locks::who(&f)) }, move |a, (r, by)| {
-                    if a.turn != t { if let Err(e) = r { a.say(&e, false) } return; }
-                    if let Some(Panel::Sheet(Sheet::Locked { by: b, asking, .. })) = &mut a.panel { *asking = false; let free = by.is_empty(); *b = Some(by); if free { a.panel = None; a.say("The file is free now", false); return; } }
-                    if let Err(e) = r { a.say(&e, false) }
+                    if a.turn != t { if let Err(e) = r { a.say(&e) } return; }
+                    if let Some(Panel::Sheet(Sheet::Locked { by: b, asking, .. })) = &mut a.panel { *asking = false; let free = by.is_empty(); *b = Some(by); if free { a.panel = None; a.say("The file is free now"); return; } }
+                    if let Err(e) = r { a.say(&e) }
                 });
             }
             (On::Pick(0, i), Some(Panel::Sheet(Sheet::Convert { size, .. }))) => *size = i,
@@ -223,8 +223,6 @@ impl App {
 
     // ---- the lists ----
     pub fn command_box(&mut self) {
-        let rows = self.rows().is_empty();
-        let _ = rows;
         self.list("box", "", "What do you want to do?", None, |a, t| {
             let mut v: Vec<Line> = cmds::CMDS.iter().filter(|c| c.id != "box" && (a.prefs.code || !matches!(c.id, "terminal" | "editor" | "t3" | "projects" | "view7")) && (c.id != "agents" || a.prefs.makers)).map(|c| { let id = c.id; Line::new("", c.name, move |a| a.run(id)).note(cmds::key_of(&a.prefs, c.id)) }).collect();
             if t.trim().chars().count() > 1 {
@@ -260,7 +258,7 @@ impl App {
     pub fn old_searches(&mut self) {
         self.list("asked", "Recent searches", "Find one", None, |a, _| {
             let mut v: Vec<Line> = a.prefs.asked.iter().map(|q| { let q2 = q.clone(); Line::new("\u{E81C}", q.clone(), move |a| { a.seek(&q2); After::None }).own() }).collect();
-            if v.is_empty() { v.push(Line::new("", "Nothing yet", |_| After::None)) } else { v.push(Line::new("\u{E74D}", "Forget them", |a| { a.prefs.asked.clear(); a.prefs.save(); a.say("Forgotten", false); After::None })) }
+            if v.is_empty() { v.push(Line::new("", "Nothing yet", |_| After::None)) } else { v.push(Line::new("\u{E74D}", "Forget them", |a| { a.prefs.asked.clear(); a.prefs.save(); a.say("Forgotten"); After::None })) }
             v
         })
     }
@@ -298,7 +296,7 @@ impl App {
                 // The hand stays on this thread; only names travel.
                 a.pending = Some((q.clone(), hand));
                 let ask = tide_core::ask::Ask { group: tide_core::kind::Group::Folders, ..tide_core::ask::Ask::plain(&q) };
-                a.work.later(move |w| w.found(&crate::work::Quest { q: q.clone(), within: vec![], group: tide_core::kind::Group::Folders, sort: None }, &ask, Some(40)), move |a, h| {
+                a.work.later(move |w| w.found(&crate::work::Quest { no: 0, q: q.clone(), within: vec![], group: tide_core::kind::Group::Folders, sort: None }, &ask, Some(40)), move |a, h| {
                     let Some((q, hand)) = a.pending.clone().filter(|p| p.0 == h.q) else { return };
                     if let Some(Panel::List(l)) = &mut a.panel { if l.id == "pick" && l.edit.text().trim() == q { let had: Vec<String> = l.lines.iter().map(|l| format!("{}\\{}", l.note, l.text)).collect(); l.extra = h.items.into_iter().filter(|i| i.dir && !had.contains(&i.path.to_string_lossy().into_owned())).take(30).map(|i| { let hand = hand.clone(); App::folder_line(i.path, move |a, p| hand(a, p)) }).collect(); } }
                 });
@@ -352,21 +350,21 @@ impl App {
     pub fn columns_now(&self) -> Vec<Field> { let t = self.tag(); self.prefs.kept.iter().find(|k| k.place == t).and_then(|k| k.cols.clone()).unwrap_or_else(|| FIELDS.to_vec()) }
     pub fn columns_to(&mut self, c: Option<Vec<Field>>) { let t = self.tag(); self.prefs.keep(&t, |k| k.cols = c); }
     pub fn skip(&mut self, d: PathBuf) {
-        if let Some(i) = self.prefs.skip.iter().position(|p| colls::same(p, &d)) { self.prefs.skip.remove(i); self.say(&format!("{} is searched again", file_name(&d)), false); self.prefs.save(); self.wants(); return; }
+        if let Some(i) = self.prefs.skip.iter().position(|p| colls::same(p, &d)) { self.prefs.skip.remove(i); self.say(&format!("{} is searched again", file_name(&d))); self.prefs.save(); self.wants(); return; }
         let name = file_name(&d);
         // A whole drive is more than anybody leaves out by a slip.
         if d.parent().is_none() { self.ask(&format!("Leave all of {name} out of the search?"), "Nothing on it will be found any more. The settings show what is left out and bring it back.", None, "Leave it out", move |a, _| { a.skip_now(d.clone()); After::None }) } else { self.skip_now(d) }
     }
     fn skip_now(&mut self, d: PathBuf) {
-        self.say(&format!("{} is left out of the search. The settings bring it back", file_name(&d)), false);
+        self.say(&format!("{} is left out of the search. The settings bring it back", file_name(&d)));
         self.prefs.skip.push(d);
         self.prefs.save();
         self.wants();
     }
-    pub fn pin(&mut self, d: PathBuf) { if self.prefs.pins.contains(&d) { self.prefs.pins.retain(|p| p != &d); self.say(&format!("{} is no longer pinned", file_name(&d)), false) } else { self.say(&format!("{} is pinned to the side", file_name(&d)), false); self.prefs.pins.push(d) } self.prefs.save() }
+    pub fn pin(&mut self, d: PathBuf) { if self.prefs.pins.contains(&d) { self.prefs.pins.retain(|p| p != &d); self.say(&format!("{} is no longer pinned", file_name(&d))) } else { self.say(&format!("{} is pinned to the side", file_name(&d))); self.prefs.pins.push(d) } self.prefs.save() }
 
     // ---- what they do ----
-    pub fn clip(&mut self, t: &str, ok: &str) { if shell::clip_text(Some(t)).is_some() { self.say(ok, false) } else { self.say("The clipboard is busy, try again", false) } }
+    pub fn clip(&mut self, t: &str, ok: &str) { if shell::clip_text(Some(t)).is_some() { self.say(ok) } else { self.say("The clipboard is busy, try again") } }
     pub fn copy_tree(&mut self, d: PathBuf) {
         self.list("depth", &format!("The layout of {}", file_name(&d)), "", None, move |_, _| [("Only what lies right in it", 1u32), ("Two folders deep", 2), ("Three folders deep", 3), ("Five folders deep", 5), ("All of it", 40)].into_iter().map(|(t, n)| { let d = d.clone(); Line::new("\u{E8B7}", t, move |a| {
             let d = d.clone();
@@ -377,7 +375,7 @@ impl App {
     pub fn copy_inside(&mut self, v: Vec<PathBuf>) {
         let n = v.len();
         self.work.later(move |_| if v.len() == 1 { let one = tide_core::tree::bundle(&v, 8 << 20); if one.1.is_empty() { (tide_core::tree::whole(&v[0], 8 << 20).map(|t| t.trim_start_matches('\u{feff}').to_string()).unwrap_or(one.0), one.1) } else { one } } else { tide_core::tree::bundle(&v, 8 << 20) }, move |a, (t, not)| {
-            if t.trim().is_empty() { return a.say("There is no text in there to copy", false); }
+            if t.trim().is_empty() { return a.say("There is no text in there to copy"); }
             let words = t.len() / 4;
             let mut s = if n == 1 { "What is in the file is copied".to_string() } else { format!("What is in {} files is copied, each under its path", n - not.len()) };
             if !not.is_empty() { s = format!("{s}. {} left out: no text, or too large", not.len()) }
@@ -397,14 +395,14 @@ impl App {
     }
     pub fn sort_down(&mut self) {
         let dirs: Vec<PathBuf> = colls::downloads(&self.prefs.colls).map(|c| c.paths()).unwrap_or_default().into_iter().take(1).collect();
-        let Some(d) = self.here().filter(|_| matches!(self.place, Place::Dir(_))).filter(|h| self.prefs.colls.iter().any(|c| c.id == "downloads" && c.from.iter().any(|s| colls::same(&s.path, h)))).or(dirs.first().cloned()) else { return self.say("There is no Downloads collection", false) };
+        let Some(d) = self.here().filter(|_| matches!(self.place, Place::Dir(_))).filter(|h| self.prefs.colls.iter().any(|c| c.id == "downloads" && c.from.iter().any(|s| colls::same(&s.path, h)))).or(dirs.first().cloned()) else { return self.say("There is no Downloads collection") };
         self.sort_folder(d)
     }
     /// Puts the files of one folder into folders by their kind. Shown first, and undone in one go.
     pub fn sort_folder(&mut self, d: PathBuf) {
         let name = file_name(&d);
         self.asked(move |_| { let v: Vec<Item> = dir::list(&d).unwrap_or_default().into_iter().filter(|i| !i.dir && !i.hidden && i.name.to_lowercase() != "desktop.ini" && !matches!(tide_core::kind::ext(&i.name).to_lowercase().as_str(), "crdownload" | "part" | "tmp" | "download")).collect(); rules::by_kind(&v) }, move |a, p| {
-            if p.is_empty() { return a.say("There is nothing to sort in there", false); }
+            if p.is_empty() { return a.say("There is nothing to sort in there"); }
             a.show_plan(&format!("Sort {name} by kind"), p)
         });
     }
@@ -415,22 +413,22 @@ impl App {
     }
     pub fn empty_bin(&mut self) {
         self.asked(|_| crate::bin::size(), |a, (bytes, n)| {
-            if n == 0 { return a.say("The Recycle Bin is empty", false); }
+            if n == 0 { return a.say("The Recycle Bin is empty"); }
             a.ask("Empty the Recycle Bin?", &format!("{} items, {}. This can't be undone.", crate::view::thousands(n), size_words(bytes)), None, "Delete for good", |a, _| {
-                a.say("Emptying the Recycle Bin", false);
-                a.work.later(|_| crate::bin::empty(), |a, r| { a.say(&match r { Ok(()) => "The Recycle Bin is empty".to_string(), Err(e) => e }, false); a.reload_all() });
+                a.say("Emptying the Recycle Bin");
+                a.work.later(|_| crate::bin::empty(), |a, r| { a.say(&match r { Ok(()) => "The Recycle Bin is empty".to_string(), Err(e) => e }); a.reload_all() });
                 After::None
             })
         });
     }
     pub fn for_good(&mut self, v: Vec<PathBuf>) {
         let hwnd = self.hwnd;
-        self.ask(&if v.len() == 1 { "Delete it for good?".to_string() } else { format!("Delete {} items for good?", v.len()) }, "This can't be undone.", None, "Delete for good", move |a, _| { let v = v.clone(); a.work.later(move |_| crate::bin::drop_for_good(hwnd, &v), |a, r| { a.say(&match r { Ok(t) | Err(t) => t }, false); a.reload_all() }); After::None });
+        self.ask(&if v.len() == 1 { "Delete it for good?".to_string() } else { format!("Delete {} items for good?", v.len()) }, "This can't be undone.", None, "Delete for good", move |a, _| { let v = v.clone(); a.work.later(move |_| crate::bin::drop_for_good(hwnd, &v), |a, r| { a.say(&match r { Ok(t) | Err(t) => t }); a.reload_all() }); After::None });
     }
     pub fn put_back(&mut self) {
         let v = self.chosen();
-        if v.is_empty() { return self.say("Select something first", false); }
-        self.work.later(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e, false) } a.reload_all() });
+        if v.is_empty() { return self.say("Select something first"); }
+        self.work.later(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e) } a.reload_all() });
     }
     pub fn convert(&mut self, files: Vec<PathBuf>) { self.bring(Panel::Sheet(Sheet::Convert { files, size: 3, kind: 0, place: false })) }
     fn converted(&mut self, files: Vec<PathBuf>, size: Option<u32>, kind: usize, place: bool) {
@@ -449,14 +447,14 @@ impl App {
                 match crate::pics_win::resize(f, size, to, into, place) { Ok(p) => out.push(p), Err(e) => bad = Some(format!("{}: {e}", file_name(f))) }
             }
             (out, bad)
-        }, |a, (v, bad)| { if let Some(e) = bad { a.say(&e, false) } if !v.is_empty() { a.swap = Some(a.chosen()); a.work.push(Job::Op(Op::Made(v))) } });
+        }, |a, (v, bad)| { if let Some(e) = bad { a.say(&e) } if !v.is_empty() { a.swap = Some(a.chosen()); a.work.push(Job::Op(Op::Made(v))) } });
     }
     pub fn tour(&mut self) { self.setting = None; self.bring(Panel::Sheet(Sheet::Tour(0))) }
     /// The search that is on screen, as a collection that is asked again each time.
     pub fn keep_search(&mut self) {
         let q = self.query.text().trim().to_string();
-        if q.is_empty() || self.hits.is_none() || paths::read(&q).is_some() { return self.say("Search for something first, then it can be kept", false); }
-        if q.contains("inside:") { return self.say("A search inside files can't be kept: it would read them all each time", false); }
+        if q.is_empty() || self.hits.is_none() || paths::read(&q).is_some() { return self.say("Search for something first, then it can be kept"); }
+        if q.contains("inside:") { return self.say("A search inside files can't be kept: it would read them all each time"); }
         let within = if self.within { match &self.place { Place::Dir(d) => vec![d.clone()], Place::Coll(id) => self.prefs.coll(id).map(|c| c.paths()).unwrap_or_default(), _ => vec![] } } else { vec![] };
         let g = self.group;
         let name = q.clone();
@@ -480,7 +478,7 @@ impl App {
             Some(Done::Coll(_, c, None)) => { self.coll_do(CollDo::Remove(c.id)); }
             Some(Done::Coll(_, c, Some(n))) => if let Some(i) = c.from.get(n).and_then(|s| self.prefs.coll(&c.id)?.from.iter().position(|x| x.path == s.path)) { self.coll_do(CollDo::Drop(c.id, i)); },
             Some(d) => { self.toast = None; self.work.push(Job::Op(Op::Undo(d))) }
-            None => self.say("Nothing to do again", false),
+            None => self.say("Nothing to do again"),
         }
     }
     /// Takes back these, the last one first. They are what the question named: when something was done since, nothing happens.
@@ -488,7 +486,7 @@ impl App {
         let v: Vec<Done> = {
             let mut u = self.undo.borrow_mut();
             let i = u.len().saturating_sub(ids.len());
-            if !u[i..].iter().map(|x| x.0).eq(ids.iter().copied()) { drop(u); return self.say("Something else was done meanwhile. Look at the list again", false); }
+            if !u[i..].iter().map(|x| x.0).eq(ids.iter().copied()) { drop(u); return self.say("Something else was done meanwhile. Look at the list again"); }
             u.drain(i..).rev().map(|x| x.1).collect()
         };
         self.queue = v.into_iter().filter(|d| !matches!(d, Done::Fixed(_))).rev().collect();
@@ -662,5 +660,4 @@ fn sheets(a: &mut App, v: &mut V, s: &mut Sheet, w: f32, h: f32) {
             if !last { v.button(rect(b.x - sw - 6.0, b.y, sw, 34.0), "", &skip, Act::Panel(On::No), false, true); }
         }
     }
-    let _ = unreal;
 }

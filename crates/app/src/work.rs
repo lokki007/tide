@@ -47,12 +47,13 @@ pub use crate::look::Look;
 /// Nobody goes there through a link without being asked.
 pub const AWAY: &str = "This folder leads to another computer, which then learns who opens it";
 /// What was found for one question.
-pub struct Hits { pub q: String, pub items: Vec<Item>, pub ms: f32, /// More is still being looked for.
+pub struct Hits { pub no: u64, pub q: String, pub items: Vec<Item>, pub ms: f32, /// More is still being looked for.
     pub more: bool, /// What was understood besides plain words.
     pub said: String, /// Nothing is called that; these are close.
     pub close: bool }
 /// A search: the words, the folders it is about, the kind of thing, and in which order.
-pub struct Quest { pub q: String, pub within: Vec<PathBuf>, pub group: Group, pub sort: Option<dir::Sort> }
+pub struct Quest { /// Which one it is: an answer to an earlier one is not shown, and each side of a window has its own.
+    pub no: u64, pub q: String, pub within: Vec<PathBuf>, pub group: Group, pub sort: Option<dir::Sort> }
 /// What the settings say about work out of sight.
 #[derive(Clone, Default, PartialEq)]
 pub struct Wants { pub skip: Vec<PathBuf>, pub blocks: String, pub makers: bool, pub large: u64, pub months: u32 }
@@ -99,9 +100,17 @@ impl std::ops::Deref for Line { type Target = Work; fn deref(&self) -> &Work { &
 impl Line {
     pub fn push(&self, j: Job) { self.work.push(self.id, j) }
     pub fn mark(&self, f: impl FnOnce(&mut Marks)) { self.work.mark(f) }
-    pub fn search(&self, q: Quest) { self.quiet(); let mut a = self.work.ask.hold(); a.push_back((self.id, q)); self.work.ask_bell.notify_one(); }
+    /// `old` is the search it takes the place of.
+    pub fn search(&self, old: u64, q: Quest) -> u64 {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        self.quiet(old);
+        let no = LAST.fetch_add(1, Relaxed) + 1;
+        self.work.ask.hold().push_back((self.id, Quest { no, ..q }));
+        self.work.ask_bell.notify_one();
+        no
+    }
     /// Nobody waits for the last search any more.
-    pub fn quiet(&self) { self.work.ask.hold().retain(|x| x.0 != self.id); if let Some(s) = self.work.hunts.hold().remove(&self.id) { s.store(true, SeqCst) } }
+    pub fn quiet(&self, no: u64) { self.work.ask.hold().retain(|x| x.1.no != no); if let Some(s) = self.work.hunts.hold().remove(&no) { s.1.store(true, SeqCst) } }
     /// Works something out on a thread of its own, and hands it to the window that asked.
     pub fn later<R: Send + 'static>(&self, f: impl FnOnce(&Arc<Work>) -> R + Send + 'static, then: impl FnOnce(&mut crate::app::App, R) + Send + 'static) {
         let (w, id) = (self.work.clone(), self.id);
@@ -135,7 +144,15 @@ impl Line {
     /// Whether a folder is there, as far as is known. Drives that come and go are not asked at all.
     pub fn there(&self, p: &Path) -> bool { !self.knows(p) || self.seen(p).is_none_or(|i| i.is_some_and(|i| i.dir)) }
 }
-impl Drop for Line { fn drop(&mut self) { self.quiet(); self.work.desks.hold().remove(&self.id); } }
+impl Drop for Line { fn drop(&mut self) {
+    self.work.ask.hold().retain(|x| x.0 != self.id);
+    self.work.hunts.hold().retain(|_, h| { if h.0 == self.id { h.1.store(true, SeqCst) } h.0 != self.id });
+    self.work.desks.hold().remove(&self.id);
+} }
+/// One more thing under way, for as long as this is kept.
+struct Under(Arc<Work>);
+impl Under { fn way(w: &Arc<Work>) -> Under { w.under.fetch_add(1, SeqCst); Under(w.clone()) } }
+impl Drop for Under { fn drop(&mut self) { self.0.under.fetch_sub(1, SeqCst); } }
 /// One drive and the list of its names.
 struct Slot { root: String, spins: bool, vol: RwLock<Option<Volume>>,
     /// Held by whoever changes the list, and by those who read it for long or ask a disk meanwhile. Somebody who waits to
@@ -197,8 +214,10 @@ pub struct Work {
     /// Folders that lead to another computer and were opened all the same.
     passed: Mutex<Vec<PathBuf>>,
     wants: RwLock<Wants>,
-    /// The slow part of a search, one for each window, and how to stop it.
-    hunts: Mutex<HashMap<isize, Arc<AtomicBool>>>,
+    /// The slow part of each search, whose it is, and how to stop it.
+    hunts: Mutex<HashMap<u64, (isize, Arc<AtomicBool>)>>,
+    /// Questions and lists that are being answered now.
+    under: AtomicUsize,
     made: Mutex<Option<(Instant, Vec<Item>)>>,
     /// When the clearing-out lists were last made, and whether that is going on now.
     tidied: Mutex<(Option<Instant>, bool)>,
@@ -230,7 +249,7 @@ impl Work {
         let drives = walk::drives();
         let mut slots: Vec<Arc<Slot>> = drives.into_iter().filter(|d| d.fixed).map(|d| Arc::new(Slot::new(d.root, d.spins))).collect();
         slots.sort_by_key(|s| s.spins);
-        let w = Arc::new(Work { jobs: Default::default(), bell: Default::default(), home_due: Mutex::new(false), home_bell: Condvar::new(), words: Default::default(), clear: Default::default(), marks: Mutex::new(Marks::load(&store().join("marks.txt"))), wants: Default::default(), glances: Default::default(), passed: Default::default(), hunts: Default::default(), made: Default::default(), tidied: Default::default(), busy: AtomicUsize::new(0), ask: Default::default(), ask_bell: Condvar::new(), slots: RwLock::new(slots), stirs: AtomicUsize::new(0), seen: AtomicUsize::new(0), colls: Default::default(), reads: AtomicBool::new(false), desks: Default::default(), desk_bell: Condvar::new(), watch_no: AtomicU64::new(0), stop: AtomicBool::new(false) });
+        let w = Arc::new(Work { jobs: Default::default(), bell: Default::default(), home_due: Mutex::new(false), home_bell: Condvar::new(), words: Default::default(), clear: Default::default(), marks: Mutex::new(Marks::load(&store().join("marks.txt"))), wants: Default::default(), glances: Default::default(), passed: Default::default(), hunts: Default::default(), under: AtomicUsize::new(0), made: Default::default(), tidied: Default::default(), busy: AtomicUsize::new(0), ask: Default::default(), ask_bell: Condvar::new(), slots: RwLock::new(slots), stirs: AtomicUsize::new(0), seen: AtomicUsize::new(0), colls: Default::default(), reads: AtomicBool::new(false), desks: Default::default(), desk_bell: Condvar::new(), watch_no: AtomicU64::new(0), stop: AtomicBool::new(false) });
         { let w = w.clone(); let _ = tide_core::store::FAILED.set(Box::new(move |_, e| w.all(|| News::Say(format!("The settings could not be saved: {}", shell::words(e)))))); }
         if live { named("sweeps", || tide_core::store::sweep(&store())); }
         for lane in [0, 0, 0, 1, 1, 1, 1] { let w = w.clone(); named(if lane == 0 { "lists" } else { "pictures" }, move || w.labour(lane)); }
@@ -289,7 +308,7 @@ impl Work {
             Job::List(Place::Coll(id), _) => self.coll(id).is_some_and(|c| c.from.iter().any(|s| far(&s.path))),
             // Counting a large folder takes a while, and so does looking at every picture, or into an archive.
             Job::Weigh(_) | Job::List(Place::Bin | Place::Agents | Place::Clear(_), _) => true, Job::Look(p, k, _) => far(p) || matches!(k, Kind::Archive | Kind::Pdf | Kind::Sheet), Job::Reach(t, _) => far(Path::new(t.strip_prefix("select:").unwrap_or(t))), _ => false };
-        if slow { let w = self.clone(); std::thread::spawn(move || { unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); } w.clone().doing(id, j); unsafe { windows::Win32::System::Ole::OleUninitialize() } }); return; }
+        if slow { let (w, on) = (self.clone(), Under::way(self)); std::thread::spawn(move || { let _on = on; unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); } w.clone().doing(id, j); unsafe { windows::Win32::System::Ole::OleUninitialize() } }); return; }
         if matches!(j, Job::Op(_) | Job::Open(_)) {
             let w = self.clone();
             let op = matches!(j, Job::Op(_)) as usize;
@@ -348,6 +367,10 @@ impl Work {
         while rx.recv_timeout(Duration::from_secs(3)).is_ok() {}
     }
     fn drives(&self) -> Vec<Arc<Slot>> { self.slots.look().clone() }
+    /// Whether everything that was asked is answered. Checks wait for it: how long that takes is up to the PC.
+    pub fn rests(&self) -> bool { self.jobs.iter().all(|q| q.hold().is_empty()) && self.ask.hold().is_empty() && self.under.load(SeqCst) == 0 }
+    /// Whether every list of names is in line with its drive.
+    pub fn caught_up(&self) -> bool { self.drives().iter().all(|s| !*s.lost.hold() && !s.scanning.load(SeqCst)) }
     /// (names known, still reading)
     pub fn status(&self) -> (usize, bool) {
         let mut n = 0;
@@ -365,7 +388,7 @@ impl Work {
     fn labour(self: Arc<Self>, lane: usize) {
         unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
         loop {
-            let (id, j) = { let mut q = self.jobs[lane].hold(); loop { if let Some(j) = q.pop_front() { break j; } q = self.bell[lane].wait(q).unwrap_or_else(PoisonError::into_inner); } };
+            let ((id, j), _on) = { let mut q = wait(&self.bell[lane], self.jobs[lane].hold(), |q| q.is_empty()); let Some(j) = q.pop_front() else { continue }; (j, Under::way(&self)) };
             // A file nobody foresaw must not take the worker with it: four of them, and there would be no pictures until a restart.
             let me = self.clone();
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.doing(id, j)));
@@ -428,14 +451,15 @@ impl Work {
     }
     fn searcher(self: Arc<Self>) {
         loop {
-            let (id, q) = { let mut a = self.ask.hold(); loop { if let Some(q) = a.pop_front() { break q; } a = self.ask_bell.wait(a).unwrap_or_else(PoisonError::into_inner); } };
+            let ((id, q), on) = { let mut a = wait(&self.ask_bell, self.ask.hold(), |a| a.is_empty()); let Some(q) = a.pop_front() else { continue }; (q, Under::way(&self)) };
             let whole = Ask { group: q.group, skip: self.wants.look().skip.clone(), ..Ask::parse(&q.q, midnight(), now()) };
             // What has to be looked for in the files themselves gets a thread of its own, or the next letter would wait for it.
             if whole.inside.is_some() {
                 let stop = Arc::new(AtomicBool::new(false));
-                if let Some(old) = self.hunts.hold().insert(id, stop.clone()) { old.store(true, SeqCst) }
+                self.hunts.hold().insert(q.no, (id, stop.clone()));
                 let w = self.clone();
-                named("hunt", move || w.hunt(id, q, whole, &stop));
+                let no = q.no;
+                named("hunt", move || { let _on = on; w.clone().hunt(id, q, whole, &stop); w.hunts.hold().remove(&no); });
                 continue;
             }
             let t = Instant::now();
@@ -480,7 +504,7 @@ impl Work {
             }
         }
         if let Some(s) = q.sort { dir::arrange(&mut items, s, false); items.truncate(2000); } else if most == 200 { items.truncate(200); }
-        Hits { q: q.q.clone(), items, ms: 0.0, more: false, said: heard(&whole), close }
+        Hits { no: q.no, q: q.q.clone(), items, ms: 0.0, more: false, said: heard(&whole), close }
     }
     /// The slow part: words inside files. What is found is shown at once.
     fn hunt(self: Arc<Self>, id: isize, q: Quest, whole: Ask, stop: &AtomicBool) {
@@ -488,10 +512,10 @@ impl Work {
         // While somebody still writes the word there is nothing to look for yet.
         for _ in 0..35 { std::thread::sleep(Duration::from_millis(10)); if stop.load(SeqCst) { return; } }
         let t = Instant::now();
-        let first = self.found(&Quest { q: q.q.clone(), within: q.within.clone(), group: q.group, sort: None }, &whole, Some(MOST));
+        let first = self.found(&Quest { q: q.q.clone(), within: q.within.clone(), sort: None, ..q }, &whole, Some(MOST));
         let mut got: Vec<Item> = vec![];
         let mut told = Instant::now();
-        let tell = |got: &[Item], more: bool| if !stop.load(SeqCst) { let mut v = got.to_vec(); if let Some(s) = q.sort { dir::arrange(&mut v, s, false); } self.tell(id, News::Hits(Hits { q: q.q.clone(), items: v, ms: t.elapsed().as_secs_f32() * 1000.0, more, said: first.said.clone(), close: first.close })); };
+        let tell = |got: &[Item], more: bool| if !stop.load(SeqCst) { let mut v = got.to_vec(); if let Some(s) = q.sort { dir::arrange(&mut v, s, false); } self.tell(id, News::Hits(Hits { no: q.no, q: q.q.clone(), items: v, ms: t.elapsed().as_secs_f32() * 1000.0, more, said: first.said.clone(), close: first.close })); };
         tell(&[], true);
         if let Some(words) = whole.inside.as_ref().filter(|w| !w.trim_matches(['"', ' ']).is_empty()) {
             let by: HashMap<PathBuf, &Item> = first.items.iter().filter(|i| !i.dir).map(|i| (i.path.clone(), i)).collect();
@@ -601,9 +625,9 @@ impl Work {
         // When the drive was read last or tried to be, and when the list was stored.
         let (mut read, mut saved) = (Instant::now(), Instant::now());
         loop {
+            s.scanning.store(true, SeqCst);
             let lost = std::mem::take(&mut *s.lost.hold());
             let round = Instant::now();
-            s.scanning.store(true, SeqCst);
             // Windows is asked what changed since the last time, also in the places that are not followed. Only when it can't
             // say, everything is read again: at once when nobody listened, or else twice a day.
             let mut new = false;
@@ -658,7 +682,7 @@ impl Work {
     fn downloads(&self) -> Vec<PathBuf> { colls::downloads(&self.colls.look()).map(|c| c.paths()).unwrap_or_default() }
     /// Everything in a collection. A folder that is away for now, on a stick for instance, is just empty.
     fn gather(&self, c: &Coll) -> Vec<Item> {
-        if !c.ask.is_empty() { let whole = Ask { group: c.only, skip: self.wants.look().skip.clone(), ..Ask::parse(&c.ask, midnight(), now()) }; return self.found(&Quest { q: c.ask.clone(), within: c.paths(), group: c.only, sort: Some(dir::Sort::Newest) }, &whole, None).items; }
+        if !c.ask.is_empty() { let whole = Ask { group: c.only, skip: self.wants.look().skip.clone(), ..Ask::parse(&c.ask, midnight(), now()) }; return self.found(&Quest { no: 0, q: c.ask.clone(), within: c.paths(), group: c.only, sort: Some(dir::Sort::Newest) }, &whole, None).items; }
         let mut all = Vec::new();
         let mut had = std::collections::HashSet::new();
         for (n, s) in c.from.iter().enumerate() {

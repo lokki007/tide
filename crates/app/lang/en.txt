@@ -867,7 +867,7 @@ Sunday
 Monday
 Tuesday
 Wednesday
-Everything is hidden here. The settings bring it back, under Design
+Everything is hidden here. The settings bring it back, under First screen
 All tidy
 Nothing yet today
 Ctrl+B gives a file a star

@@ -25,8 +25,8 @@ pub const DO: u32 = WM_APP + 3;
 pub enum Kind { Button, Switch(bool), Slider(f64, f64, f64), Row { on: bool, at: i32, of: i32 }, Words, Edit(String), List, Page(String) }
 #[derive(Clone, Debug)]
 pub struct Node { pub id: i32, /// See `Mine`.
-    pub mine: Mine, pub kind: Kind, pub name: String, pub key: String, pub r: Rect, pub act: Option<Act>, /// It is one of the files in the list.
-    pub inner: bool }
+    pub mine: Mine, pub kind: Kind, pub name: String, pub key: String, pub r: Rect, pub act: Option<Act>, /// The list it is a file of.
+    pub list: Option<i32> }
 #[derive(Default, Debug)]
 pub struct Snap { pub nodes: Vec<Node>, pub focus: Option<i32>, /// Said once when it changes: a message, a question, what a search found.
     pub news: Vec<String> }
@@ -50,22 +50,24 @@ impl Snap {
         let mut id = |k: String| { let n = had.entry(k.clone()).or_insert(0usize); *n += 1; number(&k, *n) };
         let from = a.hot_from.min(a.hot.len());
         let body = if from > 0 { a.hot[from..].iter().find(|h| matches!(h.act, Act::Panel(On::Body))).map(|h| h.r) } else { None };
-        let of = a.rows().len() as i32;
-        let mut covered: Vec<Rect> = vec![];
-        let mut list = None;
+                let mut covered: Vec<Rect> = vec![];
+        // Where the list of each side stands, the one in use first.
+        let mut lists = [None; 2];
         for h in &a.hot[from..] {
             if h.r.w <= 1.0 || h.r.h <= 1.0 || matches!(h.act, Act::Drag | Act::Take(_) | Act::Nothing | Act::Grip(_) | Act::Pan | Act::Peek(Peek::Text | Peek::Side) | Act::Panel(On::Shade | On::Body)) { continue; }
-            let key = match &h.act { Act::Slide(k, ..) => format!("slide {k}"), Act::Set(k, _) if h.role != Role::Button => format!("set {k} {}", h.name), Act::Item(i) => format!("file {}", a.rows().get(*i).map_or("".into(), |r| r.path.to_string_lossy())), x => format!("{x:?}") };
-            let mine = match &h.act { Act::Item(i) => a.rows().get(*i).map_or(String::new(), |r| r.path.to_string_lossy().into_owned()), _ => a.asked_of(h) };
-            let mut n = Node { id: id(key), mine, kind: Kind::Button, name: h.name.clone(), key: String::new(), r: h.r, act: Some(h.act.clone()), inner: false };
+            let key = match &h.act { Act::Slide(k, ..) => format!("slide {k}"), Act::Set(k, _) if h.role != Role::Button => format!("set {k} {}", h.name), Act::Item(_) => format!("file {}", a.mine(h)), x => format!("{x:?}") };
+            let mine = a.mine(h);
+            let mut n = Node { id: id(key), mine, kind: Kind::Button, name: h.name.clone(), key: String::new(), r: h.r, act: Some(h.act.clone()), list: None };
             match (&h.act, h.role) {
                 (Act::Item(i), _) => {
-                    let Some(it) = a.rows().get(*i) else { continue };
-                    if list.is_none() { list = Some(s.nodes.len()); s.nodes.push(Node { id: number("list", 0), mine: String::new(), kind: Kind::List, name: a.called(), key: String::new(), r: h.r, act: None, inner: false }); }
+                    let far = a.far(&h.r);
+                    let (rows, sel) = a.side(far);
+                    let Some(it) = rows.get(*i) else { continue };
+                    let list = *lists[far as usize].get_or_insert_with(|| { s.nodes.push(Node { id: number("list", far as usize), mine: String::new(), kind: Kind::List, name: if far { a.other.as_ref().map_or(String::new(), |o| a.known_as(&o.place)) } else { a.called() }, key: String::new(), r: h.r, act: None, list: None }); s.nodes.len() - 1 });
                     n.name = a.row_words(it);
-                    n.kind = Kind::Row { on: a.sel.contains(i), at: *i as i32 + 1, of };
-                    n.inner = true;
-                    if let Some(l) = list { let r = &mut s.nodes[l].r; let (x, y) = (r.x.min(h.r.x), r.y.min(h.r.y)); *r = rect(x, y, r.right().max(h.r.right()) - x, r.bottom().max(h.r.bottom()) - y); }
+                    n.kind = Kind::Row { on: sel.contains(i), at: *i as i32 + 1, of: rows.len() as i32 };
+                    n.list = Some(s.nodes[list].id);
+                    { let r = &mut s.nodes[list].r; let (x, y) = (r.x.min(h.r.x), r.y.min(h.r.y)); *r = rect(x, y, r.right().max(h.r.right()) - x, r.bottom().max(h.r.bottom()) - y); }
                 }
                 (Act::Slide(k, lo, hi, ..), _) => { let v = a.slider_at(k).unwrap_or(*lo as f64); n.kind = Kind::Slider(*lo as f64, *hi as f64, v); }
                 (_, Role::Switch(on)) => n.kind = Kind::Switch(on),
@@ -80,11 +82,11 @@ impl Snap {
             covered.push(h.r);
             s.nodes.push(n);
         }
-        if list.is_none() && from == 0 && a.setting.is_none() && a.look_at != Rect::default() { s.nodes.push(Node { id: number("list", 0), mine: String::new(), kind: Kind::List, name: a.called(), key: String::new(), r: a.area, act: None, inner: false }); }
+        if lists[0].is_none() && from == 0 && a.setting.is_none() && a.area.h > 1.0 { s.nodes.push(Node { id: number("list", 0), mine: String::new(), kind: Kind::List, name: a.called(), key: String::new(), r: a.area, act: None, list: None }); }
         if let Some(g) = &a.g { if let Some(w) = &*g.heard.borrow() {
             for (r, t) in &w.edits {
                 let name = a.field_name();
-                let mut n = Node { id: number("edit", 0), mine: String::new(), kind: Kind::Edit(t.clone()), name, key: String::new(), r: *r, act: None, inner: false };
+                let mut n = Node { id: number("edit", 0), mine: String::new(), kind: Kind::Edit(t.clone()), name, key: String::new(), r: *r, act: None, list: None };
                 if from > 0 && body.is_some_and(|b| !b.has(r.x + 2.0, r.y + r.h / 2.0)) { continue; }
                 // Only one field is written in at a time, and the button around it leads nowhere else.
                 s.nodes.retain(|x| x.id != n.id && !(x.act == Some(Act::Field) && x.r.has(r.x + 2.0, r.y + r.h / 2.0)));
@@ -96,13 +98,13 @@ impl Snap {
                 if a.wordy() && from == 0 && a.setting.is_none() && a.look_at.has(x, y) { continue; }
                 if t.trim().is_empty() || !t.chars().any(char::is_alphanumeric) || body.is_some_and(|b| !b.has(x, y)) || from > 0 && body.is_none() { continue; }
                 if covered.iter().any(|c| c.has(x, y)) || w.edits.iter().any(|e| e.0.has(x, y)) { continue; }
-                s.nodes.push(Node { id: id(format!("words {t}")), mine: String::new(), kind: Kind::Words, name: t.clone(), key: String::new(), r: *r, act: None, inner: false });
+                s.nodes.push(Node { id: id(format!("words {t}")), mine: String::new(), kind: Kind::Words, name: t.clone(), key: String::new(), r: *r, act: None, list: None });
             }
         } }
         if from == 0 && a.setting.is_none() && a.wordy() && a.look_at.w > 1.0 {
             let mut t = String::new();
             for p in &a.read.paras { if t.len() > 200_000 { break; } t += &p.text; t.push('\n'); }
-            s.nodes.push(Node { id: number("page", 0), mine: String::new(), kind: Kind::Page(t), name: tr("Preview").into_owned(), key: String::new(), r: a.look_at, act: None, inner: false });
+            s.nodes.push(Node { id: number("page", 0), mine: String::new(), kind: Kind::Page(t), name: tr("Preview").into_owned(), key: String::new(), r: a.look_at, act: None, list: None });
         }
         s.focus = s.on(a);
         if let Some(t) = &a.toast { s.news.push(tr(&t.0).into_owned()) }
@@ -128,16 +130,29 @@ impl Snap {
             None => {}
         }
         if let Some(i) = a.focused() { let h = &a.hot[i]; return self.nodes.iter().find(|n| n.r == h.r && n.act.as_ref() == Some(&h.act)).map(|n| n.id); }
-        if a.rename.is_some() || a.naming.is_some() || a.batch.is_some() || a.read.find.is_some() { return edit; }
+        if a.rename.is_some() || a.naming.is_some() || a.batch.is_some() || a.finding() { return edit; }
         // What a search found first is where Enter goes, but somebody who writes stays in the field.
         if a.field && a.setting.is_none() && !(a.hits.is_some() && a.meant) { return edit; }
-        if let (Some(c), None, false) = (a.cur, a.setting, a.unseen) { if let Some(i) = act(&|x| *x == Act::Item(c)) { return Some(i); } }
-        self.nodes.iter().find(|n| n.kind == Kind::List).map(|n| n.id)
+        if let (Some(c), None, false) = (a.cur, a.setting, a.unseen) { if let Some(n) = self.nodes.iter().find(|n| n.act == Some(Act::Item(c)) && n.list == Some(number("list", 0))) { return Some(n.id); } }
+        self.nodes.iter().find(|n| n.id == number("list", 0)).map(|n| n.id)
     }
 }
 impl App {
     /// The name of where it is. Folders and collections keep their own.
-    pub fn called(&self) -> String { let t = self.title(&self.place); if matches!(self.place, crate::work::Place::Dir(_) | crate::work::Place::Coll(_)) { t } else { tr(&t).into_owned() } }
+    pub fn called(&self) -> String { self.known_as(&self.place) }
+    fn known_as(&self, p: &crate::work::Place) -> String { let t = self.title(p); if matches!(p, crate::work::Place::Dir(_) | crate::work::Place::Coll(_)) { t } else { tr(&t).into_owned() } }
+    /// Whether something was drawn on the side that is not in use.
+    fn far(&self, r: &Rect) -> bool { self.other.as_ref().is_some_and(|o| o.area.has(r.x + r.w / 2.0, r.y + r.h / 2.0)) }
+    /// The files of one side, and which of them are chosen.
+    fn side(&self, far: bool) -> (&[tide_core::dir::Item], &std::collections::BTreeSet<usize>) {
+        match &self.other { Some(o) if far => (o.hits.as_ref().map_or_else(|| if o.place == crate::work::Place::Home { &self.flat[..] } else { &o.items[..] }, |h| &h[..]), &o.sel), _ => (self.rows(), &self.sel) }
+    }
+    /// See `Mine`. A line break before it stands for the other side.
+    fn mine(&self, h: &Hot) -> Mine {
+        let Act::Item(i) = h.act else { return self.asked_of(h) };
+        let far = self.far(&h.r);
+        self.side(far).0.get(i).map_or(String::new(), |r| format!("{}{}", if far { "\n" } else { "" }, r.path.to_string_lossy()))
+    }
     /// A file as it is read out: its name, what it is, how large and how old, and what was marked on it.
     pub fn row_words(&self, it: &tide_core::dir::Item) -> String {
         let mut v = vec![it.name.clone()];
@@ -151,14 +166,14 @@ impl App {
         }
         v.join(", ")
     }
-    fn slider_at(&self, k: &str) -> Option<f64> {
+    pub fn slider_at(&self, k: &str) -> Option<f64> {
         if k == "@seek" { return self.player().map(|p| { let s = p.state(); if s.long > 0.0 { s.at / s.long * 100_000.0 } else { 0.0 } }); }
         if k.starts_with('@') { return crate::set::own_at(&crate::prefs::Own::read(&self.prefs.own), k).map(f64::from); }
         self.prefs.get(k).parse().ok()
     }
     fn field_name(&self) -> String {
         match &self.panel { Some(Panel::Ask(q)) => return format!("{} {}", tr(&q.title), tr(&q.help)).trim().into(), Some(Panel::List(l)) => return tr(l.heading()).into_owned(), _ => {} }
-        tr(if self.rename.is_some() { "Rename" } else if self.naming.is_some() { "Another name" } else if self.setting.is_none() && self.read.find.is_some() { "Find in this file" } else { "Search, or go to a path" }).into_owned()
+        tr(if self.rename.is_some() { "Rename" } else if self.naming.is_some() { "Another name" } else if self.setting.is_none() && self.finding() { "Find in this file" } else { "Search, or go to a path" }).into_owned()
     }
     /// What can be clicked now: what a question or a list covers can't.
     fn top_most(&self) -> impl Iterator<Item = &Hot> { self.hot[self.hot_from.min(self.hot.len())..].iter() }
@@ -171,10 +186,11 @@ impl App {
         match &self.panel { Some(Panel::Ask(q)) => format!("{}\n{}\n{}", h.name, q.title, q.help), Some(Panel::List(l)) => format!("{}\n{}", h.name, l.heading()), Some(Panel::Sheet(_)) => format!("{}\n{}", h.name, self.panel_words()), Some(Panel::Menu(m)) => format!("{}\n{}", h.name, m.about), None => h.name.clone() }
     }
     /// Does what was asked for, as if it had been clicked.
-    pub fn wish(&mut self, w: Wish) -> After {
+    pub fn wish(&mut self, mut w: Wish) -> After {
+        if let Wish::Press(Act::Item(_), p) | Wish::Pick(_, p, _) | Wish::Go(Act::Item(_), p, ..) = &mut w { if let Some(q) = p.strip_prefix('\n').map(String::from) { *p = q; if self.panel.is_none() { self.flip() } } }
         match w {
             Wish::Press(Act::Item(i), p) => if self.same(&Act::Item(i), &p) { self.pick(i, false, false); return self.act(Act::Open, false, false) },
-            Wish::Press(x, n) => if self.same(&x, &n) { if let Some(h) = self.hot.iter().rev().find(|h| h.act == x) { self.mouse = (h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) } return self.act(x, false, false) },
+            Wish::Press(x, n) => if self.same(&x, &n) { if let Some(r) = self.hot.iter().rev().find(|h| h.act == x).map(|h| h.r) { self.mouse = (r.x + r.w / 2.0, r.y + r.h / 2.0); if self.far(&r) && self.panel.is_none() { self.flip() } } return self.act(x, false, false) },
             Wish::Pick(i, p, how) => if self.same(&Act::Item(i), &p) { match how { 0 => self.pick(i, false, false), _ => if (how == 1) != self.sel.contains(&i) { self.pick(i, true, false) } } },
             Wish::Slide(k, v) => if self.top_most().any(|h| matches!(h.act, Act::Slide(x, ..) if x == k)) { self.set(k, &format!("{v:.0}"), true) },
             Wish::Write(t) => { if self.panel.is_none() && self.rename.is_none() && self.naming.is_none() && self.batch.is_none() { self.seek(&t) } else { self.key(0x41, true, false, false); for c in t.chars().filter(|c| !c.is_control()) { self.char(c) } } }
@@ -253,15 +269,15 @@ impl IRawElementProviderFragment_Impl for Thing_Impl {
     fn Navigate(&self, d: NavigateDirection) -> Result<IRawElementProviderFragment> {
         let s = snap(self.hwnd);
         let to = |n: Option<&Node>| n.map(|n| Thing::new(self.hwnd, n.id)).ok_or_else(Error::empty);
-        if self.id == 0 { return match d { NavigateDirection_FirstChild => to(s.nodes.iter().find(|n| !n.inner)), NavigateDirection_LastChild => to(s.nodes.iter().rev().find(|n| !n.inner)), _ => none() }; }
+        if self.id == 0 { return match d { NavigateDirection_FirstChild => to(s.nodes.iter().find(|n| n.list.is_none())), NavigateDirection_LastChild => to(s.nodes.iter().rev().find(|n| n.list.is_none())), _ => none() }; }
         let i = s.nodes.iter().position(|n| n.id == self.id).ok_or_else(gone)?;
-        let inner = s.nodes[i].inner;
+        let (id, list) = (s.nodes[i].id, s.nodes[i].list);
         match d {
-            NavigateDirection_Parent => if inner { to(s.nodes.iter().find(|n| n.kind == Kind::List)) } else { Ok(Thing::new(self.hwnd, 0)) },
-            NavigateDirection_NextSibling => to(s.nodes[i + 1..].iter().find(|n| n.inner == inner)),
-            NavigateDirection_PreviousSibling => to(s.nodes[..i].iter().rev().find(|n| n.inner == inner)),
-            NavigateDirection_FirstChild if s.nodes[i].kind == Kind::List => to(s.nodes.iter().find(|n| n.inner)),
-            NavigateDirection_LastChild if s.nodes[i].kind == Kind::List => to(s.nodes.iter().rev().find(|n| n.inner)),
+            NavigateDirection_Parent => if list.is_some() { to(s.nodes.iter().find(|n| Some(n.id) == list)) } else { Ok(Thing::new(self.hwnd, 0)) },
+            NavigateDirection_NextSibling => to(s.nodes[i + 1..].iter().find(|n| n.list == list)),
+            NavigateDirection_PreviousSibling => to(s.nodes[..i].iter().rev().find(|n| n.list == list)),
+            NavigateDirection_FirstChild if s.nodes[i].kind == Kind::List => to(s.nodes.iter().find(|n| n.list == Some(id))),
+            NavigateDirection_LastChild if s.nodes[i].kind == Kind::List => to(s.nodes.iter().rev().find(|n| n.list == Some(id))),
             _ => none(),
         }
     }
@@ -314,12 +330,12 @@ impl ISelectionItemProvider_Impl for Thing_Impl {
     fn AddToSelection(&self) -> Result<()> { self.pick(1) }
     fn RemoveFromSelection(&self) -> Result<()> { self.pick(2) }
     fn IsSelected(&self) -> Result<BOOL> { Ok(matches!(self.kind()?, Kind::Row { on: true, .. }).into()) }
-    fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> { let s = snap(self.hwnd); s.nodes.iter().find(|n| n.kind == Kind::List).map(|n| Thing::new(self.hwnd, n.id)).ok_or_else(Error::empty)?.cast() }
+    fn SelectionContainer(&self) -> Result<IRawElementProviderSimple> { let (s, i) = self.node()?; let l = s.nodes[i].list; s.nodes.iter().find(|n| Some(n.id) == l).map(|n| Thing::new(self.hwnd, n.id)).ok_or_else(Error::empty)?.cast() }
 }
 impl ISelectionProvider_Impl for Thing_Impl {
     fn GetSelection(&self) -> Result<*mut SAFEARRAY> {
         let s = snap(self.hwnd);
-        let v: Vec<IUnknown> = s.nodes.iter().filter(|n| matches!(n.kind, Kind::Row { on: true, .. })).filter_map(|n| Thing::new(self.hwnd, n.id).cast().ok()).collect();
+        let v: Vec<IUnknown> = s.nodes.iter().filter(|n| n.list == Some(self.id) && matches!(n.kind, Kind::Row { on: true, .. })).filter_map(|n| Thing::new(self.hwnd, n.id).cast().ok()).collect();
         unsafe { let a = SafeArrayCreateVector(VT_UNKNOWN, 0, v.len() as u32); for (n, x) in v.iter().enumerate() { SafeArrayPutElement(a, &(n as i32), x.as_raw())?; } Ok(a) }
     }
     fn CanSelectMultiple(&self) -> Result<BOOL> { Ok(true.into()) }

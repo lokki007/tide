@@ -332,6 +332,8 @@ impl App {
     }
     pub fn player(&self) -> Option<&Player> { match &self.look { Some((_, Seen::Media(_, p))) => p.as_ref(), _ => None } }
     /// Whether words can be found, marked and copied in what is shown.
+    /// Whether what is typed goes to the find bar of the preview: it is in sight and the search bar was not asked for since.
+    pub fn finding(&self) -> bool { self.read.find.is_some() && !self.field && (self.peeking || self.big) && self.wordy() }
     pub fn wordy(&self) -> bool { matches!(&self.look, Some((_, Seen::Text(p))) if p.table.is_none() || self.prefs.plain) }
     pub fn play(&mut self) {
         let (hwnd, loud) = (self.hwnd, self.prefs.loud / 100.0);
@@ -347,7 +349,7 @@ impl App {
                 }
             }
         }
-        if let Some(e) = wrong { self.say(&e, false) }
+        if let Some(e) = wrong { self.say(&e) }
     }
     /// Quiet at once: the window goes away or something else is looked at.
     pub fn hush(&mut self) { if let Some(p) = self.player() { p.pause() } }
@@ -357,20 +359,20 @@ impl App {
             Peek::Cell(r, c) => self.read.cell = Some((r, c)),
             Peek::Row(i) => { if double { self.take_out(vec![i]) } else { self.read.picked = BTreeSet::from([i]) } }
             Peek::Dir(d) => { self.read.inner = d; self.read.rows = None; self.read.picked.clear(); self.read.y = Spring::default() }
-            Peek::Sheet(n) => if let Some((p, _)) = &self.look { let p = p.clone(); let q = p.clone(); self.work.later(move |_| tide_core::sheet::read(&p, n), move |a, r| match r { Ok(g) => { if a.look.as_ref().is_some_and(|l| l.0 == q) { a.look = Some((q, Seen::Text(Page { table: Some(g), ..Default::default() }))); a.read.key = Default::default(); a.read.cell = None; (a.read.y, a.read.x) = (Spring::default(), 0.0); } } Err(e) => a.say(&e, false) }) }
+            Peek::Sheet(n) => if let Some((p, _)) = &self.look { let p = p.clone(); let q = p.clone(); self.work.later(move |_| tide_core::sheet::read(&p, n), move |a, r| match r { Ok(g) => { if a.look.as_ref().is_some_and(|l| l.0 == q) { a.look = Some((q, Seen::Text(Page { table: Some(g), ..Default::default() }))); a.read.key = Default::default(); a.read.cell = None; (a.read.y, a.read.x) = (Spring::default(), 0.0); } } Err(e) => a.say(&e) }) }
         }
     }
     /// Single files out of an archive, put beside it.
     pub fn take_out(&mut self, v: Vec<usize>) {
         let Some((p, Seen::Pack(all))) = &self.look else { return };
-        if v.iter().any(|i| all.get(*i).is_some_and(|e| e.locked)) { return self.say("That is locked with a password. Open the archive with the program it was made with", false); }
+        if v.iter().any(|i| all.get(*i).is_some_and(|e| e.locked)) { return self.say("That is locked with a password. Open the archive with the program it was made with"); }
         let (p, Some(into)) = (p.clone(), p.parent().map(Path::to_path_buf)) else { return };
         let hwnd = self.hwnd;
         self.work.later(move |_| {
             let stop = AtomicBool::new(false);
             let flow = shell::going(hwnd, format!("Taking {} out", if v.len() == 1 { "a file".to_string() } else { format!("{} files", v.len()) }), true);
             pack::unpack(&p, &into, Some(&v), &|a, b| { flow.at(a, b); if flow.stopped() { stop.store(true, std::sync::atomic::Ordering::SeqCst) } }, &stop)
-        }, |a, r| match r { Ok(p) => a.work.push(Job::Op(shell::Op::Made(vec![p]))), Err(e) => a.say(&e, false) });
+        }, |a, r| match r { Ok(p) => a.work.push(Job::Op(shell::Op::Made(vec![p]))), Err(e) => a.say(&e) });
     }
     /// Turns the page, and stays within the book.
     /// What is shown of the file that is looked at, in words, for checks.
@@ -406,7 +408,7 @@ impl App {
     /// Keys that belong to the preview while it is in use. True when the key was one of them.
     pub fn read_key(&mut self, k: u16, ctrl: bool, shift: bool) -> bool {
         let some = self.read.span().is_some();
-        if let Some(e) = &mut self.read.find {
+        if let (true, Some(e)) = (self.finding(), &mut self.read.find) {
             match k {
                 0x1B => { self.read.find = None; self.read.found.clear(); self.read.asked.clear(); return true }
                 0x0D | 0x72 => { self.find_next(shift); return true }
@@ -421,7 +423,7 @@ impl App {
             (Some((_, Seen::Text(p))), 0x43) if ctrl && !shift => {
                 let t = match (&p.table, self.read.cell) { (Some(t), Some((r, c))) if !self.prefs.plain => t.rows.get(r).and_then(|r| r.get(c)).cloned(), _ => self.read.chosen() };
                 let Some(t) = t else { return false };
-                if shell::clip_text(Some(&t)).is_some() { self.say("Copied", false) } else { self.say("The clipboard is busy, try again", false) }
+                if shell::clip_text(Some(&t)).is_some() { self.say("Copied") } else { self.say("The clipboard is busy, try again") }
                 true
             }
             (Some((_, Seen::Text(p))), 0x25..=0x28) if p.table.is_some() && self.read.cell.is_some() && !ctrl => {
@@ -513,7 +515,6 @@ pub fn draw(a: &mut App, v: &mut V, area: Rect, it: &Item) {
     let Some((path, mut seen)) = a.look.take() else { return };
     if path != it.path { a.look = Some((path, seen)); return; }
     let g = v.g;
-    let near = a.near;
     g.clip(area, || match &mut seen {
         Seen::Picture(b) => zoomed(a, v, b, area),
         Seen::Moving(f, since) => {
@@ -541,7 +542,6 @@ pub fn draw(a: &mut App, v: &mut V, area: Rect, it: &Item) {
         Seen::Nothing => if let Some(b) = a.icon(it, 256, false) { g.picture(&b, rect(area.x, area.y + area.h * 0.2, area.w, (area.h * 0.5).min(150.0)), 0.0, true, false, 1.0); },
         Seen::Wait => {}
     });
-    let _ = near;
     a.look = Some((path, seen));
 }
 fn zoomed(a: &mut App, v: &mut V, b: &ID2D1Bitmap1, area: Rect) {
@@ -591,11 +591,9 @@ fn page(a: &mut App, v: &mut V, p: &Page, area: Rect) {
     let span = r.span();
     if r.rich.len() > 1500 && !set { r.rich.clear(); }
     let from = r.paras.partition_point(|p| p.y + p.h < s - 12.0);
-    let mut end = from;
     for i in from..r.paras.len() {
         let p = &r.paras[i];
         if p.y > s + area.h { break; }
-        end = i + 1;
         let (x, y) = (ox + p.x, oy + p.y);
         if p.rule { g.fill(rect(ox, y, area.w - 28.0, 1.0), 0.0, v.d.a(0.35)); continue; }
         if p.back { g.fill(rect(ox, y, area.w - 28.0, p.h + 0.6), 0.0, v.t.a(0.05)); }
@@ -609,7 +607,6 @@ fn page(a: &mut App, v: &mut V, p: &Page, area: Rect) {
         g.draw_rich(l, x, y + low, v.t.a(0.9));
         if v.pressed.is_none() { for (f, n, _) in &p.links { for m in l.marks(*f, *n) { let b = rect(x + m.x, y + m.y, m.w, m.h); if v.over(b) { v.hand = true; } } } }
     }
-    let _ = end;
     if r.room > 0.0 { let h = (area.h * area.h / (r.tall + 28.0)).max(28.0); g.fill(rect(area.right() - 6.0, area.y + (area.h - h) * s / r.room, 3.0, h), 1.5, v.d.a(0.45)); }
     if bar { finder(a, v, area) }
 }
@@ -700,7 +697,7 @@ fn packed(a: &mut App, v: &mut V, e: &[Entry], area: Rect) {
     let head = rect(area.x, area.y, area.w, 30.0);
     let up = !a.read.inner.is_empty();
     if up { let to = a.read.inner.rsplit_once('\\').map_or(String::new(), |x| x.0.into()); v.small(rect(head.x, head.y, 30.0, 30.0), "\u{E74A}", "Up", Act::Peek(Peek::Dir(to)), true); }
-    let t = if up { a.read.inner.clone() } else { tr(&format!("{} files, {} unpacked", crate::view::thousands(held.files), size_words(held.bytes))).into_owned() };
+    let t = if up { a.read.inner.clone() } else { tr(&if held.files == 1 { format!("1 file, {} unpacked", size_words(held.bytes)) } else { format!("{} files, {} unpacked", crate::view::thousands(held.files), size_words(held.bytes)) }).into_owned() };
     g.text(&t, Font::Small, rect(head.x + if up { 36.0 } else { 4.0 }, head.y, head.w - 40.0, 30.0), Side::Left, v.d);
     let body = rect(area.x, area.y + 34.0, area.w, area.h - 34.0);
     a.read.room = (rows.len() as f32 * 30.0 - body.h).max(0.0);
@@ -737,7 +734,7 @@ fn book(a: &mut App, v: &mut V, d: &Arc<Pdf>, area: Rect) {
         let (d, of) = (d.clone(), a.read_of.clone());
         a.work.later(move |_| d.draw(page, want), move |a, r| {
             if a.read_of != of { return; }
-            match r { Ok(p) => if let Some(b) = a.g.as_ref().and_then(|g| g.bitmap(&p).ok()) { a.read.leaf(page, want, b); }, Err(e) => a.say(&e, false) }
+            match r { Ok(p) => if let Some(b) = a.g.as_ref().and_then(|g| g.bitmap(&p).ok()) { a.read.leaf(page, want, b); }, Err(e) => a.say(&e) }
         });
     }
     let r = rect(area.x + area.w / 2.0 - w * near.1.clamp(0.0, 1.0), area.y + area.h / 2.0 - h * near.2.clamp(0.0, 1.0), w, h);
@@ -763,7 +760,7 @@ fn film(a: &mut App, v: &mut V, thumb: Option<&ID2D1Bitmap1>, p: Option<&Player>
         None => { if let Some(b) = a.icon(it, 256, false) { g.picture(&b, rect(area.x, area.y + area.h * 0.2, area.w, (area.h * 0.4).min(130.0)), 0.0, true, false, 1.0); } area }
     };
     if let Some(w) = &st.wrong { let b = strip(v, area, area.w.min(520.0)); v.put(w, Font::Small, b.pad(12.0, 0.0), Side::Mid, ON_DARK); return; }
-    let Some(p) = p else {
+    if p.is_none() {
         // It never begins by itself.
         let c = rect(at.x + at.w / 2.0 - 34.0, at.y + at.h / 2.0 - 34.0, 68.0, 68.0);
         g.fill(c, 34.0, Col(0x0a0c0d, if v.over(c) { 0.92 } else { 0.72 }));
@@ -793,7 +790,6 @@ fn film(a: &mut App, v: &mut V, thumb: Option<&ID2D1Bitmap1>, p: Option<&Player>
     g.text(&t, Font::Small, rect(bar.right() + 10.0, b.y, tw, b.h), Side::Right, ON_DARK);
     dark(v, rect(b.right() - vol - 38.0, b.y + 3.0, 32.0, 32.0), if a.prefs.loud < 1.0 { "\u{E74F}" } else { "\u{E767}" }, "Sound", Act::Cmd("mute"), true);
     if vol > 0.0 { slide(v, rect(b.right() - vol, b.y + 4.0, vol - 14.0, 30.0), a.prefs.loud / 100.0, "loud", 100.0); }
-    let _ = p;
 }
 
 #[cfg(test)]

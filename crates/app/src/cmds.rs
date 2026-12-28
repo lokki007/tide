@@ -2,7 +2,7 @@
 //! person's own keys all come from this one table.
 use crate::app::*;
 use crate::look::Seen;
-use crate::prefs::{Prefs, Sheet, View};
+use crate::prefs::{Prefs, View};
 use crate::set::Sec;
 use crate::shell::Op;
 use crate::work::{Job, Place};
@@ -79,14 +79,14 @@ impl App {
         self.picked()
     }
     pub fn in_bin(&self) -> bool { self.place == Place::Bin && self.hits.is_none() }
-    fn need(&mut self, v: Vec<dir::Item>, words: &str) -> Option<Vec<PathBuf>> { if v.is_empty() { self.say(words, false); None } else { Some(v.into_iter().map(|i| i.path).collect()) } }
+    fn need(&mut self, v: Vec<dir::Item>, words: &str) -> Option<Vec<PathBuf>> { if v.is_empty() { self.say(words); None } else { Some(v.into_iter().map(|i| i.path).collect()) } }
     pub fn run(&mut self, id: &str) -> After {
         const FIRST: &str = "Select something first";
         let paths = |v: Vec<dir::Item>| v.into_iter().map(|i| i.path).collect::<Vec<_>>();
         match id {
             "box" => self.command_box(),
             "bar" => self.address(),
-            "find" => if self.wordy() && (self.peeking || self.big) && self.setting.is_none() { if self.read.find.is_none() { self.read.find = Some(Edit::default()) } } else { if self.untouched() { self.query = Edit::default() } (self.setting, self.field, self.meant) = (None, true, false) },
+            "find" => if self.wordy() && (self.peeking || self.big) && self.setting.is_none() { self.field = false; if self.read.find.is_none() { self.read.find = Some(Edit::default()) } } else { if self.untouched() { self.query = Edit::default() } (self.setting, self.field, self.meant) = (None, true, false) },
             "inside" => { if self.untouched() { self.query = Edit::default() } self.setting = None; self.field = true; let q = self.query.text(); if !q.contains("inside:") { let t = if q.trim().is_empty() { "inside:".to_string() } else { format!("{} inside:", q.trim()) }; self.query = Edit::new(&t); } }
             "keep-search" => self.keep_search(),
             "asked" => self.old_searches(),
@@ -107,16 +107,16 @@ impl App {
             "close" => return After::Close,
             "reopen" => return After::Again,
             "landed" => self.go(Place::Landed, None), "projects" => self.go(Place::Projects, None), "starred" => self.go(Place::Starred, None), "bin" => self.go(Place::Bin, None),
-            "agents" => { if !self.prefs.makers { self.say("Switch on “Say which AI agent made a file” in the settings under Privacy first", false) } else { self.go(Place::Agents, None) } }
+            "agents" => { if !self.prefs.makers { self.say("Switch on “Say which AI agent made a file” in the settings under Privacy first") } else { self.go(Place::Agents, None) } }
             "large-old" => self.go(Place::Clear(3), None),
-            "rename" => if self.sel.len() > 1 { if !self.in_bin() { self.many() } } else if let Some(p) = self.sel.first().copied().or(self.cur).and_then(|c| self.rows().get(c)).map(|i| i.path.clone()).filter(|p| !unreal(p) && p.parent().is_some()) { if self.in_bin() { self.say("Put it back first", false) } else { self.start_rename(&p) } },
+            "rename" => if self.sel.len() > 1 { if !self.in_bin() { self.many() } } else if let Some(p) = self.sel.first().copied().or(self.cur).and_then(|c| self.rows().get(c)).map(|i| i.path.clone()).filter(|p| !unreal(p) && p.parent().is_some()) { if self.in_bin() { self.say("Put it back first") } else { self.start_rename(&p) } },
             "delete" => { let v = self.meant_ones(); if v.is_empty() {} else if self.in_bin() { self.for_good(v) } else { self.work.push(Job::Op(Op::Bin(v))) } }
             "open-with" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| !i.dir).collect(); if let Some(v) = self.need(v, "Select a file first") { return After::With(v[0].clone()) } }
             "props" => { let v = match self.chosen() { v if v.is_empty() => self.here().into_iter().collect(), v => v }; if !v.is_empty() && !self.in_bin() { return After::Props(v) } }
             "undo" => if self.query.s.is_empty() || self.offers().is_some() { self.undo_last(None) },
             "redo" => self.redo_last(),
             "done" => self.history(),
-            "copy" | "cut" => { if self.in_bin() { self.say("Put it back first", false); return After::None; } let v = if id == "cut" { self.meant_ones() } else { self.chosen() }; if !v.is_empty() { self.say(&format!("{} {}", if v.len() == 1 { v[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{} items", v.len()) }, if id == "copy" { "copied" } else { "ready to move" }), false); return After::Clip(v, id == "cut") } }
+            "copy" | "cut" => { if self.in_bin() { self.say("Put it back first"); return After::None; } let v = if id == "cut" { self.meant_ones() } else { self.chosen() }; if !v.is_empty() { self.say(&format!("{} {}", if v.len() == 1 { v[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{} items", v.len()) }, if id == "copy" { "copied" } else { "ready to move" })); return After::Clip(v, id == "cut") } }
             "paste" => return self.paste(),
             "new-folder" => return self.act(Act::NewFolder, false, false),
             "new-text" => return self.into(|a, d| { a.work.push(Job::Op(Op::Text(d))); After::None }),
@@ -130,18 +130,18 @@ impl App {
             "sort-downloads" => self.sort_down(),
             "empty-bin" => self.empty_bin(),
             "put-back" => if self.in_bin() { self.put_back() } else { self.go(Place::Bin, None) },
-            "star" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST, false) } else { let on = !v.iter().all(|p| self.mark(p).is_some_and(|m| m.star)); let n = v.len(); self.work.mark(move |m| for p in &v { m.star(p, on); }); self.say(&match (on, n) { (true, 1) => "Starred".to_string(), (true, n) => format!("{n} starred"), _ => "No star any more".into() }, false) } }
-            "tag" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST, false) } else { self.tags(v) } }
+            "star" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST) } else { let on = !v.iter().all(|p| self.mark(p).is_some_and(|m| m.star)); let n = v.len(); self.work.mark(move |m| for p in &v { m.star(p, on); }); self.say(&match (on, n) { (true, 1) => "Starred".to_string(), (true, n) => format!("{n} starred"), _ => "No star any more".into() }) } }
+            "tag" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST) } else { self.tags(v) } }
             "stash" => return self.act(Act::Stash, false, false),
             "copy-path" => return self.act(Act::CopyPath, false, false),
             "copy-linux" => { let v = match self.chosen() { v if v.is_empty() => self.here().into_iter().collect(), v => v }; let wsl = self.prefs.linux != "short"; let t: Vec<String> = v.iter().map(|p| tide_core::tree::linux(p, wsl)).collect(); if !t.is_empty() { self.clip(&t.join("\n"), if t.len() == 1 { "Path copied" } else { "Paths copied" }) } }
-            "copy-tree" => match self.target() { Some(d) => self.copy_tree(d), None => self.say("Open a folder first", false) },
+            "copy-tree" => match self.target() { Some(d) => self.copy_tree(d), None => self.say("Open a folder first") },
             "copy-words" => { let v: Vec<_> = self.picked().into_iter().filter(|i| !i.dir).collect(); if let Some(v) = self.need(v, "Select a file first") { self.copy_inside(v) } }
-            "copy-picture" => if let Some(p) = self.one_picture() { self.work.later(move |_| crate::pics_win::to_clipboard(&p), |a, r| match r { Ok(()) => a.say("The picture is copied", false), Err(e) => a.say(&e, false) }) },
-            "picture-words" => if let Some(p) = self.one_picture() { self.say("Reading", false); self.work.later(move |_| crate::pics_win::words_in(&p), |a, r| match r { Ok(t) if t.trim().is_empty() => a.say("There is no text in this picture", false), Ok(t) => a.clip(&t, "The text is copied"), Err(e) => a.say(&e, false) }) },
+            "copy-picture" => if let Some(p) = self.one_picture() { self.work.later(move |_| crate::pics_win::to_clipboard(&p), |a, r| match r { Ok(()) => a.say("The picture is copied"), Err(e) => a.say(&e) }) },
+            "picture-words" => if let Some(p) = self.one_picture() { self.say("Reading"); self.work.later(move |_| crate::pics_win::words_in(&p), |a, r| match r { Ok(t) if t.trim().is_empty() => a.say("There is no text in this picture"), Ok(t) => a.clip(&t, "The text is copied"), Err(e) => a.say(&e) }) },
             "turn-right" | "turn-left" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| i.kind == Kind::Picture).collect(); if let Some(v) = self.need(v, "Select a picture first") { for p in v { self.work.push(Job::Op(Op::Turn(p, id == "turn-right"))) } } }
             "convert" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| i.kind == Kind::Picture).collect(); if let Some(v) = self.need(v, "Select a picture first") { self.convert(v) } }
-            "play" => { if matches!(self.look, Some((_, Seen::Media(..)))) { self.play() } else { self.say("Select a film or a sound first", false) } }
+            "play" => { if matches!(self.look, Some((_, Seen::Media(..)))) { self.play() } else { self.say("Select a film or a sound first") } }
             "plain" => { let v = if self.prefs.plain { "no" } else { "yes" }; self.set("plain", v, true); self.read.key = Default::default() }
             "big" => return self.act(Act::Big, false, false),
             "grid" => return self.act(Act::Grid, false, false),
@@ -149,13 +149,13 @@ impl App {
             "reverse" => { let s = self.order(); return self.act(Act::Order(s), false, false) }
             "groups" => self.groups_menu(),
             "columns" => self.columns_menu(),
-            "hidden" => { let h = !self.prefs.hidden; self.set("hidden", if h { "yes" } else { "no" }, true); self.say(if h { "Showing hidden files" } else { "Hidden files are out of sight" }, false) }
+            "hidden" => { let h = !self.prefs.hidden; self.set("hidden", if h { "yes" } else { "no" }, true); self.say(if h { "Showing hidden files" } else { "Hidden files are out of sight" }) }
             "refresh" => { self.look_drives(); self.sums.clear(); self.reload_all() }
             "this-pc" => return After::Windows("shell:MyComputerFolder".into()), "network" => return After::Windows("shell:NetworkPlacesFolder".into()),
             "terminal" => return self.act(Act::Terminal, false, false),
             "editor" => if let Some(t) = crate::tools::editor() { return self.act(Act::OpenIn(t.name), false, false) },
             "t3" => if crate::tools::found().iter().any(|t| t.name == "T3 Code") { return self.act(Act::OpenIn("T3 Code"), false, false) },
-            "skip" => match self.target() { Some(d) => self.skip(d), None => self.say("Select a folder first", false) },
+            "skip" => match self.target() { Some(d) => self.skip(d), None => self.say("Select a folder first") },
             "settings" => self.setup(Some(self.setting.unwrap_or(Sec::Look))),
             "keys" => self.setup(Some(Sec::Keys)),
             "tour" => self.tour(),
@@ -166,13 +166,13 @@ impl App {
             "name-look" => self.name_look(),
             "drop-look" => self.drop_look(),
             "font" => self.font_menu(),
-            "pin" => match self.target() { Some(d) => self.pin(d), None => self.say("Select a folder first", false) },
+            "pin" => match self.target() { Some(d) => self.pin(d), None => self.say("Select a folder first") },
             _ => if let Some(n) = id.strip_prefix("view").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=8).contains(n)) { self.view_to(View::ALL[n - 1]) }
-                else if let Some(n) = id.strip_prefix("pin").and_then(|n| n.parse::<usize>().ok()) { if let Some(p) = self.pins_shown().get(n - 1).cloned() { self.go(Place::Dir(p), None) } else { self.say("No folder is pinned there", false) } },
+                else if let Some(n) = id.strip_prefix("pin").and_then(|n| n.parse::<usize>().ok()) { if let Some(p) = self.pins_shown().get(n - 1).cloned() { self.go(Place::Dir(p), None) } else { self.say("No folder is pinned there") } },
         }
         After::None
     }
-    fn one_picture(&mut self) -> Option<PathBuf> { let p = self.cur.and_then(|c| self.rows().get(c)).filter(|i| i.kind == Kind::Picture).map(|i| i.path.clone()); if p.is_none() { self.say("Select a picture first", false) } p }
+    fn one_picture(&mut self) -> Option<PathBuf> { let p = self.cur.and_then(|c| self.rows().get(c)).filter(|i| i.kind == Kind::Picture).map(|i| i.path.clone()); if p.is_none() { self.say("Select a picture first") } p }
     /// Another order. The one that is there already turns around.
     pub fn order_by(&mut self, s: Sort) {
         if self.hits.is_some() { let q = &mut self.hit_order; *q = if *q == Some(s) { None } else { Some(s) }; self.asks(); return; }
@@ -181,7 +181,6 @@ impl App {
         self.prefs.keep(&t, |k| if s == now { k.turn = !k.turn } else { k.sort = Some(s); k.turn = false });
         self.arrange();
         self.scroll.to = 0.0;
-        let _ = Sheet::Rows;
     }
 }
 /// A line of ours that is no file: a pile of things to clear out.

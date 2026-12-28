@@ -252,7 +252,7 @@ impl App {
     pub fn natively(&mut self) -> Option<After> { match &self.panel { Some(Panel::Menu(m)) if m.whole => { let r = After::Menu(m.v.clone(), m.back.clone()); self.panel = None; Some(r) } _ => None } }
 
     /// "Rename" in the menu of Windows.
-    pub fn rename_these(&mut self, v: &[PathBuf]) { if v.len() > 1 && v == self.chosen() { self.many() } else if v.len() == 1 && self.rows().iter().any(|r| r.path == v[0]) { self.start_rename(&v[0]) } else { self.say("Open the folder it is in to rename it", false) } }
+    pub fn rename_these(&mut self, v: &[PathBuf]) { if v.len() > 1 && v == self.chosen() { self.many() } else if v.len() == 1 && self.rows().iter().any(|r| r.path == v[0]) { self.start_rename(&v[0]) } else { self.say("Open the folder it is in to rename it") } }
     pub fn menu_do(&mut self, s: Spot) -> After {
         let Some(Panel::Menu(m)) = &mut self.panel else { return After::None };
         match m.entry(s).map(|e| e.does.clone()) {

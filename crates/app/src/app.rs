@@ -133,7 +133,7 @@ half! {
     place: Place, back: Vec<(Place, Option<PathBuf>)>, fwd: Vec<(Place, Option<PathBuf>)>, all: Vec<Item>, items: Rc<Vec<Item>>, seen_much: bool, hits: Option<Rc<Vec<Item>>>, took: f32, query: Edit, field: bool,
     meant: bool, rename: Option<(PathBuf, Edit)>, sel: BTreeSet<usize>, cur: Option<usize>, anchor: usize, problem: Option<String>, loading: Option<Instant>, gen: u64, want: Option<PathBuf>,
     fit: Vec<usize>, scroll: Spring, room: f32, per_row: usize, page: f32, reveal: bool, enter: Spring, mark: Option<(Spring, Spring)>, spots: Vec<Rect>, area: Rect, rows_at: Rect,
-    quest: u64, only: Option<PathBuf>, within: bool, group: Group, sorted: Option<(Sort, bool, bool, bool, By)>, unseen: bool, answered: String,
+    quest: u64, hunt: u64, only: Option<PathBuf>, within: bool, group: Group, sorted: Option<(Sort, bool, bool, bool, By)>, unseen: bool, answered: String,
     heads: Vec<(usize, String)>, shut_groups: HashSet<String>, hit_order: Option<Sort>, said: String, close: bool, more: bool,
 }
 pub struct App {
@@ -159,6 +159,8 @@ pub struct App {
     pub titled: Option<Place>,
     /// Which question about a path this side still waits for. Answers to older ones come too late.
     quest: u64,
+    /// Which search this side waits for.
+    hunt: u64,
     /// The one folder of a collection that is shown, when not all are.
     pub only: Option<PathBuf>,
     /// What a search is narrowed to: this folder, and one kind of thing.
@@ -342,7 +344,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, right: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
+            hunt: 0, swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, right: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
             query: Edit::default(), field: false, writing: None, slow: None, woke: Instant::now(), leap: (String::new(), Instant::now()), band_was: BTreeSet::new(), rows_at: Rect::default(), rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: vec![], open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -356,11 +358,11 @@ impl App {
         a.work.refresh_home();
         a.fetch_stash();
         if std::mem::take(&mut a.prefs.older) {
-            a.say("Some keys mean what they mean in Explorer now, such as Backspace, F6 and Ctrl+R", false);
+            a.say("Some keys mean what they mean in Explorer now, such as Backspace, F6 and Ctrl+R");
             a.offer = Some(("All keys".into(), Act::Cmd("keys")));
             a.prefs.save();
         }
-        if let Some(t) = crate::prefs::TROUBLE.get() { a.say(t, false); }
+        if let Some(t) = crate::prefs::TROUBLE.get() { a.say(t); }
         a
     }
     /// Another window beside this one, which starts with everything already fetched here.
@@ -434,6 +436,8 @@ impl App {
         Some(r)
     }
     /// Whether this point lies on the side not in use.
+    /// The pictures of the old graphics card are of no use any more.
+    pub fn no_icons(&mut self) { self.icons.clear(); self.weight = 0; }
     fn beyond(&self, x: f32, y: f32) -> bool { !self.picking && self.batch.is_none() && !matches!(self.hit(x, y), Some(Act::Grip(_))) && self.other.as_ref().is_some_and(|o| o.area.has(x, y)) }
     pub fn sheet(&self) -> Sheet {
         if self.hits.is_some() || matches!(self.place, Place::Home | Place::Bin) { return Sheet::Rows; }
@@ -479,7 +483,7 @@ impl App {
             View::Preview | View::List | View::Columns => {
                 // Back from a wall, a timeline or the board to rows.
                 if self.hits.is_none() && matches!(self.sheet(), Sheet::Wall | Sheet::Time | Sheet::Board) || v == View::List && self.sheet() == Sheet::Grid { let auto = v == View::Preview && self.place != Place::Projects; self.prefs.keep(&tag, |k| k.sheet = if auto { None } else { Some(Sheet::Rows) }); }
-                if v == View::Columns && !matches!(self.place, Place::Dir(_)) { self.say("Open a folder to see the way to it in columns", false); }
+                if v == View::Columns && !matches!(self.place, Place::Dir(_)) { self.say("Open a folder to see the way to it in columns"); }
             }
             View::Wall | View::Time => {
                 if self.hits.is_some() { let p = self.place.clone(); self.enter_place(p, None); }
@@ -560,7 +564,7 @@ impl App {
         let n = v.into_iter().filter(|p| p.is_dir()).map(|p| c.add(p)).filter(|x| *x).count();
         if n > 0 && c.name == "New collection" { if let Some(f) = first { c.name = f; } }
         let name = c.name.clone();
-        self.say(&match n { 0 => format!("Already in {name}"), 1 => format!("Added to {name}"), n => format!("{n} folders added to {name}") }, false);
+        self.say(&match n { 0 => format!("Already in {name}"), 1 => format!("Added to {name}"), n => format!("{n} folders added to {name}") });
         self.recollect();
     }
     pub fn coll_do(&mut self, d: CollDo) -> After {
@@ -583,7 +587,7 @@ impl App {
                 let c = self.prefs.colls.remove(i);
                 if self.place == Place::Coll(id) { self.enter_place(Place::Home, None); self.setting = Some(Sec::Colls); }
                 let no = self.can_undo(Done::Coll(i, c, None));
-                self.say(&format!("{n} is off the list. Its folders and files are untouched"), false);
+                self.say(&format!("{n} is off the list. Its folders and files are untouched"));
                 if let Some(t) = &mut self.toast { t.2 = Some(no); }
             },
             CollDo::Up(id) => if let Some(i) = at(self, &id).filter(|&i| i > 0) { self.prefs.colls.swap(i, i - 1) },
@@ -596,7 +600,7 @@ impl App {
                 let t = was.label(n);
                 self.prefs.colls[i].from.remove(n);
                 let no = self.can_undo(Done::Coll(i, was.clone(), Some(n)));
-                self.say(&format!("{t} is no longer part of {}", was.name), false);
+                self.say(&format!("{t} is no longer part of {}", was.name));
                 if let Some(t) = &mut self.toast { t.2 = Some(no); }
             },
             CollDo::Back => { for c in colls::found() { match self.prefs.colls.iter_mut().find(|x| x.id == c.id) { Some(x) => for s in c.from { x.add(s.path); }, None => self.prefs.colls.push(c) } } }
@@ -605,14 +609,14 @@ impl App {
         After::None
     }
     fn name_done(&mut self) { if let Some((id, e)) = self.naming.take() { let t = e.text().trim().to_string(); if let (false, Some(c)) = (t.is_empty(), self.prefs.colls.iter_mut().find(|c| c.id == id)) { c.name = t; self.prefs.save(); } } }
-    fn refused(&mut self, e: &str) { self.say(&format!("Windows did not allow that: {e}"), false) }
+    fn refused(&mut self, e: &str) { self.say(&format!("Windows did not allow that: {e}")) }
     /// Folders open here, or in Explorer again. It is only said when it is so.
     pub fn stand_in(&mut self, on: bool) {
         use crate::takeover::{give_back, take};
         let r = if on { crate::install::installed().and_then(|e| take(&e).map_err(|e| e.message())) } else { give_back().map_err(|e| e.message()) };
         match r {
-            Ok(()) if on => { self.set("stay", "yes", true); self.say("Every folder opens in Tide now. The same switch gives them back", false) }
-            Ok(()) => self.say("Folders open in Windows Explorer again", false),
+            Ok(()) if on => { self.set("stay", "yes", true); self.say("Every folder opens in Tide now. The same switch gives them back") }
+            Ok(()) => self.say("Folders open in Windows Explorer again"),
             Err(e) => self.refused(&e),
         }
         self.win = (crate::takeover::on(), crate::takeover::starts(), crate::install::is_in());
@@ -620,7 +624,7 @@ impl App {
     /// Into its own folder, the Start menu and the list of installed apps. The Tide that lies there goes on from here.
     pub fn settle_in(&mut self) {
         match crate::install::installed() {
-            Ok(to) => if std::process::Command::new(to).arg("--after").current_dir(crate::tools::system()).spawn().is_ok() { crate::leave() } else { self.say("Tide is in the Start menu now", false) },
+            Ok(to) => if std::process::Command::new(to).arg("--after").current_dir(crate::tools::system()).spawn().is_ok() { crate::leave() } else { self.say("Tide is in the Start menu now") },
             Err(e) => self.refused(&e),
         }
     }
@@ -629,21 +633,21 @@ impl App {
         match what {
             "reset-look" => self.reset(&["look", "accent", "glass", "round", "gap", "feel"]),
             "reset-sizes" => self.reset(&["zoom", "rows", "thumb", "print"]),
-            "widths" => { self.reset(&["side", "prev", "col", "split", "wsize", "wdate", "wkind"]); self.say("Everything has its usual width again", false) }
+            "widths" => { self.reset(&["side", "prev", "col", "split", "wsize", "wdate", "wkind"]); self.say("Everything has its usual width again") }
             "take" => self.stand_in(true),
             "give" => self.stand_in(false),
             "start-on" => match crate::install::installed().and_then(|e| takeover::start_with(&e).map_err(|e| e.message())) { Ok(()) => self.set("stay", "yes", true), Err(e) => self.refused(&e) },
             "start-off" => takeover::forget_start(),
-            "everything" => { takeover::forget_start(); self.set("stay", "no", false); self.set("hotkey", "off", true); match takeover::give_back() { Ok(()) => self.say("Windows is as it was before Tide", false), Err(e) => self.refused(&e.message()) } }
+            "everything" => { takeover::forget_start(); self.set("stay", "no", false); self.set("hotkey", "off", true); match takeover::give_back() { Ok(()) => self.say("Windows is as it was before Tide"), Err(e) => self.refused(&e.message()) } }
             "install" => self.settle_in(),
             // Windows' own list of installed apps does the same. It asks first, and stops this Tide by itself.
-            "remove" => if std::process::Command::new(crate::install::place()).arg("--uninstall").current_dir(tools::system()).spawn().is_err() { self.say("The program itself could not be removed. It can be deleted by hand", false) },
-            "forget-words" => { self.set("words", "no", true); self.say("Everything that was read is forgotten, and reading is off", false) }
-            "forget-recent" => { self.prefs.recent.clear(); self.prefs.asked.clear(); self.prefs.shown.clear(); self.prefs.second = None; self.prefs.kept.clear(); self.prefs.save(); self.say("Forgotten", false) }
+            "remove" => if std::process::Command::new(crate::install::place()).arg("--uninstall").current_dir(tools::system()).spawn().is_err() { self.say("The program itself could not be removed. It can be deleted by hand") },
+            "forget-words" => { self.set("words", "no", true); self.say("Everything that was read is forgotten, and reading is off") }
+            "forget-recent" => { self.prefs.recent.clear(); self.prefs.asked.clear(); self.prefs.shown.clear(); self.prefs.second = None; self.prefs.kept.clear(); self.prefs.save(); self.say("Forgotten") }
             "this-coll" => if let Place::Coll(id) = self.place.clone() { self.setting = None; self.setup(Some(Sec::Colls)); self.opened = Some(id) },
             "data" => self.go(Place::Dir(crate::work::store()), None),
             "hit-order" => { let from = Some((self.mouse.0 - 120.0, self.mouse.1 + 16.0)); self.list("hit-order", "In which order", "", from, |a, _| [(None, "What fits best"), (Some(Sort::Newest), "Newest first"), (Some(Sort::Largest), "Largest first"), (Some(Sort::Name), "By name")].into_iter().map(|(s, t)| { let mut l = panel::Line::new("", t, move |a| { a.hit_order = s; a.asks(); After::None }); l.on = Some(a.hit_order == s); l }).collect()) }
-            "reset-keys" => { self.prefs.binds.clear(); self.prefs.save(); self.say("Every key is as it came", false) }
+            "reset-keys" => { self.prefs.binds.clear(); self.prefs.save(); self.say("Every key is as it came") }
             "reset-blocks" => self.reset(&["blocks", "parts", "folded"]),
             "tour" => self.tour(),
             w => tools::page(w),
@@ -749,7 +753,7 @@ impl App {
     pub fn into(&mut self, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> After { let v = self.sources(); self.which(v, go) }
     fn which(&mut self, mut v: Vec<PathBuf>, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> After {
         match v.len() {
-            0 => { self.say("Open a folder first", false); After::None }
+            0 => { self.say("Open a folder first"); After::None }
             1 => go(self, v.remove(0)),
             _ => {
                 let go = std::rc::Rc::new(go);
@@ -843,7 +847,7 @@ impl App {
         let mut any = false;
         while let Ok(n) = self.rx.try_recv() {
             any = true;
-            let theirs = self.other.as_ref().is_some_and(|o| match &n { News::List(p, gen, _) => *gen == o.gen && p == &o.place, News::Hits(h) => h.q != self.query.text() && h.q == o.query.text(), News::Located(.., n) | News::Go(.., n) => *n != self.quest && *n == o.quest, _ => false });
+            let theirs = self.other.as_ref().is_some_and(|o| match &n { News::List(p, gen, _) => *gen == o.gen && p == &o.place, News::Hits(h) => h.no == o.hunt, News::Located(.., n) | News::Go(.., n) => *n != self.quest && *n == o.quest, _ => false });
             if theirs { self.over_there(|a| a.one(n)); } else { self.one(n); }
         }
         any
@@ -868,14 +872,14 @@ impl App {
                 News::Moved(v) => { self.went(&v); self.over_there(|a| a.went(&v)); }
                 News::Colls => { self.follow(); self.flatten(); if matches!(self.place, Place::Coll(_)) { self.reload() } self.over_there(|a| if matches!(a.place, Place::Coll(_)) { a.reload() }); }
                 News::Tile(i, v) => { self.tidied |= i == 1; self.tiles[i] = v; self.flatten(); self.see(); }
-                News::Icon(k, p) => { self.weight += p.as_ref().map_or(0, |p| p.data.len()); let b = p.and_then(|p| self.g.as_ref()?.bitmap(&p).ok()); self.asked.remove(&k); if self.icons.len() > 4000 || self.weight > 400 << 20 { self.icons.clear(); self.weight = 0; } self.icons.insert(k, b); }
+                News::Icon(k, p) => { self.weight += p.as_ref().map_or(0, |p| p.data.len()); let b = p.and_then(|p| self.g.as_ref()?.bitmap(&p).ok()); self.asked.remove(&k); if self.icons.len() > 4000 || self.weight > 400 << 20 { self.no_icons(); } self.icons.insert(k, b); }
                 News::Skipped(k) => { self.asked.remove(&k); }
                 News::Look(p, l) => if self.look.as_ref().is_some_and(|x| x.0 == p) {
                     // The larger one could not be had: the first is better than nothing.
                     if matches!((&l, &self.look), (Look::Nothing | Look::Sorry(..), Some((_, Seen::Picture(_))))) { return; }
                     self.looked(p, l);
                 },
-                News::Hits(h) => if h.q == self.query.text() {
+                News::Hits(h) => if h.no == self.hunt {
                     // More of the same search: what a person has chosen meanwhile stays chosen.
                     let keep = if self.meant && self.answered == h.q && self.hits.is_some() { self.chosen() } else { vec![] };
                     (self.took, self.answered, self.said, self.close, self.more) = (h.ms, h.q, h.said, h.close, h.more);
@@ -891,22 +895,22 @@ impl App {
                 News::Located(f, q, dir, n) => if n == self.quest && (q == self.query.text() || self.query.s.is_empty()) {
                     match f {
                         paths::Found::Here(p) => self.arrive(p, dir),
-                        paths::Found::Moved(p) => { self.say(&format!("That has moved. Found it in {}", p.parent().unwrap_or(&p).display()), false); self.arrive(p, dir) }
-                        paths::Found::Gone => { self.say("Not found on any drive", false); let last = q.trim_matches(['"', '\\', '/', ' ']).rsplit(['\\', '/']).next().unwrap_or("").to_string(); self.query = Edit::new(&last); self.field = true; self.asks(); }
+                        paths::Found::Moved(p) => { self.say(&format!("That has moved. Found it in {}", p.parent().unwrap_or(&p).display())); self.arrive(p, dir) }
+                        paths::Found::Gone => { self.say("Not found on any drive"); let last = q.trim_matches(['"', '\\', '/', ' ']).rsplit(['\\', '/']).next().unwrap_or("").to_string(); self.query = Edit::new(&last); self.field = true; self.asks(); }
                     }
                 },
                 News::Did(r, back) => self.did(r, back),
                 // A window out of sight reads its folder again when it is shown.
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
                 News::Kept(d) => self.unspoilt(d),
-                News::Say(t) => self.say(&t, false),
+                News::Say(t) => self.say(&t),
                 // Something that is drawn turned out to be there, or gone.
                 News::Glance => self.relist(true),
                 News::Go(.., n) if n != self.quest => {}
                 News::Go(f, point, dir, _) => {
                     let first = std::mem::take(&mut self.arriving);
                     match f {
-                        paths::Found::Gone => { if first { self.go(Place::Home, None); } self.say("Not found on any drive", false) }
+                        paths::Found::Gone => { if first { self.go(Place::Home, None); } self.say("Not found on any drive") }
                         paths::Found::Here(p) | paths::Found::Moved(p) => match p.parent().map(Path::to_path_buf) { Some(d) if point => self.go(Place::Dir(d), Some(p)), _ => self.arrive(p, dir) },
                     }
                     // The name it carried meanwhile was never really visited.
@@ -924,7 +928,7 @@ impl App {
                 self.redo.borrow_mut().push(d.clone());
                 if let Some(p) = d.shows() { self.want = Some(p) }
                 self.rejoin(&d.went());
-                if !words.is_empty() { self.say(&words, false); }
+                if !words.is_empty() { self.say(&words); }
                 self.next_undo();
             }
             Ok((d, words)) => {
@@ -944,10 +948,10 @@ impl App {
                 if let Some(o) = &mut self.other { o.want = self.want.clone(); }
                 let can = can && !matches!(d, Some(Done::Fixed(_)));
                 let no = d.map(|d| self.can_undo(d)).filter(|_| can);
-                if !words.is_empty() { self.say(&words, false); if let Some(t) = &mut self.toast { t.2 = no; } }
+                if !words.is_empty() { self.say(&words); if let Some(t) = &mut self.toast { t.2 = no; } }
                 if back { self.next_undo(); }
             }
-            Err(e) => { if back { self.wait_on(); } if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e, false) } }
+            Err(e) => { if back { self.wait_on(); } if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e) } }
         }
         NUDGE.set(true);
         self.reload_all();
@@ -993,7 +997,7 @@ impl App {
     fn arrive(&mut self, p: PathBuf, dir: bool) {
         if dir { self.go(Place::Dir(p), None) } else if let Some(d) = p.parent().map(Path::to_path_buf) { self.go(Place::Dir(d), Some(p)); }
     }
-    pub fn say(&mut self, t: &str, _: bool) { self.toast = Some((t.to_string(), Instant::now(), None)); self.offer = None; }
+    pub fn say(&mut self, t: &str) { self.toast = Some((t.to_string(), Instant::now(), None)); self.offer = None; }
     /// Remembers what was done, and gives back the number it goes by.
     pub fn can_undo(&self, d: Done) -> u64 {
         thread_local! { static NO: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
@@ -1057,16 +1061,16 @@ impl App {
         if q.trim().is_empty() {
             // The next search begins with everything again.
             (self.within, self.group, self.hit_order) = (false, Group::All, None);
-            self.work.quiet();
+            self.work.quiet(std::mem::take(&mut self.hunt));
             self.hits = None; self.sel.clear(); self.cur = None; self.see(); return; }
         // What was chosen among the answers to other words is not chosen among these.
         if q != self.answered { self.meant = false; }
         self.scroll = Spring::default();
-        if paths::read(&q).is_none() { let d = match &self.place { Place::Dir(d) if self.within => vec![d.clone()], Place::Coll(id) if self.within => self.prefs.coll(id).map(|c| c.paths()).unwrap_or_default(), _ => vec![] }; self.work.search(Quest { q, within: d, group: self.group, sort: self.hit_order }); }
+        if paths::read(&q).is_none() { let d = match &self.place { Place::Dir(d) if self.within => vec![d.clone()], Place::Coll(id) if self.within => self.prefs.coll(id).map(|c| c.paths()).unwrap_or_default(), _ => vec![] }; self.hunt = self.work.search(self.hunt, Quest { no: 0, q, within: d, group: self.group, sort: self.hit_order }); } else { self.work.quiet(std::mem::take(&mut self.hunt)); }
     }
     pub fn open_at(&mut self, i: usize) {
         let Some(it) = self.rows().get(i).cloned() else { return };
-        if self.in_bin() { return self.say("Put it back first, then it opens", false); }
+        if self.in_bin() { return self.say("Put it back first, then it opens"); }
         if self.hits.is_some() { let q = self.query.text(); self.prefs.searched(&q); }
         if self.hits.is_none() && self.place == Place::Projects && self.sheet() != Sheet::Board && it.note.contains("cop") { self.go(Place::Copies(it.path), None); return; }
         if let Some(n) = it.path.to_str().and_then(|p| p.strip_prefix("tide:clear/")).and_then(|n| n.parse().ok()) { self.go(Place::Clear(n), None); return; }
@@ -1110,15 +1114,15 @@ impl App {
         let low = l.to_lowercase();
         if low.starts_with("https://") || low.starts_with("http://") {
             let l = l.to_string();
-            self.ask("Open this page in the browser?", &l.clone(), None, "Open", move |a, _| { if !shell::page(&l) { a.say("That address could not be opened", false) } After::None });
+            self.ask("Open this page in the browser?", &l.clone(), None, "Open", move |a, _| { if !shell::page(&l) { a.say("That address could not be opened") } After::None });
         } else if let (false, Some((p, _))) = (l.contains(':') || l.starts_with(['\\', '/', '#']), &self.look) {
             // To a file beside it.
             let t = l.split(['#', '?']).next().unwrap_or("").replace("%20", " ").replace('/', "\\");
             // A document may come from anybody. Where a link of it goes is looked at from the drive down before anything is asked
             // for there, so that it can't send this PC to another computer.
             let to = p.parent().and_then(|d| dir::within(d, Path::new(&t)).filter(|_| !t.contains("..")).or_else(|| std::path::absolute(d.join(&t)).ok().filter(|t| !dir::strays(t) && !dir::leads_out(t))));
-            match to.filter(|t| dir::here(t)) { Some(t) => self.reach(t), None => self.say("There is no such file beside this one", false) }
-        } else { self.say("Only links to web pages and to files beside this one are followed", false) }
+            match to.filter(|t| dir::here(t)) { Some(t) => self.reach(t), None => self.say("There is no such file beside this one") }
+        } else { self.say("Only links to web pages and to files beside this one are followed") }
     }
     /// The pinned folders in the order they stand in the side bar: first those without a heading.
     pub fn pins_shown(&self) -> Vec<PathBuf> { self.prefs.pins.clone() }
@@ -1144,7 +1148,7 @@ impl App {
     pub fn submit(&mut self, t: &str) {
         match paths::read(t) {
             // Only asking for a place on another computer already tells that computer who is asking.
-            Some(p) if p.to_string_lossy().starts_with(r"\\") => { self.query = Edit::new(t.lines().next().unwrap_or("").trim()); self.field = true; self.say("That is on another computer. Press Enter to go there", false) }
+            Some(p) if p.to_string_lossy().starts_with(r"\\") => { self.query = Edit::new(t.lines().next().unwrap_or("").trim()); self.field = true; self.say("That is on another computer. Press Enter to go there") }
             Some(p) => self.ask_where(self.query.text(), t, p), None => { self.query = Edit::new(t.lines().next().unwrap_or("")); self.field = true; self.asks() } }
     }
     /// Takes back the last thing, or the very one a message offered.
@@ -1152,7 +1156,7 @@ impl App {
         // Several are being taken back one after another; a new one must not come in between.
         if !self.queue.is_empty() { return; }
         let d = { let mut u = self.undo.borrow_mut(); match which { Some(n) => u.iter().position(|x| x.0 == n).map(|i| u.remove(i)), None => u.pop() } };
-        match d { Some((_, d @ Done::Coll(..))) => self.uncoll(d), Some((_, d)) => { self.toast = None; self.work.push(Job::Op(Op::Undo(d))) } None => self.say("Nothing to undo here", false) }
+        match d { Some((_, d @ Done::Coll(..))) => self.uncoll(d), Some((_, d)) => { self.toast = None; self.work.push(Job::Op(Op::Undo(d))) } None => self.say("Nothing to undo here") }
     }
     /// Brings back a collection, or the folder that was taken out of it.
     pub fn uncoll(&mut self, d: Done) {
@@ -1165,29 +1169,29 @@ impl App {
             (Some(x), Some(n)) => { if let Some(s) = c.from.get(n).filter(|s| !x.from.iter().any(|y| y.path == s.path)) { x.from.insert(n.min(x.from.len()), s.clone()) } format!("{name} has its folder back") }
             (None, None) => { self.prefs.colls.insert(i.min(self.prefs.colls.len()), c); format!("{name} is back") }
             (Some(_), None) => format!("{name} is back"),
-            (None, Some(_)) => return self.say("This collection is not there any more", false),
+            (None, Some(_)) => return self.say("This collection is not there any more"),
         };
         self.redo.borrow_mut().push(d);
         self.recollect();
-        self.say(&words, false);
+        self.say(&words);
     }
     /// Copies or moves to the folder on the other side.
     pub fn send(&mut self, v: Vec<PathBuf>, cut: bool) {
         if v.is_empty() { return; }
-        if self.in_bin() { return self.say("Put it back first", false); }
+        if self.in_bin() { return self.say("Put it back first"); }
         let to = self.over_there(|a| a.sources()).unwrap_or_default();
-        if to.is_empty() { return self.say(if self.other.is_some() { "Open a folder on the other side first" } else { "Show two folders side by side first" }, false); }
+        if to.is_empty() { return self.say(if self.other.is_some() { "Open a folder on the other side first" } else { "Show two folders side by side first" }); }
         self.which(to, move |a, d| { a.work.push(Job::Op(Op::Put(v.clone(), d, cut))); After::None });
     }
 
     pub fn copy_paths(&mut self, v: &[PathBuf]) {
         if v.is_empty() { return; }
         let t = v.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>().join("\r\n");
-        if shell::clip_text(Some(&t)).is_some() { self.say(if v.len() == 1 { "Path copied" } else { "Paths copied" }, false) } else { self.say("The clipboard is busy, try again", false) }
+        if shell::clip_text(Some(&t)).is_some() { self.say(if v.len() == 1 { "Path copied" } else { "Paths copied" }) } else { self.say("The clipboard is busy, try again") }
     }
     pub fn open_in(&mut self, what: &str, p: &Path) {
         let ok = crate::tools::open(what, p);
-        self.say(&if ok { format!("Opening in {what}") } else { format!("Could not start {what}") }, false);
+        self.say(&if ok { format!("Opening in {what}") } else { format!("Could not start {what}") });
     }
     /// New names for everything selected, on one sheet.
     pub fn many(&mut self) {
@@ -1228,7 +1232,7 @@ impl App {
         let n = rename::tidy(name);
         let to = p.with_file_name(n);
         let no = rename::wrong(n).or_else(|| (!colls::same(&to, p) && self.rows().iter().any(|r| colls::same(&r.path, &to))).then(|| "Something with that name is already there".into()));
-        if let Some(w) = &no { self.say(w, false) }
+        if let Some(w) = &no { self.say(w) }
         no.is_none()
     }
     /// Something Windows did without telling: undo must not reach past it.
@@ -1302,7 +1306,7 @@ impl App {
                 self.copy_paths(&v);
             }
             Act::Terminal => if let Some(d) = self.target() { self.shell_at(&d) },
-            Act::Stash => { let v = self.chosen(); if self.in_bin() { self.say("Put it back first", false) } else if !v.is_empty() { self.stash_add(v) } }
+            Act::Stash => { let v = self.chosen(); if self.in_bin() { self.say("Put it back first") } else if !v.is_empty() { self.stash_add(v) } }
             Act::StashItem(i) => { let p = self.stash.borrow().get(i).cloned(); if let Some(p) = p { self.reach(p) } }
             Act::StashClear => { self.stash.borrow_mut().clear(); self.keep_stash() }
             Act::Big => self.big = !self.big && self.cur.is_some(),
@@ -1332,7 +1336,7 @@ impl App {
 
     /// Gives a command another key. One that another command has already is asked about first.
     pub fn bind(&mut self, id: &'static str, key: String) {
-        if cmds::taken(&key) { return self.say(&format!("{key} is needed for writing or by Windows. Choose another one"), false); }
+        if cmds::taken(&key) { return self.say(&format!("{key} is needed for writing or by Windows. Choose another one")); }
         let put = move |a: &mut App, key: &str, from: Option<&'static str>| {
             if let Some(o) = from { a.prefs.binds.retain(|b| b.0 != o); a.prefs.binds.push((o.into(), String::new())); }
             a.prefs.binds.retain(|b| b.0 != id);
@@ -1417,11 +1421,11 @@ impl App {
     }
     pub fn count_words(&self) -> String {
         let (n, busy) = self.work.status();
-        let num = |n: usize| if n >= 1_000_000 { format!("{:.1} million", n as f32 / 1e6) } else { format!("{}", n) };
-        if busy && n == 0 { let s = self.work.seen.load(std::sync::atomic::Ordering::Relaxed); if s > 0 { format!("Reading your drives, {} files so far", num(s)) } else { "Getting ready".into() } } else { format!("{} files{}", num(n), if busy { ", still reading" } else { "" }) }
+        let num = |n: usize| if n >= 1_000_000 { format!("{:.1} million", n as f32 / 1e6).replacen('.', &crate::lang::marks().0.to_string(), 1) } else { crate::view::thousands(n as u64) };
+        if busy && n == 0 { let s = self.work.seen.load(std::sync::atomic::Ordering::Relaxed); if s > 0 { format!("Reading your drives, {} files so far", num(s)) } else { "Getting ready".into() } } else if n == 1 && !busy { "1 file".into() } else { format!("{} files{}", num(n), if busy { ", still reading" } else { "" }) }
     }
     pub fn ago(&self, t: u32) -> String { if t == 0 { String::new() } else if self.prefs.dates == "date" { crate::view::day_words(t) } else { tr(&dir::age_words(t, now())).into_owned() } }
-    fn shell_at(&mut self, d: &Path) { if !crate::tools::terminal(d) { self.say("Could not open a terminal here", false) } }
+    fn shell_at(&mut self, d: &Path) { if !crate::tools::terminal(d) { self.say("Could not open a terminal here") } }
 }
 /// The name a place is remembered under.
 fn tag(p: &Place) -> String {

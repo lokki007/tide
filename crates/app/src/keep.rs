@@ -93,8 +93,8 @@ pub fn plain(n: &str) -> String { n.chars().filter(|c| !c.is_control() && *c != 
 impl App {
     /// Settings from a file: what would change is shown first.
     pub fn take_settings(&mut self, t: &str) {
-        let (p, v) = match compare(&self.prefs, t) { Ok(x) => x, Err(e) => return self.say(&e, false) };
-        if v.is_empty() { return self.say("Everything in this file is set like that already", false); }
+        let (p, v) = match compare(&self.prefs, t) { Ok(x) => x, Err(e) => return self.say(&e) };
+        if v.is_empty() { return self.say("Everything in this file is set like that already"); }
         self.plan("Take these settings?", "This is what changes. Your files stay as they are.", v, "Take them", move |a| {
             let mut p = p.clone();
             p.older = false;
@@ -113,12 +113,12 @@ impl App {
             a.wants();
             a.paint(false);
             a.reload_all();
-            a.say("The settings are taken over", false);
+            a.say("The settings are taken over");
             After::None
         });
     }
     pub fn take_look(&mut self, t: &str) {
-        match look_from(t) { Some((n, own)) => { self.keep_look(&n, &own); self.prefs.o.look = "own".into(); self.set("own", &own, true); self.say("This is your look now", false) } None => self.say("This file holds no look for Tide", false) }
+        match look_from(t) { Some((n, own)) => { self.keep_look(&n, &own); self.prefs.o.look = "own".into(); self.set("own", &own, true); self.say("This is your look now") } None => self.say("This file holds no look for Tide") }
     }
     /// Keeps a look under a name. The same name again replaces it.
     pub fn keep_look(&mut self, name: &str, own: &str) {
@@ -129,7 +129,7 @@ impl App {
     }
     pub fn name_look(&mut self) {
         let old = self.look_name().unwrap_or_default();
-        self.ask("Keep this look", "Under which name?", Some(&old), "Keep", |a, t| { let own = Own::read(&a.prefs.own).word(); if plain(t).is_empty() { return After::None; } a.keep_look(t, &own); a.say("Kept", false); After::None });
+        self.ask("Keep this look", "Under which name?", Some(&old), "Keep", |a, t| { let own = Own::read(&a.prefs.own).word(); if plain(t).is_empty() { return After::None; } a.keep_look(t, &own); a.say("Kept"); After::None });
     }
     /// The name the look in use was kept under.
     pub fn look_name(&self) -> Option<String> { let w = Own::read(&self.prefs.own).word(); self.prefs.looks.iter().find(|l| l.1 == w).map(|l| l.0.clone()) }

@@ -14,7 +14,7 @@ pub enum Sec { Look, Sizes, Home, Files, Search, Colls, Windows, Privacy, Keys, 
 impl Sec {
     pub const ALL: [Sec; 10] = [Sec::Look, Sec::Sizes, Sec::Home, Sec::Files, Sec::Search, Sec::Colls, Sec::Windows, Sec::Privacy, Sec::Keys, Sec::About];
     fn name(self) -> &'static str { ["Look", "Sizes", "First screen", "Files", "Search", "Collections", "Windows", "Privacy", "Shortcuts", "About"][self as usize] }
-    fn glyph(self) -> &'static str { ["\u{E790}", "\u{E740}", "\u{E80F}", "\u{E8FD}", "\u{E721}", "\u{E8F1}", "\u{E8AB}", "\u{E7C4}", "\u{E72E}", "\u{E765}", "\u{E946}"][self as usize] }
+    fn glyph(self) -> &'static str { ["\u{E790}", "\u{E740}", "\u{E80F}", "\u{E8FD}", "\u{E721}", "\u{E8F1}", "\u{E8AB}", "\u{E72E}", "\u{E765}", "\u{E946}"][self as usize] }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum CollDo { New, Back, Open(String), Folders(String), Rename(String), Remove(String), Up(String), Icon(String), Only(String, Group), Deep(String), Colour(String, usize), Drop(String, usize) }
@@ -262,15 +262,15 @@ impl App {
     /// The fonts of this PC to choose from. Every window shows the one that is picked at once.
     pub fn font_menu(&mut self) {
         let Some(all) = FACES.with(|f| f.borrow().clone()) else {
-            self.say("Looking for the fonts", false);
-            return self.work.later(|_| crate::faces::families(), |a, v| { let any = !v.is_empty(); FACES.with(|f| *f.borrow_mut() = Some(v)); if any { a.toast = None; a.font_menu() } else { a.say("Windows gave no list of fonts", false) } });
+            self.say("Looking for the fonts");
+            return self.work.later(|_| crate::faces::families(), |a, v| { let any = !v.is_empty(); FACES.with(|f| *f.borrow_mut() = Some(v)); if any { a.toast = None; a.font_menu() } else { a.say("Windows gave no list of fonts") } });
         };
         let from = Some((self.mouse.0 - 160.0, self.mouse.1 - 60.0));
         self.list("font", "Font", "Find a font", from, move |a, _| {
             std::iter::once(String::new()).chain(all.iter().cloned()).map(|n| { let on = a.prefs.font == n; let t = if n.is_empty() { tr("As it came").into_owned() } else { n.clone() }; Line::new("", t, move |a| { a.set("font", &n, true); After::None }).own().on(on) }).collect()
         });
     }
-    pub fn drop_look(&mut self) { if let Some(n) = self.look_name() { self.prefs.looks.retain(|l| l.0 != n); self.prefs.save(); self.say("Removed. The colours stay until you choose others", false) } }
+    pub fn drop_look(&mut self) { if let Some(n) = self.look_name() { self.prefs.looks.retain(|l| l.0 != n); self.prefs.save(); self.say("Removed. The colours stay until you choose others") } }
 }
 fn sizes(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, "How large things are");
@@ -534,18 +534,19 @@ pub fn batch(a: &mut App, v: &mut V, th: &Theme, w: f32, h: f32) {
     chips(v, &mut q, &l);
     let top = q.y - r.y + 2.0;
     let list = rect(x, r.y + top, iw, r.h - top - 62.0);
-    let fits = (list.h / 28.0) as usize;
+    // At least one of them, however small the window: it says what will happen, or what is wrong.
+    let fits = ((list.h / 28.0) as usize).max(1);
     let wrong = plan.iter().filter(|p| p.is_err()).count();
     // What is wrong comes first, or it could sit out of sight.
     let mut order: Vec<usize> = (0..plan.len()).collect();
     order.sort_by_key(|&i| plan[i].is_ok());
     for (k, &i) in order.iter().take(fits).enumerate() {
         let y = list.y + k as f32 * 28.0;
-        let last = k + 1 == fits && plan.len() > fits;
+        let last = k > 0 && k + 1 == fits && plan.len() > fits;
         if last { v.put(&format!("and {} more", plan.len() - k), Font::Small, rect(x, y, iw, 28.0), Side::Left, v.d); break; }
         v.g.text(&b.files[i].1.name, Font::Text, rect(x, y, half - 20.0, 28.0), Side::Left, v.d);
         v.g.text("\u{E72A}", Font::Glyph, rect(x + half - 14.0, y, 20.0, 28.0), Side::Mid, v.d.a(0.6));
-        match &plan[i] { Ok(n) => v.g.text(n, Font::Text, rect(x + half + 14.0, y, half, 28.0), Side::Left, if *n == b.files[i].1.name { v.d } else { v.t }), Err(e) => v.put(e, Font::Small, rect(x + half + 14.0, y, half, 28.0), Side::Left, Col(0xe39a5c, 1.0)) };
+        match &plan[i] { Ok(n) => v.g.text(n, Font::Text, rect(x + half + 14.0, y, half, 28.0), Side::Left, if *n == b.files[i].1.name { v.d } else { v.t }), Err(e) => v.put(e, Font::Small, rect(x + half + 14.0, y, half, 28.0), Side::Left, v.ink(0xe39a5c)) };
     }
     let y = r.bottom() - 50.0;
     let nothing = plan.iter().zip(&b.files).all(|(p, f)| p.as_ref().is_ok_and(|p| *p == f.1.name));

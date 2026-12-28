@@ -156,11 +156,13 @@ pub fn arrange(v: &mut [Item], by: Sort, first: bool) {
         Sort::Kind => v.order(&mut |a, b| up(a, b).then_with(|| a.kind.word().cmp(b.kind.word())).then_with(|| natural(&a.name, &b.name))),
     }
 }
+/// What stands before the tenths: a point or a comma.
+pub static POINT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(b'.');
 pub fn size_words(n: u64) -> String {
     const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let (mut v, mut i) = (n as f64, 0);
     while v >= 1000.0 && i < 4 { v /= 1024.0; i += 1; }
-    if i == 0 { format!("{n} B") } else if v < 10.0 { format!("{v:.1} {}", U[i]) } else { format!("{v:.0} {}", U[i]) }
+    if i == 0 { format!("{n} B") } else if v < 10.0 { format!("{v:.1} {}", U[i]).replacen('.', &(POINT.load(std::sync::atomic::Ordering::Relaxed) as char).to_string(), 1) } else { format!("{v:.0} {}", U[i]) }
 }
 pub fn age_words(t: u32, now: u32) -> String {
     let s = now.saturating_sub(t);

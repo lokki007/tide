@@ -80,7 +80,7 @@ impl App {
         let n = self.rows().len();
         let from = self.cur.map_or(0, |c| if one.is_some() { c + 1 } else { c });
         let find = |a: &App, w: &str| (0..n).map(|i| (from + i) % n).find(|&i| !a.folded(i) && a.rows()[i].name.to_lowercase().starts_with(w));
-        match find(self, &w).or_else(|| find(self, one?.encode_utf8(&mut [0; 4]))) { Some(i) => self.pick(i, false, false), None => self.say(&format!("No name here begins with “{w}”"), false) }
+        match find(self, &w).or_else(|| find(self, one?.encode_utf8(&mut [0; 4]))) { Some(i) => self.pick(i, false, false), None => self.say(&format!("No name here begins with “{w}”")) }
     }
     /// Everything the box that is being drawn touches, also what has moved out of sight meanwhile.
     fn banded(&mut self) {
@@ -119,7 +119,7 @@ impl App {
         x > from && x < from + 12.0 + self.rows().get(i).zip(self.g.as_ref()).map_or(0.0, |(r, g)| g.width(&r.name, Font::Text))
     }
     /// The controls the keyboard can walk to, in the order they were drawn.
-    fn walk(&self) -> Vec<usize> { (self.hot_from.min(self.hot.len())..self.hot.len()).filter(|&i| { let h = &self.hot[i]; h.r.w > 1.0 && h.r.h > 1.0 && !matches!(h.act, Act::Item(_) | Act::Drag | Act::Take(_) | Act::Nothing | Act::Grip(_) | Act::Pan | Act::Peek(Peek::Text | Peek::Side) | Act::Panel(panel::On::Shade | panel::On::Body) | Act::StashItem(_)) }).collect() }
+    fn walk(&self) -> Vec<usize> { (self.hot_from.min(self.hot.len())..self.hot.len()).filter(|&i| { let h = &self.hot[i]; h.r.w > 1.0 && h.r.h > 1.0 && !matches!(h.act, Act::Item(_) | Act::Drag | Act::Take(_) | Act::Nothing | Act::Grip(_) | Act::Pan | Act::Peek(Peek::Text | Peek::Side) | Act::Panel(panel::On::Shade | panel::On::Body)) }).collect() }
     /// Which one the keyboard is on.
     pub fn focused(&self) -> Option<usize> {
         let (act, x, y) = self.focus.as_ref()?;
@@ -146,7 +146,7 @@ impl App {
         let h = self.hot[self.focused()?].clone();
         match (k, &h.act) {
             (0x1B, _) => { self.focus = None; Some(After::None) }
-            (0x25 | 0x27, Act::Slide(key, lo, hi, ..)) => { let v = self.prefs.get(key).parse::<f32>().unwrap_or(*lo) + (hi - lo) / 20.0 * if k == 0x25 { -1.0 } else { 1.0 }; self.set(key, &format!("{:.0}", v.clamp(lo.min(*hi), hi.max(*lo))), true); Some(After::None) }
+            (0x25 | 0x27, Act::Slide(key, lo, hi, ..)) => { let v = self.slider_at(key).map_or(*lo, |v| v as f32) + (hi - lo) / 20.0 * if k == 0x25 { -1.0 } else { 1.0 }; self.set(key, &format!("{:.0}", v.clamp(lo.min(*hi), hi.max(*lo))), true); Some(After::None) }
             (0x0D | 0x20, _) => { self.ate = k == 0x20; self.mouse = (h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0); (self.focus, self.stirred) = (Some((h.act.clone(), h.r.x, h.r.y)), false); Some(self.act(h.act, false, shift)) }
             _ => None,
         }
@@ -155,14 +155,24 @@ impl App {
         // A key that is only held together with others is nothing yet.
         if matches!(k, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) { return After::None; }
         (self.ate, self.slow) = (false, None);
-        if let Some(id) = self.binding { if k == 0x1B { self.binding = None } else if let Some(key) = cmds::chord(k, ctrl, shift, alt) { self.binding = None; self.bind(id, key) } else { self.say("Use it together with Ctrl or Alt, or take one of the F keys", false) } return After::None; }
+        if let Some(id) = self.binding { if k == 0x1B { self.binding = None } else if let Some(key) = cmds::chord(k, ctrl, shift, alt) { self.binding = None; self.bind(id, key) } else { self.say("Use it together with Ctrl or Alt, or take one of the F keys") } return After::None; }
         if matches!(self.panel, Some(Panel::Sheet(_) | Panel::Ask(_))) {
             if k == 0x09 { self.step_focus(shift); return After::None; }
             if let Some(r) = self.focus_key(k, shift).filter(|_| self.focus.is_some() || k != 0x1B) { return r; }
         }
         if let Some(r) = self.panel_key(k, ctrl, shift, alt) { self.focus = None; return r; }
+        if self.batch.is_some() {
+            if k == 0x09 {
+                // The two fields come first, then the buttons.
+                if self.focus.is_none() { let second = self.batch.as_ref().is_some_and(|b| b.second); self.focus = self.hot.iter().find(|h| h.act == Act::BatchField(second)).map(|h| (h.act.clone(), h.r.x, h.r.y)); }
+                self.step_focus(shift);
+                if let (Some((Act::BatchField(s), ..)), Some(b)) = (&self.focus, &mut self.batch) { b.second = *s; self.focus = None; }
+                return After::None;
+            }
+            if self.focus.is_some() { if let Some(r) = self.focus_key(k, shift) { return r; } }
+        }
         if let Some(b) = &mut self.batch {
-            match k { 0x0D => return self.act(Act::Batch(true), false, false), 0x1B => self.batch = None, 0x09 => b.second = !b.second, _ => { if b.second { &mut b.with } else { &mut b.find }.key(k, ctrl, shift); } }
+            match k { 0x0D => return self.act(Act::Batch(true), false, false), 0x1B => self.batch = None, _ => { if b.second { &mut b.with } else { &mut b.find }.key(k, ctrl, shift); } }
             return After::None;
         }
         if let Some((_, e)) = &mut self.naming {
@@ -178,7 +188,7 @@ impl App {
             0x21 | 0x22 => { self.pane.to += if k == 0x22 { 420.0 } else { -420.0 }; return After::None }
             0x0D | 0x08 => return After::None,
             // Taking back means the settings here, never a file nobody sees.
-            0x5A if ctrl => { let n = self.undo.borrow().last().filter(|u| matches!(u.1, Done::Coll(..))).map(|u| u.0); if n.is_some() { self.undo_last(n) } else { self.say("Close the settings to undo what was done with files", false) } return After::None }
+            0x5A if ctrl => { let n = self.undo.borrow().last().filter(|u| matches!(u.1, Done::Coll(..))).map(|u| u.0); if n.is_some() { self.undo_last(n) } else { self.say("Close the settings to undo what was done with files") } return After::None }
             _ => {}
         }
             // Nothing behind the settings is meant now: only what is about the window itself.
@@ -219,7 +229,7 @@ impl App {
             let z = self.prefs.zoom;
             let to = match k { 0x30 | 0x60 => 100.0, 0xBB | 0x6B => Z.into_iter().find(|x| *x > z + 1.0).unwrap_or(200.0), _ => Z.into_iter().rev().find(|x| *x < z - 1.0).unwrap_or(70.0) };
             self.set("zoom", &to.to_string(), true);
-            self.say(&format!("Everything at {to} %"), false);
+            self.say(&format!("Everything at {to} %"));
             return After::None;
         }
         if self.picking { match k { 0x1B => { self.picking = false; return After::None } 0x31..=0x38 => { self.view_to(View::ALL[(k - 0x31) as usize]); return After::None } _ if ctrl || alt => {} _ => return After::None } }
@@ -265,7 +275,7 @@ impl App {
                 else if !q.trim().is_empty() && self.answered != q {}
                 else if let Some(it) = self.cur.and_then(|c| self.rows().get(c)).cloned() {
                     // A name that came up by itself may not start a program at the first touch.
-                    if self.hits.is_some() && !self.meant && !it.dir && tide_core::kind::starts(&it.name) && self.sure.as_ref() != Some(&it.path) { self.say(&format!("Press Enter again to start {}", it.name), false); self.sure = Some(it.path); }
+                    if self.hits.is_some() && !self.meant && !it.dir && tide_core::kind::starts(&it.name) && self.sure.as_ref() != Some(&it.path) { self.say(&format!("Press Enter again to start {}", it.name)); self.sure = Some(it.path); }
                     else { self.sure = None; self.open_at(self.cur.unwrap()) }
                 } }
             0x1B => if self.big { self.big = false } else if typing { self.query = Edit::default(); self.field = false; self.asks() } else { self.sel.clear(); self.cur = None; self.see() },
@@ -285,7 +295,7 @@ impl App {
         if let Some((_, e)) = &mut self.naming { e.put(&c.to_string()); return; }
         if let Some((_, e)) = &mut self.rename { e.put(&c.to_string()); return; }
         if self.setting.is_some() && c == ' ' { return; }
-        if self.setting.is_none() && (self.peeking || self.big) { if let Some(e) = &mut self.read.find { e.put(&c.to_string()); return; } }
+        if self.setting.is_none() && self.finding() { if let Some(e) = &mut self.read.find { e.put(&c.to_string()); return; } }
         self.focus = None;
         // Writing is searching, whatever was open.
         self.setting = None;

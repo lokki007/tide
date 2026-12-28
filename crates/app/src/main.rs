@@ -197,7 +197,7 @@ fn start(path: &str) -> Result<()> {
         let back = std::fs::remove_file(resume()).is_ok();
         if !(quiet || path.is_empty() || back) || !reopen(back) && !quiet { come(if path.is_empty() { "--home" } else { path }); }
         if back && !matches!(path, "" | "--home" | "--quiet") { come(path); }
-        if again { if let Some(&h) = windows().last() { with(h, |a| a.say("Tide stopped by a mistake of its own, and is back", false)); } }
+        if again { if let Some(&h) = windows().last() { with(h, |a| a.say("Tide stopped by a mistake of its own, and is back")); } }
         // The switch still stands, but the program was deleted by hand: folders would open with nothing.
         if std::env::var_os("TIDE_STORE").is_none() && takeover::on() && !install::place().exists() { let _ = install::installed(); }
         let mut msg = MSG::default();
@@ -261,7 +261,7 @@ fn hotkey(host: HWND) {
     unsafe {
         let _ = UnregisterHotKey(Some(host), 1);
         let ok = match want.as_str() { "alt" => RegisterHotKey(Some(host), 1, MOD_ALT | MOD_NOREPEAT, VK_OEM_3.0 as u32), "ctrl" => RegisterHotKey(Some(host), 1, MOD_CONTROL | MOD_NOREPEAT, VK_OEM_3.0 as u32), "ctrlalt" => RegisterHotKey(Some(host), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_E.0 as u32), _ => Ok(()) };
-        if ok.is_err() { if let Some(&h) = windows().last() { with(h, |a| a.say("Another program uses that key already", false)); } }
+        if ok.is_err() { if let Some(&h) = windows().last() { with(h, |a| a.say("Another program uses that key already")); } }
     }
     NOW.with(|n| *n.borrow_mut() = want);
 }
@@ -447,7 +447,7 @@ fn frame(hwnd: HWND) -> bool {
         if let Err(e) = ok {
             // The driver restarted or the PC slept: make everything on the card anew.
             if matches!(e.code().0 as u32, 0x887A0005 | 0x887A0007 | 0x8899000C) {
-                if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.icons.clear(); a.read.anew(); a.look = None; a.paint(false); a.see(); } }
+                if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.no_icons(); a.read.anew(); a.look = None; a.paint(false); a.see(); } }
                 // Not ready yet: once more in a moment.
                 a.again = Some(250);
             }
@@ -480,27 +480,27 @@ fn after(hwnd: HWND, x: After) {
             After::Min => { let _ = ShowWindow(hwnd, SW_MINIMIZE); }
             After::Max => { let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); }
             After::New(p, at) => { fresh(Some(hwnd), |a| { if p != a.place || at.is_some() { a.go(p, at); } a.back.clear(); }); }
-            After::Again => match CLOSED.with(|c| c.borrow_mut().pop()) { Some(p) => { fresh(Some(hwnd), |a| { a.go(p, None); a.back.clear(); }); } None => { with(hwnd, |a| a.say("No closed window to bring back", false)); } },
+            After::Again => match CLOSED.with(|c| c.borrow_mut().pop()) { Some(p) => { fresh(Some(hwnd), |a| { a.go(p, None); a.back.clear(); }); } None => { with(hwnd, |a| a.say("No closed window to bring back")); } },
             After::Folders(id, new) => { frame(hwnd); let mut v = vec![]; modal(&mut || v = shell::choose(hwnd)); with(hwnd, |a| a.add_folders(&id, std::mem::take(&mut v), new)); }
-            After::Clip(v, cut) => match shell::copy(&v, cut, hwnd) { Ok(()) => if cut { shell::cut_these(v) }, Err(e) => { with(hwnd, |a| a.say(&e.message(), false)); } },
+            After::Clip(v, cut) => match shell::copy(&v, cut, hwnd) { Ok(()) => if cut { shell::cut_these(v) }, Err(e) => { with(hwnd, |a| a.say(&e.message())); } },
             After::SaveSettings | After::SaveLook => {
                 let set = x == After::SaveSettings;
                 let Some((name, text)) = with(hwnd, |a| if set { ("Tide settings".to_string(), keep::backup(&a.prefs)) } else { let n = a.look_name().unwrap_or("My look".into()); let t = keep::look_file(&n, &a.prefs.own); (n.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect(), t) }) else { return };
                 let mut to = None;
                 modal(&mut || to = shell::choose_file(hwnd, true, &name, &lang::tr(if set { "Settings of Tide" } else { "A look for Tide" }), if set { "tidesettings" } else { "tidelook" }));
-                if let Some(p) = to { let r = tide_core::store::save(&p, text.as_bytes()); with(hwnd, |a| match r { Ok(()) => a.say("Saved", false), Err(e) => a.say(&shell::words(&e), false) }); }
+                if let Some(p) = to { let r = tide_core::store::save(&p, text.as_bytes()); with(hwnd, |a| match r { Ok(()) => a.say("Saved"), Err(e) => a.say(&shell::words(&e)) }); }
             }
             After::LoadSettings | After::LoadLook => {
                 let set = x == After::LoadSettings;
                 let mut from = None;
                 modal(&mut || from = shell::choose_file(hwnd, false, "", &lang::tr(if set { "Settings of Tide" } else { "A look for Tide" }), if set { "tidesettings" } else { "tidelook" }));
-                if let Some(p) = from { let t = keep::text(&p); with(hwnd, |a| match t { Ok(t) if set => a.take_settings(&t), Ok(t) => a.take_look(&t), Err(e) => a.say(&e, false) }); }
+                if let Some(p) = from { let t = keep::text(&p); with(hwnd, |a| match t { Ok(t) if set => a.take_settings(&t), Ok(t) => a.take_look(&t), Err(e) => a.say(&e) }); }
             }
             After::Paste(d) => { let (v, cut) = shell::clip_files(); if !v.is_empty() { if cut { shell::clip_clear(); } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Put(v, d, cut)))); } }
             After::Drag(v) => { modal(&mut || { let _ = ReleaseCapture(); let _ = shell::drag(&v, hwnd); }); with(hwnd, |a| { a.press = None; a.band = None; a.drop = None; a.stash.borrow_mut().retain(|p| tide_core::dir::here(p)); a.reload_all() }); }
             After::Windows(s) => { takeover::leave_be(); takeover::explorer(Some(std::path::Path::new(&s))) }
             After::With(p) => modal(&mut || shell::open_with(&p, hwnd)),
-            After::Props(v) => modal(&mut || if shell::properties(&v).is_err() { with(hwnd, |a| a.say("Windows can't show the properties of this", false)); }),
+            After::Props(v) => modal(&mut || if shell::properties(&v).is_err() { with(hwnd, |a| a.say("Windows can't show the properties of this")); }),
             After::Menu(v, bg) => {
                 // Where our own menu was, or at the pointer.
                 let s = scale(hwnd);

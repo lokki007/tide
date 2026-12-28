@@ -32,7 +32,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let settle = |a: &mut App, ms: u64| -> Result<()> {
         // The time begins when the folder is there: a busy PC takes longer to read it, and a check must not press keys before.
         let (first, mut t) = (Instant::now(), Instant::now());
-        while t.elapsed() < Duration::from_millis(ms) { a.news(); a.tick(); paint(a)?; std::thread::sleep(Duration::from_millis(8)); if a.loading.is_some() && first.elapsed().as_secs() < 10 { t = Instant::now(); } }
+        while t.elapsed() < Duration::from_millis(ms) || !a.work.rests() && first.elapsed().as_secs() < 15 { a.news(); a.tick(); paint(a)?; std::thread::sleep(Duration::from_millis(8)); if a.loading.is_some() && first.elapsed().as_secs() < 10 { t = Instant::now(); } }
         Ok(())
     };
     let mut i = 2;
@@ -77,9 +77,9 @@ pub fn run(args: &[String]) -> Result<()> {
             "names" => println!("names {:?}", a.rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>()),
             "cuts" => println!("cuts {:?}", crate::shell::cut_now()),
             // Everything somebody hears who has the screen read out.
-            "reader" => { a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); for n in &s.nodes { println!("reads {}{:?} {:?} {:?}{}", if s.focus == Some(n.id) { "* " } else { "" }, n.kind, n.name, n.key, if n.inner { " in the list" } else { "" }) } println!("news {:?}", s.news); }
+            "reader" => { a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); for n in &s.nodes { println!("reads {}{:?} {:?} {:?}{}", if s.focus == Some(n.id) { "* " } else { "" }, n.kind, n.name, n.key, if n.list.is_some() { " in the list" } else { "" }) } println!("news {:?}", s.news); }
             // Asks through the reader for something that stood on screen before the next command came.
-            "late" => { let (x, then) = v.split_once(" | ").unwrap(); a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); let Some(n) = s.nodes.iter().find(|n| n.name.starts_with(x)) else { println!("late: not there"); i += 1; continue }; let w = crate::reader::Wish::Press(n.act.clone().unwrap(), n.mine.clone()); a.go(work::Place::Dir(then.into()), None); settle(&mut a, 400)?; paint(&mut a)?; let r = a.wish(w); println!("late {r:?} {:?}", a.place); settle(&mut a, 200)?; }
+            "late" => { let (x, then) = v.split_once(" | ").unwrap(); a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); let Some(n) = s.nodes.iter().find(|n| n.name.starts_with(x)) else { println!("late: not there"); i += 1; continue }; let w = crate::reader::Wish::Press(n.act.clone().unwrap(), n.mine.clone()); if !then.is_empty() { a.go(work::Place::Dir(then.into()), None); settle(&mut a, 400)?; }; paint(&mut a)?; let r = a.wish(w); println!("late {r:?} {:?}", a.place); settle(&mut a, 200)?; }
             "missed" => for m in crate::lang::missed() { println!("missed {m}") },
             "sec" => { let s = crate::set::Sec::ALL[v.parse::<usize>().unwrap()]; a.setting = None; a.setup(Some(s)) }
             "looks" => println!("looks {:?} {:?}", a.view(), a.sheet()),
@@ -101,7 +101,7 @@ pub fn run(args: &[String]) -> Result<()> {
             "over" => { let (x, y) = v.split_once(',').unwrap(); a.moved(x.parse().unwrap(), y.parse().unwrap()); }
             "wheel" => { let mut f: Vec<&str> = v.split(' ').collect(); let d = f.pop().unwrap().parse().unwrap(); a.wheel(d, f.contains(&"ctrl"), f.contains(&"shift")) }
             "wait" => settle(&mut a, v.parse().unwrap_or(900))?,
-            "ready" => { let t = Instant::now(); while a.work.status().1 && t.elapsed().as_secs() < 40 { std::thread::sleep(Duration::from_millis(20)); } println!("ready after {:?}", t.elapsed()); a.reload(); }
+            "ready" => { let t = Instant::now(); while (a.work.status().1 || !a.work.caught_up()) && t.elapsed().as_secs() < 40 { std::thread::sleep(Duration::from_millis(20)); } println!("ready after {:?}", t.elapsed()); a.reload(); }
             // What the window would do with these, without a window.
             "put" | "move" => { let (f, t) = v.split_once('|').unwrap(); let v = f.split(';').map(Into::into).collect(); a.work.push(work::Job::Op(crate::shell::Op::Put(v, t.into(), c == "move"))); }
             "told" => a.told(v),

@@ -81,6 +81,7 @@ pub fn missed() -> Vec<String> { MISSED.with(|m| m.borrow().iter().cloned().coll
 pub fn set(code: &str) {
     let want = if code == "auto" { windows_speaks() } else { code.into() };
     NOW.store(LANGS.iter().position(|l| l.0 == want).unwrap_or(0), Relaxed);
+    tide_core::dir::POINT.store(marks().0 as u8, Relaxed);
 }
 fn windows_speaks() -> String {
     use windows::Win32::Globalization::*;
@@ -88,6 +89,8 @@ fn windows_speaks() -> String {
     let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut b), 0) }.max(1) as usize;
     String::from_utf16_lossy(&b[..n - 1]).split('-').next().unwrap_or("en").to_lowercase()
 }
+/// What stands before the tenths of a number, and between its thousands.
+pub fn marks() -> (char, char) { match now() { "en" => ('.', ','), "fr" => (',', '\u{202F}'), _ => (',', '.') } }
 pub fn now() -> &'static str { LANGS[NOW.load(Relaxed)].0 }
 
 #[cfg(test)]
