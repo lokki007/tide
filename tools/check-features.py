@@ -593,5 +593,8 @@ def one(n):
 try:
     # What needs the small drive comes first, a few at a time: each of them reads all of it.
     with ThreadPoolExecutor(8) as p: r = list(p.map(one, [n for n in LIST if not ONLY or n in ONLY]))
-finally: subprocess.run(["subst", LETTER + ":", "/D"], creationflags=0x08000000); shutil.rmtree(ROOT, ignore_errors=True)
+finally:
+    # Whatever opened one of the files made here is still running, on a desktop nobody sees.
+    subprocess.run(["powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"Name='Notepad.exe'\" | ? { $_.CommandLine -like ('*' + $env:TIDE_MADE + '*') } | % { Stop-Process -Id $_.ProcessId -Force }"], env=dict(os.environ, TIDE_MADE=os.path.basename(ROOT)), creationflags=0x08000000)
+    subprocess.run(["subst", LETTER + ":", "/D"], creationflags=0x08000000); shutil.rmtree(ROOT, ignore_errors=True)
 bad = sum(x[0] for x in r); print(f"{sum(x[1] for x in r)} checks of {len(r)} features in {time.time() - began:.0f} s, " + (f"{bad} went wrong" if bad else "all good")); OUT.flush(); os._exit(1 if bad else 0)
