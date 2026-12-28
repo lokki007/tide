@@ -100,6 +100,16 @@ fn gz(d: &[u8]) -> Vec<u8> {
 }
 /// Packs with Windows' tar, to have something it packed. `raw`: only the packing, whatever is inside.
 fn windows(args: &[&str], dir: &Path) { let s = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\tar.exe"); assert!(std::process::Command::new(s).args(args).current_dir(dir).status().unwrap().success(), "{args:?}"); }
+/// Whether that tar can take a name in other letters than those of the language Windows is set to. Older ones can't.
+fn worldly() -> bool {
+    static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CAN.get_or_init(|| {
+        let r = Room::new("letters");
+        r.put("in/Резюме 日本.txt", "x");
+        let s = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\tar.exe");
+        std::process::Command::new(s).args(["-a", "-cf", "x.7z", "in"]).current_dir(&r.0).output().unwrap().status.success()
+    })
+}
 /// Something that does not get smaller.
 fn noise(n: usize) -> Vec<u8> { let mut x = 0x9e37_79b9_7f4a_7c15u64; (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x as u8 }).collect() }
 fn time(p: &Path) -> u64 { std::fs::metadata(p).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }
@@ -147,9 +157,10 @@ fn there_and_back() {
     assert_eq!(std::fs::read_dir(&o).unwrap().count(), 2, "nothing hidden is left");
     // Windows reads it too.
     let w = r.dir("windows");
+    let z = if worldly() { z } else { std::fs::remove_dir_all(r.at("in/Резюме")).unwrap(); let z = r.at("plain.zip"); zip(&[r.at("in")], &z).unwrap(); z };
     windows(&["-xf", z.to_str().unwrap()], &w);
     assert_eq!(std::fs::read(w.join("in/sub/big.txt")).unwrap(), big);
-    assert_eq!(std::fs::read(w.join("in/Резюме/日本 é.txt")).unwrap().len(), 5000);
+    if worldly() { assert_eq!(std::fs::read(w.join("in/Резюме/日本 é.txt")).unwrap().len(), 5000); }
 }
 #[test]
 fn packing_starts_where_all_of_it_lies() {
@@ -454,11 +465,12 @@ fn asking_how_far_it_is_disturbs_nothing() {
 #[test]
 fn seven_zip_and_rar() {
     let r = Room::new("7z");
-    r.put("in/Резюме 日本.txt", "hello");
+    let name = if worldly() { "Резюме 日本.txt" } else { "Plain.txt" };
+    r.put(&format!("in/{name}"), "hello");
     r.put("in/sub/a.txt", "a".repeat(100_000));
     windows(&["-a", "-cf", "x.7z", "in"], &r.0);
     let p = Pack::open(&r.at("x.7z")).unwrap();
-    let i = p.entries().iter().position(|e| e.name == r"in\Резюме 日本.txt").unwrap();
+    let i = p.entries().iter().position(|e| e.name == format!("in\\{name}")).unwrap();
     assert_eq!(p.read(i, 99).unwrap(), b"hello");
     fn anywhere<T: Send + Sync>(_: &T) {}
     anywhere(&p);
