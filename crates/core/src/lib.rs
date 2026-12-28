@@ -13,6 +13,7 @@ pub mod near;
 pub mod notes;
 pub mod pack;
 pub mod paths;
+pub mod pics;
 pub mod projects;
 pub mod rename;
 pub mod sheet;
