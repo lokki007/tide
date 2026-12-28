@@ -3,34 +3,23 @@
 //!
 //! Both kinds are zips with XML in them, made by strangers. The XML is read once from front to back by a small reader of
 //! its own, which knows no definitions and so can't be made to grow. All of it belongs on a worker: a large file takes a second or two.
+use crate::table::{Table, COLUMNS, LETTERS, ROWS};
 use crate::{cal::ymd, pack::Pack, text};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// As many rows and columns are shown, as many letters in a cell, and as much memory altogether.
-pub const ROWS: usize = 20_000;
-pub const COLS: usize = 300;
-const CELL: usize = 2000;
+/// As much memory altogether for the letters in the cells.
 const TEXT: usize = 128 << 20;
 /// How much of one part is unpacked: the rows, and the small parts that say how things belong together.
 const PART: usize = 128 << 20;
 const SMALL: usize = 16 << 20;
 const STRINGS: usize = 2_000_000;
 
-/// The same fields as a table read from a csv.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Grid {
-    pub rows: Vec<Vec<String>>,
-    /// There is more than is shown here.
-    pub cut: bool,
-    pub sheet: String,
-    pub sheets: Vec<String>,
-}
 type Res<T> = Result<T, String>;
 const BROKEN: &str = "The spreadsheet is damaged";
 
-/// One sheet, counted from 0 in the order of `Grid::sheets`, which leaves out the hidden ones. Numbers come out as they are, dates as 2025-03-14, with the time after it where there is one.
-pub fn read(p: &Path, sheet: usize) -> Res<Grid> {
+/// One sheet, counted from 0 in the order of `Table::sheets`, which leaves out the hidden ones. Numbers come out as they are, dates as 2025-03-14, with the time after it where there is one.
+pub fn read(p: &Path, sheet: usize) -> Res<Table> {
     let g = match open(p)? { Book::Xlsx(b) => xlsx(&b, sheet)?, Book::Ods(x) => ods(&x, sheet) };
     if sheet >= g.sheets.len() { return Err(if g.sheets.is_empty() { BROKEN } else { "There is no such sheet" }.into()); }
     Ok(g)
@@ -166,16 +155,16 @@ fn clear(mut s: &str, out: &mut String) {
 
 // ---- The table that comes out
 
-impl Grid {
+impl Table {
     /// Puts text in its place. False when no more fits, and reading on makes no sense.
     fn set(&mut self, row: usize, col: usize, s: &str, text: &mut usize) -> bool {
         if s.is_empty() { return true; }
-        let end = s.char_indices().nth(CELL).map(|(i, _)| i);
+        let end = s.char_indices().nth(LETTERS).map(|(i, _)| i);
         let s = &s[..end.unwrap_or(s.len())];
-        self.cut |= end.is_some() || col >= COLS;
+        self.cut |= end.is_some() || col >= COLUMNS;
         let size = s.len() + 32;
         if row >= ROWS || *text + size > TEXT { self.cut = true; return false; }
-        if col >= COLS { return true; }
+        if col >= COLUMNS { return true; }
         if self.rows.len() <= row { self.rows.resize_with(row + 1, Vec::new); }
         let r = &mut self.rows[row];
         if r.len() <= col { r.resize_with(col + 1, String::new); }
@@ -241,8 +230,8 @@ fn column(s: &str) -> Option<usize> {
     let n = s.bytes().take(4).take_while(|b| b.is_ascii_alphabetic()).fold(0, |a, b| a * 26 + (b.to_ascii_uppercase() - b'A') as usize + 1);
     n.checked_sub(1)
 }
-fn xlsx(b: &Xlsx, sheet: usize) -> Res<Grid> {
-    let mut g = Grid { sheets: b.sheets.iter().map(|s| s.0.clone()).collect(), ..Default::default() };
+fn xlsx(b: &Xlsx, sheet: usize) -> Res<Table> {
+    let mut g = Table { sheets: b.sheets.iter().map(|s| s.0.clone()).collect(), ..Default::default() };
     let Some((name, i)) = b.sheets.get(sheet) else { return Ok(g) };
     g.sheet = name.clone();
     // All texts one behind the other, and where each of them ends.
@@ -320,10 +309,10 @@ fn xlsx(b: &Xlsx, sheet: usize) -> Res<Grid> {
 // ---- ods
 
 /// A cell of the row at hand, so many times. One that lies past the last column is not kept.
-fn put(line: &mut Vec<(usize, usize, String)>, cut: &mut bool, col: usize, cols: usize, s: String) { if col >= COLS { *cut = true; } else if cols > 0 { line.push((col, cols, s)); } }
+fn put(line: &mut Vec<(usize, usize, String)>, cut: &mut bool, col: usize, cols: usize, s: String) { if col >= COLUMNS { *cut = true; } else if cols > 0 { line.push((col, cols, s)); } }
 /// Reads the names of all sheets, and what is in one of them.
-fn ods(x: &str, sheet: usize) -> Grid {
-    let mut g = Grid { cut: x.len() >= PART, ..Default::default() };
+fn ods(x: &str, sheet: usize) -> Table {
+    let mut g = Table { cut: x.len() >= PART, ..Default::default() };
     // How deep in tables, and in parts that are not shown: notes, and what was changed.
     let (mut deep, mut aside, mut text) = (0usize, 0usize, 0usize);
     let (mut row, mut rows, mut line): (usize, usize, Vec<(usize, usize, String)>) = (0, 1, vec![]);
@@ -354,7 +343,7 @@ fn ods(x: &str, sheet: usize) -> Grid {
             }
             Ev::Close("table-row") => {
                 // Empty rows are often repeated a million times to fill the sheet. Only what holds something is written.
-                if !line.is_empty() { 'all: for r in row..row.saturating_add(rows).min(ROWS + 1) { for (c, n, s) in &line { for c in *c..c.saturating_add(*n).min(COLS + 1) { if !g.set(r, c, s, &mut text) { full = true; break 'all; } } } } }
+                if !line.is_empty() { 'all: for r in row..row.saturating_add(rows).min(ROWS + 1) { for (c, n, s) in &line { for c in *c..c.saturating_add(*n).min(COLUMNS + 1) { if !g.set(r, c, s, &mut text) { full = true; break 'all; } } } } }
                 row = row.saturating_add(rows);
             }
             Ev::Open("table-cell" | "covered-table-cell", a, end) => {
@@ -371,11 +360,11 @@ fn ods(x: &str, sheet: usize) -> Grid {
                 col = col.saturating_add(cols);
             }
             // A few signs may ask for very many: what no cell shows is not gathered.
-            Ev::Open("s" | "tab" | "line-break" | "p", ..) if val.len() > CELL * 4 => {}
-            Ev::Text(..) if val.len() > CELL * 4 => {}
+            Ev::Open("s" | "tab" | "line-break" | "p", ..) if val.len() > LETTERS * 4 => {}
+            Ev::Text(..) if val.len() > LETTERS * 4 => {}
             Ev::Open("p", _, end) => { if !val.is_empty() { val.push('\n'); } on = !end; }
             Ev::Close("p") => on = false,
-            Ev::Open("s", a, _) if on => for _ in 0..number(a, "c").unwrap_or(1).min(CELL) { val.push(' '); },
+            Ev::Open("s", a, _) if on => for _ in 0..number(a, "c").unwrap_or(1).min(LETTERS) { val.push(' '); },
             Ev::Open("tab", ..) if on => val.push('\t'),
             Ev::Open("line-break", ..) if on => val.push('\n'),
             Ev::Text(t, signs) if on => if signs { clear(t, &mut val) } else { val.push_str(t) },
@@ -400,7 +389,7 @@ mod tests {
         let none = format!("<table-row number-rows-repeated='99999999999'>{}</table-row>", "<table-cell number-columns-repeated='0' value='1'/>".repeat(50_000));
         assert!(ods(&sheet(&none), 0).rows.is_empty());
         let wide = format!("<table-row><table-cell><p>{}</p></table-cell></table-row>", "<s c='2000'/>".repeat(200_000));
-        assert_eq!(ods(&sheet(&wide), 0).rows[0][0].len(), CELL);
+        assert_eq!(ods(&sheet(&wide), 0).rows[0][0].len(), LETTERS);
         let g = ods(&sheet("<table-row number-rows-repeated='3'><table-cell number-columns-repeated='2'><p>x</p><p>y</p></table-cell></table-row>"), 0);
         assert_eq!(g.rows, vec![vec!["x\ny".to_string(); 2]; 3]);
         assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());

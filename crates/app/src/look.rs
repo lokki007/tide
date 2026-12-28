@@ -53,7 +53,7 @@ pub fn fetch(p: &Path, k: Kind, px: i32) -> Look {
     let e = ext(&p.to_string_lossy()).to_lowercase();
     let sorry = |t: String| Look::Sorry(t, picture());
     match e.as_str() {
-        "xlsx" | "xlsm" | "ods" => return match tide_core::sheet::read(p, 0) { Ok(g) => Look::Text(Page { table: Some(Table { rows: g.rows, cut: g.cut, sheet: g.sheet, sheets: g.sheets }), ..Default::default() }), Err(t) => sorry(t) },
+        "xlsx" | "xlsm" | "ods" => return match tide_core::sheet::read(p, 0) { Ok(g) => Look::Text(Page { table: Some(g), ..Default::default() }), Err(t) => sorry(t) },
         "pdf" => return match Pdf::open(p) { Ok(d) => Look::Pdf(Arc::new(d)), Err(t) => sorry(t) },
         n if pack::opens(&format!("x.{n}")) => return match Pack::open(p) { Ok(z) => Look::Pack(z.entries().to_vec()), Err(t) => sorry(t) },
         _ => {}
@@ -343,7 +343,7 @@ impl App {
             Peek::Cell(r, c) => self.read.cell = Some((r, c)),
             Peek::Row(i) => { if double { self.take_out(vec![i]) } else { self.read.picked = BTreeSet::from([i]) } }
             Peek::Dir(d) => { self.read.inner = d; self.read.picked.clear(); self.read.y = Spring::default() }
-            Peek::Sheet(n) => if let Some((p, _)) = &self.look { let p = p.clone(); let q = p.clone(); self.work.later(move |_| tide_core::sheet::read(&p, n), move |a, r| match r { Ok(g) => { if a.look.as_ref().is_some_and(|l| l.0 == q) { a.look = Some((q, Seen::Text(Page { table: Some(Table { rows: g.rows, cut: g.cut, sheet: g.sheet, sheets: g.sheets }), ..Default::default() }))); a.read.key = Default::default(); a.read.cell = None; (a.read.y, a.read.x) = (Spring::default(), 0.0); } } Err(e) => a.say(&e, false) }) }
+            Peek::Sheet(n) => if let Some((p, _)) = &self.look { let p = p.clone(); let q = p.clone(); self.work.later(move |_| tide_core::sheet::read(&p, n), move |a, r| match r { Ok(g) => { if a.look.as_ref().is_some_and(|l| l.0 == q) { a.look = Some((q, Seen::Text(Page { table: Some(g), ..Default::default() }))); a.read.key = Default::default(); a.read.cell = None; (a.read.y, a.read.x) = (Spring::default(), 0.0); } } Err(e) => a.say(&e, false) }) }
         }
     }
     /// Single files out of an archive, put beside it.
