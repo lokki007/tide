@@ -6,6 +6,7 @@ pub mod index;
 pub mod kind;
 pub mod landed;
 pub mod paths;
+pub mod pics;
 pub mod projects;
 pub mod rename;
 pub mod walk;
