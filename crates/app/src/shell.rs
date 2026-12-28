@@ -155,6 +155,8 @@ pub mod tests {
             true.into()
         }
     }
+    // Says yes to every question of Windows, for a check that needs one answered.
+    thread_local! { pub static YES: std::cell::Cell<FILEOPERATION_FLAGS> = const { std::cell::Cell::new(FILEOPERATION_FLAGS(0)) }; }
     /// Held by every check that uses the bin.
     pub fn quiet() -> std::sync::RwLockReadGuard<'static, ()> { ALONE.read().unwrap_or_else(|e| e.into_inner()) }
     /// For a check that changes what this whole program sees of Windows: its registry, or its drives.
@@ -470,7 +472,7 @@ pub mod tests {
             let a = at(f.id);
             wait(400);
             let b = at(f.id);
-            assert!(a.paused && a.done == b.done && a.done < a.all && a.now == "big.bin" && a.of == 4 && b.worked == a.worked, "{a:?} {b:?}");
+            assert!(a.paused && a.done == b.done && a.done < a.all && b.worked == a.worked, "{a:?} {b:?}");
             assert_eq!(a.all, (400 << 20) + 2);
             hold(f.id, false);
         }).unwrap();
@@ -597,6 +599,89 @@ pub mod tests {
         assert_eq!(std::fs::read(&b).unwrap(), b"b");
     }
     #[test]
+    fn two_folders_of_one_name_from_two_places() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("rivals");
+        let p = |n: &str| d.0.join(n);
+        for n in [r"First\Sub\a.txt", r"First\Sub\In\x.txt", r"Second\sub\b.txt", r"Second\sub\In\y.txt"] { d.put(n, n.as_bytes()); }
+        std::fs::create_dir(p("Out")).unwrap();
+        for moving in [true, false] {
+            let said = if moving { "Moved 2 items to Out" } else { "Copied 2 items to Out" };
+            let v = round(&d.0, Op::Put(vec![p(r"First\Sub"), p(r"Second\sub")], p("Out"), moving), said);
+            for n in ["a.txt", "b.txt", r"In\x.txt", r"In\y.txt"] { assert!(v.iter().any(|x| x.eq_ignore_ascii_case(&format!(r"Out\Sub\{n}"))), "{n} in {v:?}"); }
+        }
+        for n in [r"First\Sub\a.txt", r"Second\sub\In\y.txt"] { assert_eq!(std::fs::read(p(n)).unwrap(), n.as_bytes()); }
+    }
+    #[test]
+    fn a_file_never_goes_back_to_somebody_elses_place() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("replaced");
+        let p = |n: &str| d.0.join(n);
+        std::fs::create_dir(p("Out")).unwrap();
+        let two = |n: &str| vec![d.put(&format!(r"First\{n}"), b"first"), d.put(&format!(r"Second\{n}"), b"the second")];
+        YES.with(|y| y.set(FOF_NOCONFIRMATION));
+        let (u, w) = run_op(0, Op::Put(two("a.txt"), p("Out"), true)).unwrap();
+        assert_eq!(w, "a.txt moved to Out. Something was replaced, so it can't be undone");
+        assert!(matches!(u.as_ref().unwrap().bare(), Done::Fixed(_)) && run_op(0, Op::Undo(u.unwrap())).is_err());
+        assert_eq!(tree(&d.0), [r"First\", r"Out\", r"Out\a.txt", r"Second\"]);
+        // Of two copies the first is only another copy: both files stay where they were, and one thing is taken back.
+        let (u, w) = run_op(0, Op::Put(two("b.txt"), p("Out"), false)).unwrap();
+        assert_eq!(w, "b.txt copied to Out");
+        run_op(0, Op::Undo(u.unwrap())).unwrap();
+        assert!(!p(r"Out\b.txt").exists() && std::fs::read(p(r"First\b.txt")).unwrap() == b"first" && std::fs::read(p(r"Second\b.txt")).unwrap() == b"the second");
+        // The same inside two folders that become one.
+        for n in ["First", "Second"] { std::fs::remove_dir_all(p(n)).unwrap(); }
+        two(r"Sub\c.txt");
+        let (u, w) = run_op(0, Op::Put(vec![p(r"First\Sub"), p(r"Second\Sub")], p("Out"), true)).unwrap();
+        YES.with(|y| y.set(FILEOPERATION_FLAGS(0)));
+        assert!(w.ends_with("can't be undone") && matches!(u.unwrap().bare(), Done::Fixed(_)), "{w}");
+    }
+    #[test]
+    fn half_a_copy_is_called_that() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("half");
+        d.put(r"Book\a.txt", b"a");
+        let b = d.put(r"Book\b.txt", b"b");
+        // The question about the one in use is closed, which stops it.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&b).unwrap();
+        for op in [Op::Copy2(vec![d.0.join("Book")]), Op::Put(vec![d.0.join("Book")], { let o = d.0.join("Out"); std::fs::create_dir(&o).unwrap(); o }, false)] {
+            let (u, w) = run_op(0, op).unwrap();
+            let Some(u) = u else { panic!("{w}") };
+            assert!(w.starts_with("Stopped") && u.said().starts_with("Copied a part of Book"), "{w} {}", u.said());
+            let (r, _) = run_op(0, Op::Undo(u)).unwrap();
+            let (_, w) = run_op(0, Op::Undo(r.unwrap())).unwrap();
+            assert!(w.starts_with("Copied a part of Book"), "{w}");
+        }
+        drop(held);
+    }
+    #[test]
+    fn what_came_in_since_is_asked_about() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("grown");
+        let p = |n: &str| d.0.join(n);
+        for n in [r"from\Packet\Nest\slip.txt", r"from\Packet\a.txt", r"to\Packet\old.txt"] { d.put(n, b"x"); }
+        let go = |op| run_op(0, op).unwrap().0.unwrap();
+        for moving in [true, false] {
+            let u = go(Op::Put(vec![p(r"from\Packet")], p("to"), moving));
+            assert_eq!(u.grown(), None);
+            // Beside it, in the folder that both had: that stays where it is, and nobody needs to ask.
+            d.put(r"to\Packet\beside.txt", b"x");
+            assert_eq!(u.grown(), None);
+            d.put(r"to\Packet\Nest\later.txt", b"x");
+            assert_eq!(u.grown(), Some(p(r"to\Packet\Nest")), "moving: {moving}");
+            std::fs::remove_file(p(r"to\Packet\beside.txt")).unwrap();
+            let back = go(Op::Sure(u));
+            assert_eq!(back.grown(), None, "and what undoing did is known as it is now");
+            if moving { std::fs::remove_file(p(r"from\Packet\Nest\later.txt")).unwrap(); }
+        }
+        assert!(p(r"from\Packet\Nest\slip.txt").exists() && p(r"to\Packet\old.txt").exists());
+    }
+    #[test]
     fn many_deletions_at_once_all_reach_the_bin() {
         let _alone = quiet();
         let d = Own::new("atonce");
@@ -646,7 +731,8 @@ pub mod tests {
         // Into itself: no window of Windows, a word is enough.
         assert_eq!(run_op(0, Op::Put(vec![d.0.join("b")], d.0.join(r"b\in"), true)).unwrap_err(), "A folder can't go into itself");
         // One of them is left to Windows, which says no.
-        assert_eq!(joined(&[d.0.join("b")], &d.0.join(r"b\in"), &|| false), (vec![(d.0.join("b"), d.0.join(r"b\in"))], vec![]));
+        let j = joined(&[d.0.join("b")], &d.0.join(r"b\in"), &|| false).unwrap();
+        assert_eq!((j.out, j.empty, j.made), (vec![(d.0.join("b"), d.0.join(r"b\in"))], vec![], vec![]));
     }
     #[test]
     fn the_taskbar_can_be_told() {
@@ -835,6 +921,15 @@ impl Done {
             Done::Binned(v) => v.iter().filter_map(|x| x.1.clone()).collect(), Done::Steps { steps, .. } => steps.iter().flat_map(Done::stands).collect(), _ => vec![],
         }
     }
+    /// The first folder that would go elsewhere, or to the bin, together with something that somebody did in it since.
+    pub fn grown(&self) -> Option<PathBuf> {
+        fn put(d: &Done, v: &mut Vec<(bool, PathBuf)>) { match d { Done::Put(p) => v.extend(p.iter().map(|x| (x.0.is_none(), x.1.clone()))), Done::Steps { steps, .. } => for s in steps { put(s, v) }, _ => {} } }
+        match self {
+            Done::Undone(_, d) => d.grown(),
+            Done::Sealed(d, s) => { let mut v = vec![]; put(d, &mut v); v.into_iter().find(|(copy, p)| s.get(p).is_some_and(|s| s.stirred(p, *copy))).map(|x| x.1) }
+            _ => None,
+        }
+    }
     fn sealed(self) -> Done { let s = self.stands().into_iter().filter_map(|p| { let s = Seal::of(&p)?; Some((p, s)) }).collect(); Done::Sealed(Box::new(self), s) }
     /// The thing itself, without what the files were.
     pub fn bare(&self) -> &Done { match self { Done::Sealed(d, _) => d.bare(), d => d } }
@@ -910,7 +1005,8 @@ fn so_many<'a>(v: impl Iterator<Item = &'a PathBuf>) -> String {
 #[derive(Clone, Debug)]
 pub enum Op { Bin(Vec<PathBuf>), Rename(PathBuf, String), Renames(Vec<(PathBuf, String)>), /// A picture from the clipboard, already a PNG.
     Picture(PathBuf, Vec<u8>), Folder(PathBuf), Put(Vec<PathBuf>, PathBuf, bool), /// Also does it again, when given what undoing gave back.
-    Undo(Done),
+    Undo(Done), /// The same, after a person said that what came in since may go along.
+    Sure(Done),
     /// A second one of each, beside it.
     Copy2(Vec<PathBuf>),
     /// An empty text file in this folder.
@@ -946,9 +1042,7 @@ pub struct Flow {
     pub id: u64, /// The window it was asked for in.
     pub owner: isize, /// "Moving 3 files to Photos"
     pub what: String, /// Bytes. `all` grows while it is still being counted, and is 0 before that and when nobody knows.
-    pub done: u64, pub all: u64, /// Files and folders finished, and how many there are.
-    pub files: u64, pub of: u64, /// The name of the one it is at.
-    pub now: String, pub since: Instant, /// How long it has been working, without the time it was held.
+    pub done: u64, pub all: u64, pub since: Instant, /// How long it has been working, without the time it was held.
     pub worked: Duration, pub paused: bool, /// Asked to stop; it takes a moment.
     pub stop: bool, /// Windows is asking something and waits for the answer.
     pub asks: bool, /// Taking a move back can only be held, not stopped: half of it would then be here and half there.
@@ -959,7 +1053,7 @@ impl Flow {
 }
 #[derive(Default)]
 pub struct Rest { from: Option<Instant>, total: Duration }
-pub struct Live { id: u64, owner: isize, what: String, since: Instant, can_stop: bool, done: AtomicU64, all: AtomicU64, pub files: AtomicU64, pub of: AtomicU64, now: Mutex<String>, held: Mutex<Rest>, bell: Condvar, stop: AtomicBool, asks: AtomicBool, /// It is writing over an older file, which would be lost if it stopped now.
+pub struct Live { id: u64, owner: isize, what: String, since: Instant, can_stop: bool, done: AtomicU64, all: AtomicU64, held: Mutex<Rest>, bell: Condvar, stop: AtomicBool, asks: AtomicBool, /// It is writing over an older file, which would be lost if it stopped now.
     over: AtomicBool }
 static FLOWS: Mutex<Vec<Arc<Live>>> = Mutex::new(vec![]);
 /// Ends the program when what is to be written is written. Not the gentle way, where every part of Windows that was used is asked
@@ -974,7 +1068,7 @@ impl std::ops::Drop for Turnstile { fn drop(&mut self) { *IN.0.hold() -= 1; IN.1
 pub fn flows() -> Vec<Flow> {
     FLOWS.hold().iter().map(|l| {
         let (paused, worked) = { let h = l.held.hold(); (h.from.is_some(), h.from.unwrap_or_else(Instant::now).saturating_duration_since(l.since).saturating_sub(h.total)) };
-        Flow { id: l.id, owner: l.owner, what: l.what.clone(), done: l.done.load(Relaxed), all: l.all.load(Relaxed), files: l.files.load(Relaxed), of: l.of.load(Relaxed), now: l.now.hold().clone(), since: l.since, worked, paused, stop: l.stop.load(Relaxed), asks: l.asks.load(Relaxed), can_stop: l.can_stop }
+        Flow { id: l.id, owner: l.owner, what: l.what.clone(), done: l.done.load(Relaxed), all: l.all.load(Relaxed), since: l.since, worked, paused, stop: l.stop.load(Relaxed), asks: l.asks.load(Relaxed), can_stop: l.can_stop }
     }).collect()
 }
 fn live(id: u64) -> Option<Arc<Live>> { FLOWS.hold().iter().find(|l| l.id == id).cloned() }
@@ -1007,7 +1101,7 @@ impl std::ops::Deref for Going { type Target = Arc<Live>; fn deref(&self) -> &Ar
 impl Drop for Going { fn drop(&mut self) { FLOWS.hold().retain(|l| l.id != self.0.id); } }
 pub fn going(owner: isize, what: String, can_stop: bool) -> Going {
     static NO: AtomicU64 = AtomicU64::new(1);
-    let l = Arc::new(Live { id: NO.fetch_add(1, Relaxed), owner, what, since: Instant::now(), can_stop, done: Default::default(), all: Default::default(), files: Default::default(), of: Default::default(), now: Default::default(), held: Default::default(), bell: Condvar::new(), stop: Default::default(), asks: Default::default(), over: Default::default() });
+    let l = Arc::new(Live { id: NO.fetch_add(1, Relaxed), owner, what, since: Instant::now(), can_stop, done: Default::default(), all: Default::default(), held: Default::default(), bell: Condvar::new(), stop: Default::default(), asks: Default::default(), over: Default::default() });
     FLOWS.hold().push(l.clone());
     Going(l)
 }
@@ -1040,6 +1134,8 @@ struct Ran { log: Vec<(Option<PathBuf>, PathBuf)>, wrong: Option<Error>, /// Wha
     lost: Vec<PathBuf> }
 /// Lets Windows do it, and listens. `into`: only what ends up directly in one of these is noted down, which is enough for copies.
 fn engine(owner: isize, live: &Arc<Live>, flags: FILEOPERATION_FLAGS, into: Option<Vec<PathBuf>>, add: impl FnOnce(&IFileOperation) -> Result<()>) -> Result<Ran> {
+    #[cfg(test)]
+    let flags = flags | tests::YES.with(|y| y.get());
     unsafe {
         let f: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         if owner != 0 { let _ = f.SetOwnerWindow(HWND(owner as _)); }
@@ -1093,6 +1189,7 @@ fn act(owner: isize, op: Op) -> Out {
             let w = if w.ends_with("ndone") && !bin.is_empty() { format!("{w}. In the Recycle Bin now: {}", so_many(bin.into_iter())) } else { w };
             Ok((by.map(|by| Done::Undone(Box::new(was), Box::new(by))), w))
         }
+        Op::Sure(d) => act(owner, Op::Undo(d)),
         Op::Bin(paths) => bin(owner, paths),
         Op::Put(paths, to, moving) => put(owner, paths, to, moving),
         Op::Rename(from, name) => {
@@ -1196,25 +1293,45 @@ fn bin(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     Ok((Some(Done::Binned(gone)), words))
 }
 /// What goes into which folder, so that a folder joins the one of the same name that is there already, without a question
-/// about that. Files that clash are still asked about. Second: folders that were joined, those inside first, which a move leaves empty.
-fn joined(paths: &[PathBuf], to: &Path, stop: &dyn Fn() -> bool) -> (Vec<(PathBuf, PathBuf)>, Vec<PathBuf>) {
+/// about that. Files that clash are still asked about.
+fn joined(paths: &[PathBuf], to: &Path, stop: &dyn Fn() -> bool) -> std::result::Result<Joined, String> {
     use tide_core::dir::{exact, itself};
     // A link counts as a thing of its own, never as the folder it leads to.
     let folder = |p: &Path| itself(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
-    let (mut out, mut empty) = (vec![], vec![]);
+    let mut j = Joined::default();
+    let mut out: Vec<Option<(PathBuf, PathBuf)>> = vec![];
+    let mut first: std::collections::HashMap<String, usize> = Default::default();
     let mut todo: Vec<(PathBuf, PathBuf)> = paths.iter().rev().map(|p| (p.clone(), to.to_path_buf())).collect();
     while let Some((p, d)) = todo.pop() {
         let t = d.join(p.file_name().unwrap_or_default());
         // Into itself: Windows says no to that in its own words.
         let same = alike(&p, &t) || tide_core::dir::inside(&d, &p);
-        match if !stop() && !same && folder(&p) && folder(&t) { std::fs::read_dir(exact(&p)).ok() } else { None } {
-            Some(v) => { todo.extend(v.flatten().map(|e| (p.join(e.file_name()), t.clone()))); empty.push(p); }
-            None => out.push((p, d)),
+        let goes = !stop() && !same && folder(&p);
+        // Two folders of one name from two places: they get a common one first, and then both join it.
+        if goes && !tide_core::dir::here(&t) {
+            let low = t.to_string_lossy().to_lowercase();
+            if let Some((q, d)) = first.get(&low).and_then(|&i| out[i].take_if(|x| folder(&x.0))) {
+                if let Err(e) = std::fs::create_dir(exact(&t)) { j.undo(); return Err(words(&e)); }
+                j.made.push(t.clone());
+                todo.push((p, d.clone()));
+                todo.push((q, d));
+                continue;
+            }
+            first.entry(low).or_insert(out.len());
+        }
+        match if goes && folder(&t) { std::fs::read_dir(exact(&p)).ok() } else { None } {
+            Some(v) => { todo.extend(v.flatten().map(|e| (p.join(e.file_name()), t.clone()))); j.empty.push(p); }
+            None => out.push(Some((p, d))),
         }
     }
-    empty.reverse();
-    (out, empty)
+    j.empty.reverse();
+    j.out = out.into_iter().flatten().collect();
+    Ok(j)
 }
+/// What goes into which folder, the folders that a move leaves empty, those inside first, and the ones made for it, the outermost first.
+#[derive(Default)]
+struct Joined { out: Vec<(PathBuf, PathBuf)>, empty: Vec<PathBuf>, made: Vec<PathBuf> }
+impl Joined { fn undo(&mut self) { while let Some(d) = self.made.pop() { sweep(&d); } } }
 fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     let (to, paths) = (spelled(&to), paths.iter().map(|p| clean(p)).collect::<Vec<_>>());
     plain_names(paths.iter().chain([&to]))?;
@@ -1223,16 +1340,21 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     if moving && same { return Ok((None, String::new())); }
     if paths.iter().any(|p| tide_core::dir::inside(&to, p) || alike(&to, p)) { return Err("A folder can't go into itself".into()); }
     let l = going(owner, format!("{} {} to {}", if moving { "Moving" } else { "Copying" }, so_many(paths.iter()), place(&to)), true);
-    let (v, empty) = joined(&paths, &to, &|| l.stopped());
-    plain_names(v.iter().map(|x| &x.0))?;
     // On its own drive a folder only gets another place, with whatever is in it.
     if !moving || paths.iter().any(|p| p.components().next() != to.components().next()) { plain_inside(&paths)?; }
+    let mut j = joined(&paths, &to, &|| l.stopped())?;
+    if let Err(e) = plain_names(j.out.iter().map(|x| &x.0)) { j.undo(); return Err(e); }
+    let (v, empty) = (std::mem::take(&mut j.out), std::mem::take(&mut j.empty));
     let mut by: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> = Default::default();
     for (p, d) in v { by.entry(d).or_default().push(p); }
     let into: Vec<PathBuf> = by.keys().cloned().collect();
     // Whatever is here already belongs to somebody. What takes such a place replaces it, and undo can't bring that back.
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
     let there: std::collections::HashSet<String> = if same { Default::default() } else { by.iter().flat_map(|(d, v)| v.iter().map(|p| d.join(p.file_name().unwrap_or_default()))).filter(|t| tide_core::dir::here(t)).map(|t| low(&t)).collect() };
+    // Several files that all want one name in there: when one of them took another's place, no way leads back.
+    let mut rivals: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
+    for (d, p) in by.iter().flat_map(|(d, v)| v.iter().map(move |p| (d, p))) { rivals.entry(low(&d.join(p.file_name().unwrap_or_default()))).or_default().push(p.clone()); }
+    rivals.retain(|_, v| v.len() > 1);
     let mut ran = if by.is_empty() { Ran { log: vec![], wrong: None, lost: vec![] } } else {
         engine(owner, &l, if same { FOF_RENAMEONCOLLISION } else { FILEOPERATION_FLAGS(0) }, (!moving).then(|| into.clone()), |f| unsafe {
             for (d, a) in &by {
@@ -1241,7 +1363,7 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
                 if moving { f.MoveItems(&a, &d) } else { f.CopyItems(&a, &d) }?;
             }
             Ok(())
-        }).map_err(plain)?
+        }).map_err(|e| { j.undo(); plain(e) })?
     };
     // Some drives do the work and don't tell. What was asked for and is there now was done.
     if ran.log.is_empty() && !same {
@@ -1254,17 +1376,32 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     let swept: Vec<PathBuf> = if moving { empty.iter().filter(|d| sweep(d)).cloned().collect() } else { vec![] };
     // Only the things that were asked for, not every file inside them.
     let ours: std::collections::HashSet<String> = into.iter().map(|p| low(p)).collect();
-    let top: Vec<&(Option<PathBuf>, PathBuf)> = ran.log.iter().filter(|(_, t)| t.parent().is_some_and(|d| ours.contains(&low(d)))).collect();
+    let mut once = std::collections::HashSet::new();
+    let top: Vec<&(Option<PathBuf>, PathBuf)> = ran.log.iter().filter(|(_, t)| t.parent().is_some_and(|d| ours.contains(&low(d))) && once.insert(low(t))).collect();
+    let mixed = moving && rivals.values().any(|v| {
+        let came = v.iter().filter(|p| ran.log.iter().any(|x| x.0.as_ref().is_some_and(|f| alike(f, p) || tide_core::dir::inside(f, p)))).count();
+        let names: std::collections::HashSet<String> = ran.log.iter().filter(|x| x.0.as_ref().is_some_and(|f| v.iter().any(|p| alike(f, p)))).map(|x| low(&x.1)).collect();
+        came > names.len()
+    });
+    j.made.retain(|d| !sweep(d));
     if top.is_empty() && swept.is_empty() { return match ran.wrong { Some(e) if !called_off(&e) => Err(plain(e)), _ => Ok((None, if empty.is_empty() { "Stopped, nothing changed" } else { "Nothing new to put there" }.into())) }; }
     let what = if !empty.is_empty() { so_many(paths.iter()) } else if top.len() == 1 { file_name(&top[0].1) } else { format!("{} items", top.len()) };
     let how = if moving { "moved" } else { "copied" };
     let halfway = ran.wrong.is_some() || l.stopped();
     let words = if halfway { format!("Stopped. What was {how} by then is in {}", place(&to)) } else { format!("{what} {how} to {}", place(&to)) };
-    if top.iter().any(|(_, t)| there.contains(&low(t))) { let words = format!("{words}. Something was replaced, so it can't be undone"); return Ok((Some(Done::Fixed(words.clone())), words)); }
-    let done = if !moving { Some(Done::Put(top.into_iter().cloned().collect())) } else if empty.is_empty() { as_one(format!("Moved a part of {what} to {}", place(&to)), moves(&ran.log)) } else {
+    if mixed || top.iter().any(|(_, t)| there.contains(&low(t))) { let words = format!("{words}. Something was replaced, so it can't be undone"); return Ok((Some(Done::Fixed(words.clone())), words)); }
+    let part = |how: &str| format!("{how} a part of {what} to {}", place(&to));
+    let new = j.made.iter().cloned().map(Done::Made);
+    let done = if !moving {
+        let d = Done::Put(top.into_iter().cloned().collect());
+        Some(if halfway { step(part("Copied"), new.chain([d]).collect()) } else if j.made.is_empty() { d } else { step(format!("Copied {what} to {}", place(&to)), new.chain([d]).collect()) })
+    } else if empty.is_empty() {
+        let v = moves(&ran.log);
+        if halfway && !v.is_empty() { Some(step(part("Moved"), v)) } else { as_one(part("Moved"), v) }
+    } else {
         // Two folders became one. Only what came goes back, into folders that are made again first, the outermost before the others.
-        let steps = moves(&ran.log).into_iter().chain(swept.into_iter().map(|d| Done::Gone(d, true))).collect();
-        Some(Done::Steps { said: format!("Moved {what} to {}", place(&to)), steps, name: None })
+        let steps = new.chain(moves(&ran.log)).chain(swept.into_iter().map(|d| Done::Gone(d, true))).collect();
+        Some(step(if halfway { part("Moved") } else { format!("Moved {what} to {}", place(&to)) }, steps))
     };
     Ok((done, words))
 }
@@ -1320,7 +1457,10 @@ fn copy2(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     }).map_err(plain)?;
     if ran.log.is_empty() { return match ran.wrong { Some(e) if !called_off(&e) => Err(plain(e)), _ => Ok((None, "Stopped, nothing changed".into())) }; }
     let said = format!("Made a copy of {}", so_many(v.iter().map(|x| &x.0)));
-    let words = if ran.wrong.is_some() || l.stopped() { "Stopped. Undo takes away what was copied by then".into() } else if ran.log.len() < v.len() { format!("{} of {} copied", ran.log.len(), v.len()) } else { said.clone() };
+    let halfway = ran.wrong.is_some() || l.stopped();
+    let words = if halfway { "Stopped. Undo takes away what was copied by then".into() } else if ran.log.len() < v.len() { format!("{} of {} copied", ran.log.len(), v.len()) } else { said.clone() };
+    // In the list and when it is done again it is what it was: not all of it.
+    let said = if halfway { format!("Copied a part of {}", so_many(v.iter().map(|x| &x.0))) } else if ran.log.len() < v.len() { words.clone() } else { said };
     Ok((Some(step(said, vec![Done::Put(ran.log)])), words))
 }
 fn gather(owner: isize, mut paths: Vec<PathBuf>) -> Out {
@@ -1344,8 +1484,8 @@ fn gather(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     if steps.is_empty() { sweep(&new); return match wrong { Some(e) if !called_off(&e) => Err(plain(e)), _ => Ok((None, "Stopped, nothing changed".into())) }; }
     let n = log.iter().filter(|x| x.1.parent() == Some(&new)).count();
     steps.insert(0, Done::Made(new.clone()));
-    let said = format!("Put {} into a new folder", so_many(paths.iter()));
-    Ok((Some(Done::Steps { said: said.clone(), steps, name: Some(new) }), if n < paths.len() { format!("{n} of {} are in the new folder", paths.len()) } else { said }))
+    let said = if n < paths.len() { format!("{n} of {} are in the new folder", paths.len()) } else { format!("Put {} into a new folder", so_many(paths.iter())) };
+    Ok((Some(Done::Steps { said: said.clone(), steps, name: Some(new) }), said))
 }
 /// Makes a folder and those above it that are missing, and notes down which.
 pub fn make_way(d: &Path, made: &mut Vec<PathBuf>) -> std::result::Result<(), String> {
@@ -1379,7 +1519,7 @@ fn sort(owner: isize, mut v: Vec<(PathBuf, PathBuf)>) -> Out {
     if steps.is_empty() { away(&made); return Err(if l.stopped() { "Stopped, nothing changed".into() } else { wrong.filter(|e| !called_off(e)).map(plain).unwrap_or_else(|| "Nothing could be moved, all of it is in use".into()) }); }
     let went = v.iter().filter(|x| !tide_core::dir::here(&x.0)).count();
     let folders = log.iter().filter_map(|x| x.1.parent()).collect::<std::collections::HashSet<_>>().len();
-    let said = format!("Sorted {} into {}", so_many(v.iter().map(|x| &x.0)), if folders == 1 { "one folder".into() } else { format!("{folders} folders") });
+    let said = format!("Sorted {} into {}", so_many(v.iter().map(|x| &x.0).filter(|p| !tide_core::dir::here(p))), if folders == 1 { "one folder".into() } else { format!("{folders} folders") });
     // Folders that nothing came into are taken away again.
     made.retain(|d| !sweep(d));
     let steps = made.into_iter().map(Done::Made).chain(steps).collect();
@@ -1586,8 +1726,8 @@ impl IOperationsProgressDialog_Impl for Dial_Impl {
     fn StopProgressDialog(&self) -> Result<()> { Ok(()) }
     fn SetOperation(&self, _: SPACTION) -> Result<()> { Ok(()) }
     fn SetMode(&self, _: u32) -> Result<()> { Ok(()) }
-    fn UpdateProgress(&self, _: u64, _: u64, size: u64, of: u64, files: u64, all: u64) -> Result<()> { self.live.files.store(files, Relaxed); self.live.of.store(all, Relaxed); self.live.at(size, of); Ok(()) }
-    fn UpdateLocations(&self, _: Ref<IShellItem>, _: Ref<IShellItem>, i: Ref<IShellItem>) -> Result<()> { if let Some(p) = i.as_ref().and_then(on_disk) { *self.live.now.hold() = file_name(&p); } Ok(()) }
+    fn UpdateProgress(&self, _: u64, _: u64, size: u64, of: u64, _: u64, _: u64) -> Result<()> { self.live.at(size, of); Ok(()) }
+    fn UpdateLocations(&self, _: Ref<IShellItem>, _: Ref<IShellItem>, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
     fn ResetTimer(&self) -> Result<()> { Ok(()) }
     // The clock stands still while Windows waits for an answer.
     fn PauseTimer(&self) -> Result<()> { self.live.asks.store(true, Relaxed); Ok(()) }

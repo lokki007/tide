@@ -113,16 +113,18 @@ fn marks_somebody_holds_are_not_written_over() {
     use std::os::windows::fs::OpenOptionsExt;
     let d = Own::new("held");
     let f = d.0.join("marks.txt");
-    std::fs::write(&f, "tide-marks 1\nat=C:\\a.txt\tstar\nat=C:\\b.txt\tstar\n").unwrap();
+    std::fs::write(&f, "tide-marks 1\nat=C:\\a.txt\ttag=Amber\nat=C:\\b.txt\tstar\n").unwrap();
     let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
     let m = Mutex::new(Marks::load(&f));
     assert!(!late(&m), "still held");
-    assert!(m.lock().unwrap().star(Path::new("C:\\c.txt"), true));
+    for p in ["C:\\c.txt", "C:\\a.txt"] { assert!(m.lock().unwrap().star(Path::new(p), true)); }
     assert!(save(&m).is_err());
     drop(held);
     save(&m).unwrap();
     let t = std::fs::read_to_string(&f).unwrap();
     for w in ["C:\\a.txt", "C:\\b.txt", "C:\\c.txt"] { assert!(t.contains(w), "{w} in {t}"); }
+    let a = Marks::load(&f).get(Path::new("C:\\a.txt")).cloned().unwrap();
+    assert!(a.star && a.has("amber"), "what it had stays beside what is new: {a:?}");
     assert!(!d.0.join("marks-not-read.txt").exists() && !late(&m));
     // Without a change it is taken in all the same.
     let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();

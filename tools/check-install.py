@@ -45,9 +45,12 @@ def wait(f):
 ENTRY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Tide"
 at, menu, store = os.path.join(APP, r"Programs\Tide\tide.exe"), os.path.join(APP, r"Menu\Tide.lnk"), os.path.join(APP, "Tide")
 def entry(): return value(ENTRY, "UninstallString")
+# Somebody else's, in the same folder.
+others = ["archive.idx", "draft.old", "forecast.new", "kinds", "marks-not-read-me.md", "mine.txt"]
 def write():
     os.makedirs(os.path.join(store, "kinds"), exist_ok=True)
-    for n in ("tide.txt", "marks.txt", "marks-not-read (2).txt", "C.idx", r"kinds\file.txt", "mine.txt"): open(os.path.join(store, n), "w").write("x")
+    for n in ("tide.txt", "marks.txt", "marks-not-read (2).txt", "tide.txt.12-3.new", "C.idx", r"kinds\file.txt", r"kinds\file.personal", *others):
+        if n != "kinds": open(os.path.join(store, n), "w").write("" if n == r"kinds\file.txt" else "x")
 try:
     drop(CORNER)
     ok("it installs", run(EXE, "--install") == 0 and os.path.exists(at) and open(at, "rb").read() == open(EXE, "rb").read())
@@ -63,7 +66,7 @@ try:
     ok("it comes back, with its place in the Start menu", run(EXE, "--install") == 0 and os.path.exists(menu))
     ok("with the settings as well this time", run(at, "--uninstall", "--quiet", "--all") == 0 and wait(lambda: not os.path.exists(os.path.dirname(at))) and not os.path.exists(menu))
     left = os.listdir(store) if os.path.isdir(store) else None
-    ok(f"only a file that isn't Tide's is still there {left if left != ['mine.txt'] else ''}", left == ["mine.txt"])
+    ok(f"only files that aren't Tide's are still there {left if left != others else ''}", left == others and os.listdir(os.path.join(store, "kinds")) == ["file.personal"])
     ok("nothing is left among the temporary files", wait(lambda: not os.listdir(TMP)))
     left = []
     def look(key):

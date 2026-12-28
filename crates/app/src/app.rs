@@ -46,8 +46,15 @@ pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<P
     With(PathBuf), Props(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook, /// A place only Windows has, such as This PC with its phones and cameras.
     Windows(String) }
 
+/// The stash as it was saved. `None` when it is there and can't be read just now.
+fn read_stash() -> Option<Vec<PathBuf>> {
+    match tide_core::store::read(&crate::work::store().join("stash.txt"), 4 << 20) {
+        Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => None,
+        t => Some(String::from_utf8_lossy(&t.unwrap_or_default()).lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect()),
+    }
+}
 /// The stash of last time is there but could not be read.
-static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The lines between the pieces, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Grip { Side, Preview, Column(u8), Split, Wide(Field) }
@@ -916,6 +923,18 @@ impl App {
                 // A window out of sight reads its folder again when it is shown.
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
                 News::Kept(d) => self.unspoilt(d),
+                News::Grew(d, p) => self.grew(d, &p),
+                News::Stash => self.keep_stash(),
+                News::Parted(r) => {
+                    let off = |a: &mut App| {
+                        if let Some(h) = &mut a.hits { let n = h.len(); Rc::make_mut(h).retain(|i| !i.path.starts_with(&r)); if h.len() != n { a.sel.clear(); a.cur = None; a.see(); } }
+                        // Answers that are still on their way know nothing of it.
+                        if !a.query.s.is_empty() && !a.untouched() { a.asks(); }
+                        a.reload();
+                    };
+                    off(self);
+                    self.over_there(off);
+                }
                 News::Say(t) => self.say(&t),
                 // Something that is drawn turned out to be there, or gone.
                 News::Glance => self.relist(true),
@@ -1024,6 +1043,16 @@ impl App {
     }
     /// It could not be taken back, so it stands in its line again, on top of those that were to follow.
     pub fn unspoilt(&mut self, d: Done) { if matches!(d, Done::Undone(..)) { self.redo.borrow_mut().push(d) } else { self.wait_on(); self.can_undo(d); } }
+    /// Undoing would take something along that came later. That is asked first; until then the step stands in its line again.
+    fn grew(&mut self, d: Done, p: &Path) {
+        let redo = matches!(d, Done::Undone(..));
+        let n = if redo { self.redo.borrow_mut().push(d); None } else { self.wait_on(); Some(self.can_undo(d)) };
+        self.ask(&format!("Something in {} has changed since", p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()), "What was added or changed there goes along, to where the folder was before or to the Recycle Bin.", None, "Go on", move |a, _| {
+            let d = match n { Some(n) => { let mut u = a.undo.borrow_mut(); u.iter().position(|x| x.0 == n).map(|i| u.remove(i).1) } None => a.redo.borrow_mut().pop() };
+            match d { Some(d) => { a.toast = None; a.work.push(Job::Op(Op::Sure(d))) } None => a.say("Something else was done meanwhile. Look at the list again") }
+            After::None
+        });
+    }
     /// What was still to be undone after the one that failed goes back in the line.
     fn wait_on(&mut self) { for d in std::mem::take(&mut self.queue) { self.can_undo(d); } }
     /// Whether what the message offers can still be taken back: another window may have done so meanwhile.
@@ -1102,23 +1131,29 @@ impl App {
     pub fn stash_add(&mut self, v: Vec<PathBuf>) { self.beat(Beat::Stash);
         for p in v { let mut s = self.stash.borrow_mut(); if !s.contains(&p) { s.push(p) } }
         self.keep_stash();
+        if UNREAD.load(std::sync::atomic::Ordering::Relaxed) { self.say("Another program has the file of the stash open. It is saved as soon as that is over"); }
     }
     /// The stash is there again after a restart.
     fn keep_stash(&self) {
-        if UNREAD.load(std::sync::atomic::Ordering::Relaxed) { return; }
+        if UNREAD.load(std::sync::atomic::Ordering::Relaxed) {
+            // What was in it comes first, and what was put there meanwhile after it.
+            let Some(mut v) = read_stash() else { return };
+            UNREAD.store(false, std::sync::atomic::Ordering::Relaxed);
+            let mut s = self.stash.borrow_mut();
+            v.extend(s.drain(..).filter(|p| !v.contains(p)).collect::<Vec<_>>());
+            *s = v;
+        }
         let t: String = self.stash.borrow().iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.chars().any(char::is_control)).map(|p| p + "\n").collect();
         tide_core::store::later(crate::work::store().join("stash.txt"), t.into());
         NUDGE.set(true);
     }
     /// What was thrown away meanwhile leaves the stash. A drive that isn't there now may come back, so its files stay.
     fn fetch_stash(&mut self) {
-        let read = || tide_core::store::read(&crate::work::store().join("stash.txt"), 4 << 20);
-        let wait = |e: &std::io::Error| !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData);
-        let mut t = read();
-        // Another program has it open for a moment. If it stays so, nothing is written over it this time.
-        for _ in 0..20 { if !t.as_ref().is_err_and(wait) { break; } std::thread::sleep(std::time::Duration::from_millis(50)); t = read(); }
-        UNREAD.store(t.as_ref().is_err_and(wait), std::sync::atomic::Ordering::Relaxed);
-        let v: Vec<PathBuf> = String::from_utf8_lossy(&t.unwrap_or_default()).lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+        let mut t = read_stash();
+        // Another program has it open for a moment. If it stays so, nothing is written over it until it can be read.
+        for _ in 0..20 { if t.is_some() { break; } std::thread::sleep(std::time::Duration::from_millis(50)); t = read_stash(); }
+        UNREAD.store(t.is_none(), std::sync::atomic::Ordering::Relaxed);
+        let v = t.unwrap_or_default();
         if v.is_empty() { return; }
         *self.stash.borrow_mut() = v.clone();
         self.work.later(move |_| v.into_iter().filter(|p| tide_core::dir::thrown_away(p)).collect::<Vec<_>>(), |a, gone| if !gone.is_empty() { a.stash.borrow_mut().retain(|p| !gone.contains(p)); a.keep_stash(); });

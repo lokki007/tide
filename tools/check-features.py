@@ -165,6 +165,7 @@ def _(t):
 @f(7)
 def _(t):
     t.put("kaleidoscope.txt"); o = t.run("type kaliedoscope", "wait 700", "names", "say x", live=True); t.has("two letters swapped", o, '"kaleidoscope.txt"')
+    o = t.run("type kaleidoscope", "wait 700", f"part {LETTER}:\\", "wait 700", "names", live=True); t.no("a drive that is taken away takes its answers along", o, "kaleidoscope.txt")
     t.put("kaliedoscope real.txt"); o = t.run("type kaliedoscope", "wait 700", "names", live=True); t.ok("what fits comes first", names(o)[0] == "kaliedoscope real.txt", o)
 @f(8)
 def _(t):

@@ -157,7 +157,7 @@ impl App {
         more.push(Entry::gap());
         if let Some(d) = folder { more.push(m.skip(d)) }
         more.push(m.cmd("who", "\u{E72E}"));
-        o.push(Entry::more(MORE, "More", more));
+        o.push(Entry::more(MORE, "More from Tide", more));
         o.extend(last(true));
         (strip, tidy(o))
     }
@@ -185,7 +185,7 @@ impl App {
             o.extend([Entry::gap(), m.places(d, &cmds::key_of(&self.prefs, "new-window"))]);
             o.push(m.said("copy-path", "\u{E71B}", "Copy as path"));
             o.push(m.pin(d));
-            o.push(Entry::more(MORE, "More", vec![m.cmd("copy-linux", "\u{E71B}"), m.cmd("copy-tree", "\u{E8FD}"), Entry::gap(), m.skip(d)]));
+            o.push(Entry::more(MORE, "More from Tide", vec![m.cmd("copy-linux", "\u{E71B}"), m.cmd("copy-tree", "\u{E8FD}"), Entry::gap(), m.skip(d)]));
             o.extend(last(true));
         }
         tidy(o)
@@ -201,7 +201,7 @@ impl App {
                 o.extend([Entry::gap(), Entry::new("\u{E71B}", "Copy as path", Own::Act(Act::CopyPath)), m.pin(d)]);
                 if pinned { o.push(Entry::new("\u{E8AC}", "Another name here", Own::Called)); if self.prefs.called(d).is_some() { o.push(Entry::new("\u{E777}", "Its real name", Own::Real)) } }
                 else if d.parent().is_some() { o.push(m.cmd("tag", "\u{E8EC}")) }
-                o.push(Entry::more(MORE, "More", vec![m.cmd("copy-tree", "\u{E8FD}"), m.skip(d), m.cmd("who", "\u{E72E}")]));
+                o.push(Entry::more(MORE, "More from Tide", vec![m.cmd("copy-tree", "\u{E8FD}"), m.skip(d), m.cmd("who", "\u{E72E}")]));
                 o.extend(last(true));
             }
             Place::Coll(id) => o.extend([Entry::gap(), Entry::new("\u{E8AC}", "Rename", Own::Act(Act::Coll(CollDo::Rename(id.clone())))), Entry::new("\u{E713}", "Folders and colours", Own::Folders(id.clone())), Entry::gap(), Entry::new("\u{E74D}", "Take it off the list", Own::Act(Act::Coll(CollDo::Remove(id.clone()))))]),
@@ -422,7 +422,7 @@ mod tests {
     fn e(t: &str) -> Entry { if t == "-" { Entry::gap() } else { Entry { glyph: "", text: t.into(), key: String::new(), on: None, does: Does::Go(Own::Open) } } }
     fn m(strip: &[&str], rows: &[&str]) -> Menu {
         let mut rows: Vec<Entry> = rows.iter().map(|t| e(t)).collect();
-        for r in &mut rows { if r.text == "More" { r.does = Does::More(vec![e("one").key("Ctrl+1"), e("two")]) } }
+        for r in &mut rows { if r.text == "More from Tide" { r.does = Does::More(vec![e("one").key("Ctrl+1"), e("two")]) } }
         Menu { about: String::new(), v: vec![], back: None, whole: false, strip: strip.iter().map(|t| e(t)).collect(), rows, open: None, at: None, tops: [0.0; 2], from: (0.0, 0.0), wish: None, grow: Spring::at(1.0) }
     }
     #[test]
@@ -432,7 +432,7 @@ mod tests {
     }
     #[test]
     fn the_keys_go_round_and_never_rest_on_a_line_between() {
-        let mut x = m(&["cut", "copy"], &["Open", "-", "Stash", "More"]);
+        let mut x = m(&["cut", "copy"], &["Open", "-", "Stash", "More from Tide"]);
         let mut seen = vec![];
         for _ in 0..5 { x.at = x.step(true); seen.push(x.at.unwrap()); }
         assert_eq!(seen, [(1, 0), (1, 2), (1, 3), (0, 0), (1, 0)]);
@@ -446,7 +446,7 @@ mod tests {
     }
     #[test]
     fn a_letter_and_a_key_find_their_line() {
-        let mut x = m(&[], &["Open", "-", "Move", "More"]);
+        let mut x = m(&[], &["Open", "-", "Move", "More from Tide"]);
         x.at = x.letter('m');
         assert_eq!(x.at, Some((1, 2)));
         x.at = x.letter('M');

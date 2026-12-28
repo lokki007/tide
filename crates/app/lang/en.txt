@@ -373,7 +373,6 @@ Another name here
 What to call it here
 Only in the side bar. The folder keeps its name. Leave it empty for the real one.
 Its real name
-More
 The layout of {}
 Only what lies right in it
 Two folders deep
@@ -1167,3 +1166,9 @@ locked
 {} ends in a dot or a space, which Windows mixes up with other names. Rename it first
 {} of {} moved to the Recycle Bin, the rest are not there any more
 Something else has that name now. It is still in the Recycle Bin
+Copied a part of {}
+Copied a part of {} to {}
+Something in {} has changed since
+What was added or changed there goes along, to where the folder was before or to the Recycle Bin.
+Another program has the file of the stash open. It is saved as soon as that is over
+More from Tide

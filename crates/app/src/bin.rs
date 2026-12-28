@@ -125,10 +125,8 @@ pub fn drop_for_good(owner: isize, ids: &[PathBuf]) -> std::result::Result<Strin
     let mine = mine();
     let l = shell::going(owner, if ids.len() == 1 { "Deleting for good".into() } else { format!("Deleting {} items for good", ids.len()) }, true);
     let (mut n, mut wrong) = (0, None);
-    for (i, id) in ids.iter().enumerate() {
+    for id in ids {
         l.at(0, 0);
-        l.files.store(i as u64, Relaxed);
-        l.of.store(ids.len() as u64, Relaxed);
         if l.stopped() { wrong = Some("Stopped".to_string()); break; }
         if !is_binned(id, &mine) { continue; }
         // The note goes last: as long as something is left, it says what that was.

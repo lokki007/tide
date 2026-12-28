@@ -35,7 +35,7 @@ One file of 5 MB, written in Rust. No account, no advertising, and it never goes
 - **Files:** rename many at once with a look at the result first, unpack and make zips, turn and resize pictures, copy the text out of a screenshot, put files on a stash and take them along, see which program holds a file.
 - **Order:** tags, stars, pinned folders, and searches kept as a collection. Old installers, exact copies and leftover logs in one place, to clear out when you like.
 - **Paths:** paste one in any form, with quotes, as a link, from a Linux shell, even to a folder that has moved since.
-- **Yours:** drag any edge, change any shortcut, choose the size of text and lines, light and dark with Windows. Each group of settings goes back with one click.
+- **Yours:** drag any edge, change the shortcuts of commands, choose the size of text and lines, light and dark with Windows. Each group of settings goes back with one click.
 - **For everyone:** every button by keyboard, a high contrast that follows Windows, no movement when Windows shows none, support for screen readers, and seven languages.
 - **For people who write code:** projects with their extra working copies folded away, Git marks, buttons for the terminal and your editor. Can be switched off.
 

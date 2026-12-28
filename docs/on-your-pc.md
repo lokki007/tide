@@ -33,7 +33,7 @@ The first two install Tide as well, so that nothing breaks when you tidy up your
 - **Ctrl+T** opens a new window; Tide has no tabs. **Ctrl+D** puts files on the stash; Delete deletes.
 - **F2 with several files** shows all the new names before anything happens.
 
-Every key can be changed in *Settings, Shortcuts*.
+The key of every command can be changed in *Settings, Shortcuts*. A few that move around, such as Enter and Backspace, stay as they are.
 
 **Undo has limits.** It can't bring back what Windows replaced after you said yes, or what was deleted for good. A file that may be another one by now is left alone. And on drives without short file names, a very long name can't go to the Recycle Bin, so undoing a copy with such a name asks before it deletes. Tide tells you each time.
 

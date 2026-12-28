@@ -72,6 +72,12 @@ pub enum News {
     /// Bytes, files, and whether that is all of it.
     Weight(PathBuf, u64, u64, bool),
     /// And whether it was something taken back, or done again after that.
+    /// Not taken back yet: somebody did something in this folder since, and it would go along.
+    Grew(shell::Done, PathBuf),
+    /// This drive is gone.
+    Parted(String),
+    /// The stash of last time may be there to read now.
+    Stash,
     Did(Result<(Option<shell::Done>, String), String>, bool),
     Changed,
     /// Files that have another name or place now, or none.
@@ -290,7 +296,7 @@ impl Work {
         self.refresh_home();
     }
     pub fn want(&self, n: Wants) { { let mut w = self.wants.change(); if *w == n { return; } let old = std::mem::replace(&mut *w, n); if (old.large, old.months) != (w.large, w.months) { self.tidied.hold().0 = None; } } self.refresh_home(); }
-    /// Changes tags, stars, notes or colours. Seen at once in every window, and written down.
+    /// Changes tags and stars. Seen at once in every window, and written down.
     pub fn mark(self: &Arc<Self>, f: impl FnOnce(&mut Marks)) {
         f(&mut self.marks.hold());
         self.all(|| News::Marks);
@@ -298,7 +304,10 @@ impl Work {
         std::thread::spawn(move || w.write_marks());
     }
     pub fn marked(&self) -> std::sync::MutexGuard<'_, Marks> { self.marks.hold() }
-    fn write_marks(&self) { if let Err(e) = marks::save(&self.marks) { self.all(|| News::Say(format!("The tags could not be saved: {}", shell::words(&e)))) } }
+    fn write_marks(&self) {
+        if marks::late(&self.marks) { self.all(|| News::Marks); }
+        if let Err(e) = marks::save(&self.marks) { self.all(|| News::Say(format!("The tags could not be saved: {}", shell::words(&e)))) }
+    }
     /// Whether a link leads to another computer that nobody said yes to. Then nothing at `p` may be asked for.
     fn away(&self, p: &Path) -> bool { dir::abroad(p).is_some_and(|l| !self.passed.hold().iter().any(|d| dir::same(&l, d))) }
     /// Somebody said yes.
@@ -329,7 +338,9 @@ impl Work {
                 let _on = on;
                 unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
                 match j {
-                    Job::Op(o) => { let again = match &o { shell::Op::Undo(d) if d.stays() => Some(d.clone()), _ => None };
+                    Job::Op(shell::Op::Undo(d)) if d.grown().is_some_and(|p| { w.tell(id, News::Grew(d.clone(), p)); true }) => {}
+                    Job::Op(o) => { let o = if let shell::Op::Sure(d) = o { shell::Op::Undo(d) } else { o };
+                        let again = match &o { shell::Op::Undo(d) if d.stays() => Some(d.clone()), _ => None };
                         let back = matches!(o, shell::Op::Undo(_));
                         let returned = if let shell::Op::Undo(d) = &o { d.returns() } else { vec![] };
                         let r = shell::run_op(id, o);
@@ -586,7 +597,7 @@ impl Work {
         s.due.hold().insert(String::new(), 0);
         s.heard.notify_all();
         s.lose();
-        self.all(|| News::Index);
+        self.all(|| News::Parted(root.into()));
         self.refresh_home();
     }
     /// Now and then: marks follow files that moved behind our back.
@@ -596,7 +607,8 @@ impl Work {
         for n in 0u64.. {
             std::thread::sleep(Duration::from_secs(10));
             if self.stop.load(Relaxed) { return; }
-            if marks::late(&self.marks) { self.write_marks(); self.all(|| News::Marks); }
+            self.write_marks();
+            if crate::app::UNREAD.load(Relaxed) { self.all(|| News::Stash); }
             // Twice in a row: some drives are away for a moment when the PC wakes up.
             let gone = walk::gone(&self.drives().iter().map(|s| s.root.clone()).collect::<Vec<_>>());
             for r in gone.iter().filter(|r| away.contains(r)) { self.part(r); }

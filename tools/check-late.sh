@@ -48,14 +48,29 @@ gone() {
     new gone; for n in one two; do echo $n > "$P/gone/a/$n.txt"; done; echo x > "$P/gone/b/x.txt"
     O=$(T gone "go $W\\a" "wait 300" "place home" "wait 200" "type This PC" "key alt+25" "wait 400" "names"); says "an answer to words that were left behind does not take the place of a folder" '"one.txt"' "$O"
 }
-held() {
-    # Another program, a backup for example, has the stash open while Tide begins.
-    new held; echo x > "$P/held/a/x.txt"; echo y > "$P/held/a/y.txt"; printf '%s\\a\\x.txt\n' "$W" > "$P/held/store/stash.txt"
-    powershell -NoProfile -Command "\$f=[IO.File]::Open('$W\\store\\stash.txt','Open','Read','None'); New-Item '$W\\ready' | Out-Null; Start-Sleep 8; \$f.Close()" & H=$!
-    for _ in $(seq 100); do [ -e "$P/held/ready" ] && break; sleep 0.1; done
-    T held "go $W\\a" "wait 300" "pick y.txt" "run stash" "wait 100" >/dev/null; wait $H
-    is "a stash that can't be read just now is not written over" "$W\\a\\x.txt" "$(tr -d '\r' < "$P/held/store/stash.txt")"
+# grab <own folder> <seconds>: another program, a backup for example, has the stash and the tags open while Tide begins.
+grab() {
+    new "$1"; echo x > "$P/$1/a/x.txt"; echo y > "$P/$1/a/y.txt"; printf '%s\\a\\x.txt\n' "$W" > "$P/$1/store/stash.txt"; printf 'tide-marks 1\ntag=e3aa5c\tAmber\nat=%s\\a\\x.txt\ttag=Amber\n' "$W" > "$P/$1/store/marks.txt"
+    powershell -NoProfile -Command "\$f='stash.txt','marks.txt' | %{ [IO.File]::Open('$W\\store\\'+\$_,'Open','Read','None') }; New-Item '$W\\ready' | Out-Null; Start-Sleep $2; \$f | %{ \$_.Close() }" & H=$!
+    for _ in $(seq 100); do [ -e "$P/$1/ready" ] && break; sleep 0.1; done
 }
-for f in late back colls words blocks gone held; do $f > "$P/$f.out" & done; wait
+held() {
+    grab held 8; O=$(T held "go $W\\a" "wait 300" "pick y.txt" "run stash" "wait 100" "say x"); wait $H
+    is "a stash that can't be read just now is not written over" "$W\\a\\x.txt" "$(tr -d '\r' < "$P/held/store/stash.txt")"; says "and that is said" "Another program has the file of the stash open" "$O"
+}
+freed() {
+    grab freed 3; T freed "go $W\\a" "wait 5000" "pick x.txt" "run star" "pick y.txt" "run stash" "wait 300" "close" >/dev/null; wait $H
+    is "once it can be read, both are in it" "$W\\a\\x.txt $W\\a\\y.txt" "$(tr -d '\r' < "$P/freed/store/stash.txt" | tr '\n' ' ' | sed 's/ $//')"
+    M=$(grep 'x.txt' "$P/freed/store/marks.txt"); says "a file keeps its tag" "tag=Amber" "$M"; says "beside its new star" "star" "$M"
+}
+since() {
+    new since; mkdir -p "$P/since/b/Book"; echo x > "$P/since/b/Book/x.txt"
+    # Something is put into the folder that was moved, and then the move is taken back.
+    ( while [ ! -e "$P/since/a/Book/x.txt" ]; do sleep 0.05; done; sleep 0.5; echo later > "$P/since/a/Book/later.txt" ) &
+    O=$(T since "go $W\\a" "wait 300" "move $W\\b\\Book|$W\\a" "done" "wait 2000" "key ctrl+5A" "wait 500" "panel" "key 1b" "wait 200" "undo" "key ctrl+5A" "wait 700" "panel" "key 0D" "done" "undo"); wait
+    says "what came in since is asked about" "Something in Book has changed since" "$O"; says "no leaves it as it is, and it can still be undone" 'undo ["Moved Book to a"] redo 0' "$O"
+    says "and yes takes it along" 'undo [] redo 1' "$O"; is "all of it is there" "b/Book/later.txt b/Book/x.txt " "$(there since)"
+}
+for f in late back colls words blocks gone held freed since; do $f > "$P/$f.out" & done; wait
 cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
 [ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

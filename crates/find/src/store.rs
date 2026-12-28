@@ -51,12 +51,25 @@ pub fn later(p: PathBuf, b: Vec<u8>) {
 }
 /// Waits until all of it is written. For the end of the program, and before anything is read again.
 pub fn rest() { let _ = DONE.wait_timeout_while(due(), std::time::Duration::from_secs(5), |d| d.1); }
+/// Whether Tide itself writes a file of this name into its folder. Anything else there is somebody else's.
+pub fn ours(n: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "marks-not-read.txt" | "stash.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt")
+        || n.strip_suffix(".idx").is_some_and(|l| l.len() == 1 && l.as_bytes()[0].is_ascii_uppercase())
+        || n.strip_prefix("marks-not-read (").and_then(|n| n.strip_suffix(").txt")).is_some_and(digits)
+        || half(n)
+}
+/// One that was being written: "marks.txt.<program>-<number>.new", or as 0.3 called it.
+fn half(n: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    matches!(n, "tide.new" | "picture-words.new") || n.strip_suffix(".new").and_then(|n| n.rsplit_once('.')).is_some_and(|(n, no)| !half(n) && ours(n) && no.split_once('-').is_some_and(|(a, b)| digits(a) && digits(b)))
+}
 /// Takes away what a program that was stopped in the middle left beside its files. For the start.
 pub fn sweep(d: &Path) {
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
         let old = || e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 600);
-        if (n.ends_with(".new") || n.contains(".new") && n.rsplit_once(".new").is_some_and(|r| r.1.bytes().all(|c| c.is_ascii_digit())) || n.ends_with(".tmp")) && e.path().is_file() && old() { let _ = std::fs::remove_file(e.path()); }
+        if half(&n) && e.path().is_file() && old() { let _ = std::fs::remove_file(e.path()); }
     }
 }
 
@@ -86,11 +99,13 @@ mod tests {
         assert!(b.len() == 5000 && b.iter().all(|c| *c == b[0]));
         assert_eq!(std::fs::read_dir(d.join("in")).unwrap().count(), 1);
         // Leftovers of another day go, somebody else's files stay.
-        for (n, age) in [("b.txt.12-3.new", 900), ("marks.new99", 900), ("c.txt.1-1.new", 0), ("my.newer", 900)] { let f = std::fs::File::create(d.join("in").join(n)).unwrap(); f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap(); }
+        for (n, age) in [("stash.txt.12-3.new", 900), ("C.idx.7-0.new", 900), ("tide.new", 900), ("marks.txt.1-1.new", 0), ("Report.new", 900), ("Records.tmp", 900), ("b.txt.12-3.new", 900), ("my.newer", 900)] { let f = std::fs::File::create(d.join("in").join(n)).unwrap(); f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap(); }
         sweep(&d.join("in"));
         let mut left: Vec<String> = std::fs::read_dir(d.join("in")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         left.sort();
-        assert_eq!(left, ["a.txt", "c.txt.1-1.new", "my.newer"]);
+        assert_eq!(left, ["Records.tmp", "Report.new", "a.txt", "b.txt.12-3.new", "marks.txt.1-1.new", "my.newer"]);
+        for n in ["marks-not-read (2).txt", "C.idx", "tide.txt", "tide.txt.4-5.new"] { assert!(ours(n), "{n}"); }
+        for n in ["draft.old", "forecast.new", "archive.idx", "marks-not-read-me.md", "marks-not-read (x).txt", "tide.txt.a-5.new", "c.idx"] { assert!(!ours(n), "{n}"); }
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

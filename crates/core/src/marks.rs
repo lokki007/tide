@@ -198,14 +198,19 @@ pub fn colour_of(tag: &str) -> u32 {
 static ONE: Mutex<()> = Mutex::new(());
 /// Another program had the file open when Tide began: this reads it after all. Whether something came of it. A worker's job.
 pub fn late(m: &Mutex<Marks>) -> bool { let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); hold(m).blind && see(m) }
-/// What was marked meanwhile counts more than what the file says about the same thing.
+/// What was marked meanwhile comes to what the file says about the same thing: nobody could take away what they did not see.
 fn see(m: &Mutex<Marks>) -> bool {
     let file = hold(m).file.clone();
     let mut n = Marks::load(&file);
     if n.blind { return false; }
     let mut m = hold(m);
     for t in std::mem::take(&mut m.tags) { if !n.tags.iter().any(|x| low(&x.name) == low(&t.name)) { n.tags.push(t) } }
-    n.all.append(&mut m.all);
+    for (k, e) in std::mem::take(&mut m.all) {
+        match n.all.get_mut(&k).filter(|o| o.gone == 0) {
+            Some(o) => { for t in e.mark.tags { if !o.mark.has(&t) { o.mark.tags.push(t) } } o.mark.star |= e.mark.star; o.id = e.id.or(o.id); o.gone = e.gone; }
+            None => { n.all.insert(k, e); }
+        }
+    }
     n.changed = m.changed;
     *m = n;
     true

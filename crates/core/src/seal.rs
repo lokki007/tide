@@ -7,13 +7,15 @@ use std::path::Path;
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Seal { id: Option<Id>, made: u64, size: u64, written: u64 }
+pub struct Seal { id: Option<Id>, made: u64, size: u64, written: u64, /// When this was noted, on the clock that files use.
+    at: u64 }
+fn clock() -> u64 { std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos() as u64 / 100 + 116_444_736_000_000_000) }
 impl Seal {
     /// A worker's job. `None` when it is not there.
     pub fn of(p: &Path) -> Option<Seal> {
         let f = look(p)?;
         let m = f.metadata().ok()?;
-        Some(Seal { id: number(&f), made: m.creation_time(), size: m.file_size(), written: m.last_write_time() })
+        Some(Seal { id: number(&f), made: m.creation_time(), size: m.file_size(), written: m.last_write_time(), at: clock() })
     }
     /// Whether what has this name now is still that one. It may have been written in since, also by a program that saves
     /// by putting a new file in the old one's place: such a file keeps the day it was made, and the old one is no more.
@@ -27,6 +29,23 @@ impl Seal {
             // This drive has no numbers for its files.
             _ => self.dated(&f),
         }
+    }
+    /// Whether something came into this folder since, or left it, at whatever depth. `inside`: or was written in.
+    /// Looked for two seconds at most.
+    pub fn stirred(&self, p: &Path, inside: bool) -> bool {
+        let t = std::time::Instant::now();
+        let mut todo = vec![p.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            let Ok(m) = dir::itself(&d) else { continue };
+            if !m.is_dir() || m.file_type().is_symlink() { continue; }
+            if m.last_write_time() > self.at { return true; }
+            for e in std::fs::read_dir(dir::exact(&d)).into_iter().flatten().flatten() {
+                if t.elapsed().as_secs() >= 2 { return false; }
+                let Ok(m) = e.metadata() else { continue };
+                if m.is_dir() { todo.push(d.join(e.file_name())) } else if inside && m.last_write_time() > self.at { return true; }
+            }
+        }
+        false
     }
     fn dated(&self, f: &std::fs::File) -> bool { f.metadata().is_ok_and(|m| m.creation_time() == self.made) }
     /// Still that one, with nothing written in it since.
