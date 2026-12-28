@@ -33,6 +33,8 @@ pub fn of(name: &str) -> Kind {
         _ => Other,
     }
 }
+/// Whether a file of this name holds no words that could be looked for. Asked for each file, before the disk is.
+pub fn sealed(name: &str) -> bool { matches!(of(name), Kind::Picture | Kind::Video | Kind::Audio | Kind::Archive | Kind::Program | Kind::Pdf) && !ext(name).eq_ignore_ascii_case("svg") }
 impl Kind {
     pub fn word(self) -> &'static str {
         use Kind::*;

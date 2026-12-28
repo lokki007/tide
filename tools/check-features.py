@@ -1,5 +1,7 @@
 """One check per feature of 0.4, with the real program but without a window, several at a time.
 Files are made in a scratch folder, and the clipboard belongs to a window station of its own, so the one in use stays as it is.
+The numbers up to 100 are those of the list 0.4 was made from. 29 (the windows of last time) and 95 (where Windows lays windows
+out) need real windows: check-reader.py has them. Taken out again: 12 20 26 27 35 50 54 55 62 66 67 68 71 72 74 75 76 78 86 94.
 Usage: python tools/check-features.py <scratch folder> [numbers of features, such as 1 13 41]"""
 import ctypes as C, ctypes.wintypes as W, io, os, re, shutil, struct, subprocess, sys, threading, time, traceback, wave, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -108,7 +110,7 @@ class T:
     def text(s, name): return open(s.at(name), encoding="utf8", errors="replace").read()
     def there(s): return sorted(os.path.relpath(os.path.join(d, f), s.d).replace("\\", "/") for d, _, v in os.walk(s.d) for f in v)
     def run(s, *a, live=False, size="1300x760@1", env={}, clip=False):
-        e = dict(os.environ, TIDE_STORE=s.store, TIDE_WORLD=f"{LETTER}:\\=Small=1=2" if live else "C:\\=System=90=400", **env)
+        e = dict(os.environ, TIDE_STORE=s.store, **{"TIDE_WORLD": f"{LETTER}:\\=Small=1=2" if live else "C:\\=System=90=400", **env})
         if live: e["TIDE_LIVE"] = "1"; a = ("ready", *a)
         if clip: CLIP.acquire()
         try: r = subprocess.run([EXE, "--still", size, WALL, *a], env=e, capture_output=True, timeout=80, creationflags=0x08000000); o = (r.stdout + r.stderr).decode("utf8", "replace")
@@ -137,6 +139,7 @@ def _(t):
     o = t.run("type inside: zanzibar", "wait 1500", "pick plan.txt", "wait 700", "looked", live=True); t.has("and shown at the place", o, "text 3 lines")
     o = t.run('type inside: "contract is"', "wait 1500", "names", live=True); t.ok("words in quotes", names(o) == ["plan.txt"], o)
     o = t.go("run inside", "wait 200", "type zanzibar", "wait 1500", "names", live=True); t.ok("a key begins it", "plan.txt" in names(o), o)
+    o = t.run("type INSIDE: zanzibar", "wait 1500", "run keep-search", "wait 200", "say x", live=True); t.has("such a search can't be kept, however it is written", o, "can't be kept")
 @f(2)
 def _(t):
     t.big("sizetest one.bin", 3 << 20); t.big("sizetest two.bin", 40 << 20); t.big("sizetest three.bin", 900)
@@ -239,7 +242,7 @@ def _(t):
 @f(32)
 def _(t):
     for n in ("one", "two"): os.makedirs(t.at(n))
-    t.run(f"go {t.at('one')}", "wait 300", f"go {t.at('two')}", "wait 300", "set rows 35"); os.rmdir(t.at("one")); o = t.run("key ctrl+shift+52", "wait 200", "panel"); t.has("recent folders", o, "two"); t.no("without one that is gone", o, "one (")
+    t.run(f"go {t.at('one')}", "wait 300", f"go {t.at('two')}", "wait 300", "set rows 35"); os.rmdir(t.at("one")); o = t.run("key ctrl+shift+52", "wait 200", "panel", env={"TIDE_WORLD": os.path.splitdrive(t.d)[0] + "\\=Here=90=400"}); t.has("recent folders", o, "two"); t.no("without one that is gone", o, "one (")
 @f(33)
 def _(t):
     for n in ("p1", "p2", "p3"): os.makedirs(t.at(n))
@@ -352,7 +355,7 @@ def _(t):
     t.big("old large.bin", 60 << 20, 900); t.big("new large.bin", 60 << 20); t.big("old small.bin", 1 << 20, 900); o = t.run("set large 50", "set months 12", "run large-old", "wait 1500", "names", live=True); t.ok("large and old only", [x for x in names(o) if x.startswith(("old", "new"))] == ["old large.bin"], o)
 @f(73)
 def _(t):
-    t.put("dl/a.jpg", photo()); t.put("dl/b.pdf", pdf(1)); t.put("dl/c.zip", pack({"a": "b"})); t.first(f"coll=downloads|all|no|0|Downloads\nfrom=7fc9b8|{t.at('dl')}\n"); o = t.run(f"go {t.at('dl')}", "wait 300", "run sort-downloads", "wait 600", "panel", "key 0D", "done", "wait 200", "say x"); v = t.there(); t.has("shown first", o, "plan "); t.ok("in folders by kind", len(v) == 3 and all(x.count("/") == 2 for x in v), (v, o))
+    t.put("dl/a.jpg", photo()); t.put("dl/b.pdf", pdf(1)); t.put("dl/c.zip", pack({"a": "b"})); t.put("dl/half.pdf", b""); t.put("dl/half.pdf.part"); t.first(f"coll=downloads|all|no|0|Downloads\nfrom=7fc9b8|{t.at('dl')}\n"); o = t.run(f"go {t.at('dl')}", "wait 300", "run sort-downloads", "wait 600", "panel", "key 0D", "done", "wait 200", "say x"); v = t.there(); t.has("shown first", o, "plan "); t.ok("in folders by kind", len(v) == 5 and all((x.count("/") == 2) != ("half" in x) for x in v), (v, o))
     o = t.run(f"go {t.at('dl')}", "wait 200", "say x")
 @f(77)
 def _(t):
@@ -423,6 +426,22 @@ def _(t):
 
 # A disk that sleeps takes seconds to answer the first question about its bin.
 for c in "CDEFGHIJKLMNOPQRSTUVWXYZ": os.path.exists(c + ":\\$Recycle.Bin")
+@f(125)
+def _(t):
+    t.put("in/n.md", "[a](more.txt)"); t.put("in/more.txt"); t.put("up.txt"); go = (f"go {t.at('in')}", "wait 350", "pick n.md", "wait 500")
+    o = t.run(*go, "link more.txt", "wait 400", "say x"); t.has("a link in a note shows the file beside it", o, 'sel ["more.txt"]')
+    o = t.run(*go, "link ../up.txt", "wait 400", "say x"); t.has("and one further up, without opening it", o, 'sel ["up.txt"]'); t.no("nothing is opened", o, "after ")
+    o = t.run(*go, "link //somewhere/else/x.txt", "wait 200", "say x", "link file:///C:/Windows/win.ini", "wait 200", "say y"); t.ok("never another computer, nor any other kind", o.count("are followed") >= 2 and 'sel ["n.md"]' in o, o)
+    o = t.run(*go, "link https://example.org/x", "panel"); t.has("a page of the web is asked about first", o, "Open this page in the browser?", "https://example.org/x")
+@f(126)
+def _(t):
+    t.put("s.txt"); t.go("pick s.txt", "key ctrl+42", "close"); o = t.run("run starred", "wait 500", "names"); t.ok("a star given right before the end is kept", names(o) == ["s.txt"], o)
+@f(127)
+def _(t):
+    t.first("".join(f"coll=own{n}|all|no|1|Number {n}\nfrom=7fc9b8|{t.d}\n" for n in range(60))); o = t.go("type a.txt", "wait 500", "run keep-search", "wait 200", "say x"); t.has("the 61st collection is refused, not lost later", o, "no room for another collection")
+@f(128)
+def _(t):
+    t.put("n.txt"); t.put("d/x.txt"); W = t.d.upper(); o = t.go(f"told {W}\\N.TXT", "wait 300", "say x", "run zip", "wait 300", "done"); t.ok("a path in capitals is the same file", 'sel ["n.txt"]' in o, o)
 LETTER = next(c for c in "QRUVWNOPXYZ" if not os.path.exists(c + ":\\") and not subprocess.run(["subst", c + ":", ROOT], capture_output=True, creationflags=0x08000000).returncode)
 began = time.time()
 # ---- the menu of the right click: 101 and up ----

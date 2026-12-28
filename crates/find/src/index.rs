@@ -407,7 +407,7 @@ impl Volume {
             let n = if d { match &p.totals { Some(t) => t.of(i).bytes, None => return false } } else { self.size[i as usize] };
             if n < a.min || n > a.max { return false; }
         }
-        if d && a.inside.is_some() { return false; }
+        if a.inside.is_some() && (d || std::str::from_utf8(self.lower(i)).is_ok_and(kind::sealed)) { return false; }
         if p.at != NONE && !self.inside(i, p.at) { return false; }
         let kind = || if d { Kind::Folder } else { std::str::from_utf8(self.lower(i)).map_or(Kind::Other, kind::of) };
         if p.group != kind::Group::All && !p.group.has(kind()) { return false; }

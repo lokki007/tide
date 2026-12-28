@@ -119,6 +119,12 @@ fn twins_only_when_every_byte_matches() {
     std::fs::write(d.join("b.bin"), &other).unwrap();
     let t = clear::twins(&[d.clone()]);
     assert!(t.len() == 1 && t[0].name != "a.bin", "{t:?}");
+    // What some program keeps beside the content would be lost with "the copy".
+    std::fs::write(d.join("b.bin"), &big).unwrap();
+    assert_eq!(clear::twins(&[d.clone()]).len(), 1);
+    std::fs::write(d.join("b.bin:colours"), "red").unwrap();
+    std::fs::File::options().write(true).open(d.join("b.bin")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(9)).unwrap();
+    assert!(clear::twins(&[d.clone()]).is_empty());
     std::fs::write(d.join("a.bin:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://www.example.com/x/a.bin\r\n").unwrap();
     assert_eq!(clear::source(&d.join("a.bin")).as_deref(), Some("example.com"));
     assert_eq!(clear::source(&d.join("b.bin")), None);

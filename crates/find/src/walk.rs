@@ -212,6 +212,36 @@ pub fn since(root: &str, old: (u64, u64)) -> Option<((u64, u64), Vec<String>, Ha
     }
     Some(((old.0, j.NextUsn as u64), folders, came))
 }
+/// A drive that is listened to can't be taken out, so Windows tells the window `HOST` before, and that listener lets go.
+struct Ear { root: PathBuf, on: isize, note: isize }
+static EARS: Mutex<Vec<Ear>> = Mutex::new(Vec::new());
+static SHUT: Mutex<Vec<(PathBuf, std::time::Instant)>> = Mutex::new(Vec::new());
+static HOST: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+fn held<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+fn note(on: isize) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let host = HOST.load(SeqCst);
+    if host == 0 { return 0; }
+    unsafe {
+        let d = DEV_BROADCAST_HANDLE { dbch_size: size_of::<DEV_BROADCAST_HANDLE>() as u32, dbch_devicetype: DBT_DEVTYP_HANDLE, dbch_handle: on as _, ..std::mem::zeroed() };
+        RegisterDeviceNotificationW(host as _, &d as *const _ as _, DEVICE_NOTIFY_WINDOW_HANDLE) as isize
+    }
+}
+/// From now on this window hears when a drive is to be taken out.
+pub fn hear_of_ejects(host: isize) { HOST.store(host, SeqCst); for e in held(&EARS).iter_mut().filter(|e| e.note == 0) { e.note = note(e.on); } }
+/// What listens to this folder now.
+pub fn ears(root: &Path) -> Vec<isize> { held(&EARS).iter().filter(|e| e.root == root).map(|e| e.on).collect() }
+fn shut(root: &Path) -> bool { let mut s = held(&SHUT); s.retain(|x| x.1 > std::time::Instant::now()); s.iter().any(|x| x.0 == root) }
+/// Windows wants to take out the drive this handle is on. It is closed when this returns, and not opened again for a while.
+pub fn let_go(on: isize) {
+    let Some(root) = held(&EARS).iter().find(|e| e.on == on).map(|e| e.root.clone()) else { return };
+    held(&SHUT).push((root, std::time::Instant::now() + std::time::Duration::from_secs(30)));
+    for _ in 0..200 {
+        // Held meanwhile, so that the number still means that handle.
+        { let e = held(&EARS); if !e.iter().any(|e| e.on == on) { return; } unsafe { windows_sys::Win32::System::IO::CancelIoEx(on as _, std::ptr::null()); } }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
 /// Calls `f` with the paths that changed anywhere below `root` and what happened to each, or with `None` when that can't be
 /// said: too much at once, or the drive was away for a while. Goes on until `f` says no.
 pub fn watch(root: &Path, mut f: impl FnMut(Option<Vec<(String, u8)>>) -> bool) {
@@ -219,14 +249,16 @@ pub fn watch(root: &Path, mut f: impl FnMut(Option<Vec<(String, u8)>>) -> bool) 
     let w = dir::wide(root, "");
     let mut buf = vec![0u32; 1 << 18];
     for round in 0u32.. {
+        while shut(root) { std::thread::sleep(std::time::Duration::from_secs(1)); }
         let h = unsafe { CreateFileW(w.as_ptr(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, std::ptr::null_mut()) };
         if h == INVALID_HANDLE_VALUE {
             if !f(Some(vec![])) { return; }
             std::thread::sleep(std::time::Duration::from_secs(5));
             continue;
         }
+        held(&EARS).push(Ear { root: root.into(), on: h as isize, note: note(h as isize) });
         let mut go = round == 0 || f(None);
-        while go {
+        while go && !shut(root) {
             let mut n = 0u32;
             let what = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
             if unsafe { ReadDirectoryChangesW(h, buf.as_mut_ptr() as _, (buf.len() * 4) as u32, 1, what, &mut n, std::ptr::null_mut(), None) } == 0 { break; }
@@ -244,7 +276,8 @@ pub fn watch(root: &Path, mut f: impl FnMut(Option<Vec<(String, u8)>>) -> bool) 
             }
             go = f(Some(out.into_iter().collect()));
         }
-        unsafe { CloseHandle(h); }
+        // Out of the list first: once it is closed, Windows may give its number to another.
+        { let mut e = held(&EARS); if let Some(i) = e.iter().position(|e| e.on == h as isize) { let e = e.swap_remove(i); unsafe { if e.note != 0 { windows_sys::Win32::UI::WindowsAndMessaging::UnregisterDeviceNotification(e.note as _); } CloseHandle(h); } } }
         if !go { return; }
         // The drive went away. Perhaps it comes back.
         std::thread::sleep(std::time::Duration::from_secs(1));

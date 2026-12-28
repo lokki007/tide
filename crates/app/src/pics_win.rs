@@ -952,10 +952,9 @@ mod tests {
         let r = Room::new("colour");
         let icc = swapped();
         let px = draw(40, 40, |_, _| [0, 0, 255, 255]);
-        let mut png = file(&px, None);
         let w = factory().unwrap();
         let c = unsafe { let c = w.CreateColorContext().unwrap(); c.InitializeFromMemory(&icc).unwrap(); c };
-        png = { let _ = png; write(&w, &px, None, Some(c)).unwrap() };
+        let png = write(&w, &px, None, Some(c)).unwrap();
         assert!(png.windows(4).any(|w| w == b"iCCP"));
         let p = r.put("a.png", &png);
         // On the clipboard there is no table, so the dots themselves have to be right: what is stored as red is seen as green.

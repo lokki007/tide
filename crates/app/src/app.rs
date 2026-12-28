@@ -327,7 +327,7 @@ pub struct App {
     pub band: Option<(f32, f32)>,
     pub drop: Option<Rect>,
     pub icons: HashMap<String, Option<ID2D1Bitmap1>>,
-    asked: HashMap<String, Instant>,
+    asked: std::collections::HashSet<String>,
     pub look: Option<(PathBuf, Seen)>,
     pub big: bool,
     pub stash: Rc<RefCell<Vec<PathBuf>>>,
@@ -348,7 +348,7 @@ impl App {
         let mut a = App {
             beats: Default::default(), hunt: 0, swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, right: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
             query: Edit::default(), field: false, writing: None, slow: None, woke: Instant::now(), leap: (String::new(), Instant::now()), band_was: BTreeSet::new(), rows_at: Rect::default(), rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
-            scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
+            scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: Default::default(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: vec![], open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
         };
         a.work.reads.store(a.prefs.words, std::sync::atomic::Ordering::Relaxed);
@@ -415,6 +415,7 @@ impl App {
         (self.panel, self.offer, self.focus, self.binding, self.lifted, self.peeking) = (None, None, None, None, None, false);
         self.turn += 1;
         self.queue.clear();
+        (self.swap, self.pending) = (None, None);
         // Nothing of what the window showed before may still be chosen, or still arrive.
         self.sel.clear();
         (self.cur, self.anchor, self.arriving, self.quest, self.want) = (None, 0, false, 0, None);
@@ -547,7 +548,7 @@ impl App {
             "words" => { self.work.reads.store(self.prefs.words, std::sync::atomic::Ordering::SeqCst); if !self.prefs.words { self.work.forget_words(); } }
             "makers" => self.who.clear(),
             "loud" => if let Some(p) = self.player() { p.loud(self.prefs.loud / 100.0) },
-            "lang" => crate::lang::set(&self.prefs.lang),
+            "lang" => { crate::lang::set(&self.prefs.lang); self.work.later(|w| w.tell_tidy(), |_, _| {}) }
             "sums" => { self.sums.clear(); self.sum_asks.clear() }
             "git" => { self.gits.clear(); self.git_look() }
             "plain" => self.read.key = Default::default(),
@@ -569,11 +570,14 @@ impl App {
         self.say(&match n { 0 => format!("Already in {name}"), 1 => format!("Added to {name}"), n => format!("{n} folders added to {name}") });
         self.recollect();
     }
+    /// There is room for a certain number, and one more would be gone at the next start.
+    pub fn colls_full(&mut self) -> bool { let full = self.prefs.colls.len() >= crate::prefs::COLLS; if full { self.say("There is no room for another collection. Remove one first"); } full }
     pub fn coll_do(&mut self, d: CollDo) -> After {
         let at = |a: &App, id: &str| a.prefs.colls.iter().position(|c| c.id == id);
         match d {
             CollDo::Open(id) => { self.name_done(); self.opened = if self.opened.as_ref() == Some(&id) { None } else { Some(id) }; return After::None }
             CollDo::New => {
+                if self.colls_full() { return After::None; }
                 let mut n = now();
                 while self.prefs.coll(&format!("own{n}")).is_some() { n += 1; }
                 let id = format!("own{n}");
@@ -635,7 +639,7 @@ impl App {
         match what {
             "reset-look" => self.reset(&["look", "accent", "glass", "round", "gap", "feel"]),
             "reset-sizes" => self.reset(&["zoom", "rows", "thumb", "print"]),
-            "widths" => { self.reset(&["side", "prev", "col", "split", "wsize", "wdate", "wkind"]); self.say("Everything has its usual width again") }
+            "widths" => { self.reset(&["side", "prev", "col", "split", "wsize", "wdate", "wkind", "wcame", "wend", "wtags", "wplace"]); self.say("Everything has its usual width again") }
             "take" => self.stand_in(true),
             "give" => self.stand_in(false),
             "start-on" => match crate::install::installed().and_then(|e| takeover::start_with(&e).map_err(|e| e.message())) { Ok(()) => self.set("stay", "yes", true), Err(e) => self.refused(&e) },
@@ -687,8 +691,7 @@ impl App {
     }
     /// What another program, a second start or a caught Explorer window asks for.
     pub fn told(&mut self, t: &str) {
-        if t == "--home" || t.is_empty() { if t == "--home" { self.go(Place::Home, None) } }
-        else { self.ask_for(t) }
+        if t == "--home" { self.go(Place::Home, None) } else if !t.is_empty() { self.ask_for(t) }
     }
     fn ask_for(&mut self, t: &str) { self.count += 1; self.quest = self.count; self.work.push(Job::Reach(t.into(), self.quest)); }
     fn ask_where(&mut self, q: String, raw: &str, p: PathBuf) { self.count += 1; self.quest = self.count; self.work.push(Job::Locate(q, raw.trim().into(), p, self.quest)); }
@@ -1134,8 +1137,6 @@ impl App {
             match to.filter(|t| dir::here(t)) { Some(t) => self.reach(t), None => self.say("There is no such file beside this one") }
         } else { self.say("Only links to web pages and to files beside this one are followed") }
     }
-    /// The pinned folders in the order they stand in the side bar: first those without a heading.
-    pub fn pins_shown(&self) -> Vec<PathBuf> { self.prefs.pins.clone() }
     /// A pinned folder that is moved follows the pointer among the others.
     fn lift(&mut self, p: PathBuf, y: f32) {
         self.lifted = Some(p.clone());
@@ -1369,8 +1370,7 @@ impl App {
             if b.is_some() || !real { return b.clone(); }
             return self.icon(&Item { kind: Kind::Other, ..it.clone() }, px, false);
         }
-        if !self.asked.contains_key(&k) {
-            self.asked.insert(k.clone(), Instant::now());
+        if self.asked.insert(k.clone()) {
             self.work.push(Job::Icon(k, if it.dir && it.path.parent().is_some() { std::env::var_os("SystemRoot").unwrap_or_default().into() } else { it.path.clone() }, size, real));
         }
         None

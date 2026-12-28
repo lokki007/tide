@@ -6,11 +6,9 @@ use std::path::{Path, PathBuf};
 
 const HEAD: &str = "tide settings 1";
 const LOOK: &str = "tide look 1";
-/// Nothing of ours is ever larger, so what is was not written by Tide.
-const MOST: u64 = 1 << 20;
 
 pub fn text(p: &Path) -> Result<String, String> {
-    tide_core::store::read(p, MOST).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { "This is not a file from Tide".into() } else { crate::shell::words(&e) })
+    tide_core::store::read(p, LARGEST).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { "This is not a file from Tide".into() } else { crate::shell::words(&e) })
 }
 /// Everything that was chosen, and nothing of what was done: no search, no folder that was only opened.
 pub fn backup(p: &Prefs) -> String {
@@ -43,6 +41,9 @@ pub fn compare(now: &Prefs, t: &str) -> Result<(Prefs, Vec<(String, String)>), S
     count("Collections", now.colls == p.colls, now.colls.len(), p.colls.len());
     count("Keys of your own", now.binds == p.binds, now.binds.len(), p.binds.len());
     count("Folders left out of the search", now.skip == p.skip, now.skip.len(), p.skip.len());
+    let places = |p: &Prefs| p.kept.iter().filter(|k| !k.is_folder()).cloned().collect::<Vec<_>>();
+    let (a, b) = (places(now), places(&p));
+    count("Places with a view of their own", a == b, a.len(), b.len());
     count("Looks of your own", now.looks == p.looks, now.looks.len(), p.looks.len());
     // What a key does and which folders come in is told one by one: a file from somebody else may want something with them.
     for b in p.binds.iter().filter(|b| !now.binds.contains(b)) { v.push((crate::cmds::cmd(&b.0).map_or(b.0.clone(), |c| tr(c.name).into_owned()), if b.1.is_empty() { tr("No key").into_owned() } else { b.1.clone() })); }
@@ -59,11 +60,11 @@ pub fn label(k: &str) -> &'static str {
         "side" => "How wide the side bar is", "prev" => "How wide the preview is", "col" => "How wide the columns are", "split" => "Where two sides meet",
         "wsize" | "wdate" | "wkind" | "wcame" | "wend" | "wtags" | "wplace" => "How wide a column of the list is",
         "hidden" => "Hidden files", "first" => "Folders first", "single" => "Open with one click", "leap" => "Letters jump to a name", "dates" => "Dates", "glow" => "Mark what just came in",
-        "stay" => "Stay ready after the last window closes", "start" => "A new window shows", "hotkey" => "Slide down with a key", "code" => "Projects and tools",
-        "words" => "Find words in screenshots", "makers" => "Say which AI agent made a file", "remember" => "Remember folders",
+        "stay" => "Stay ready after the last window closes", "start" => "When Tide starts", "hotkey" => "Slide down with a key", "code" => "Projects and tools",
+        "words" => "Find words in screenshots", "makers" => "Say which AI agent made a file", "remember" => "Remember folders and searches",
         "auto" => "Follow the light and dark of Windows", "day" => "By day", "night" => "By night", "own" => "Your own look", "font" => "Font",
         "blocks" => "On the first screen", "parts" => "In the side bar", "folded" => "What is folded up", "sums" => "Sizes of folders", "git" => "Changes that Git knows of",
-        "large" => "Large files start at", "months" => "Old files start at", "loud" => "Sound", "linux" => "Paths in Linux style", "lang" => "Language", "plain" => "Plain text in the preview",
+        "large" => "Large files start at", "months" => "Old files start at", "loud" => "Sound", "linux" => "Paths in Linux style", "lang" => "Language", "plain" => "Notes and tables as plain text",
         _ => "Something else",
     }
 }
@@ -154,6 +155,26 @@ mod tests {
         assert!(q.recent == p.recent && q.asked == p.asked);
         let (q, v) = compare(&Prefs::default(), &t).unwrap();
         assert!(q.rows == 40.0 && q.pins == p.pins && v.iter().any(|x| x.0 == "Height of a line"));
+    }
+    #[test]
+    fn names_are_those_of_the_settings() {
+        let set = include_str!("set.rs");
+        for k in Opts::NAMES { for l in set.lines().filter(|l| ["Switch", "Slide", "Pick"].iter().any(|c| l.contains(&format!("Ctl::{c}(\"{k}\"")))) { if l.contains("v, p, \"") && *k != "remember" { assert!(l.contains(&format!("v, p, \"{}\"", label(k))), "{k}: {l}"); } } }
+    }
+    #[test]
+    fn a_large_copy_comes_back_whole() {
+        let mut p = full();
+        p.kept = vec![Kept { place: "bin".into(), turn: true, ..Default::default() }];
+        p.colls = (0..COLLS).map(|n| { let mut c = crate::colls::Coll::new(format!("own{n}"), &"x".repeat(200), 1); for i in 0..60 { c.add(format!(r"C:\{}\{i}", "y".repeat(200)).into()); } c }).collect();
+        let f = std::env::temp_dir().join(format!("tide-large-{}.txt", std::process::id()));
+        std::fs::write(&f, backup(&p)).unwrap();
+        let t = text(&f);
+        let _ = std::fs::remove_file(&f);
+        let t = t.unwrap();
+        assert!(t.len() > 700_000);
+        let (q, v) = compare(&Prefs::default(), &t).unwrap();
+        assert!(q.colls.len() == COLLS && q.colls == p.colls);
+        assert!(v.iter().any(|x| x.0 == "Places with a view of their own"), "{:?}", v.iter().map(|x| &x.0).collect::<Vec<_>>());
     }
     #[test]
     fn a_strange_file_changes_nothing() {

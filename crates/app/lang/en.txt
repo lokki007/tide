@@ -240,12 +240,10 @@ Open with one click
 Dates
 Mark what just came in
 Stay ready after the last window closes
-A new window shows
 Slide down with a key
 Projects and tools
 Find words in screenshots
 Say which AI agent made a file
-Remember folders
 Follow the light and dark of Windows
 By day
 By night
@@ -261,7 +259,6 @@ Old files start at
 Sound
 Paths in Linux style
 Language
-Plain text in the preview
 Something else
 On
 Off
@@ -661,7 +658,6 @@ Text from screenshots
 Forget it
 Folders opened, how each was shown, and searches
 The folder with all of it
-Settings, the list of file names, tags and notes, and the text from screenshots.
 Click a key to choose another one for that command. If something else has it already, Tide asks.
 Press the keys
 Always the same
@@ -669,7 +665,6 @@ Reset all keys
 Five small steps.
 Show it
 Your settings as a file
-To keep, or to take to another PC. Without searches, folders you only opened, tags, notes, or text from screenshots. Before a file is taken over you see what would change.
 Save
 Take from a file
 A file explorer for Windows. Free for everybody, and open: anybody may read, change and share how it is made (MIT licence).
@@ -1019,8 +1014,6 @@ Copy {n} to
 Move {n} to
 Stopped. What was copied by then is in {}
 Stopped. What was moved by then is in {}
-{w}, joined with what was there, so it can't be undone
-{w} was joined with what was there, so it can't be undone
 Turquoise
 Amber
 Pink
@@ -1163,3 +1156,12 @@ Windows' own unpacker, tar.exe, could not be started
 {}, {} more
 {} is only kept online. Open it once, so that it is on this PC, and try again
 Delete
+Settings, the list of file names, tags, and the text from screenshots.
+To keep, or to take to another PC. Without searches, folders you only opened, tags, or text from screenshots. Before a file is taken over you see what would change.
+{w}. Something was replaced, so it can't be undone
+{} may be another file now, so it was left alone
+There is no room for another collection. Remove one first
+Places with a view of their own
+{} newer things are undone first, but what can't be undone stays as it is.
+the newest 20,000 files
+locked

@@ -14,8 +14,8 @@ Please use **[Report a vulnerability](https://github.com/lokki007/tide/security/
 - **Parts of Windows are loaded from Windows.** A DLL that lies beside `tide.exe` in your downloads is not loaded; every release is tried with a false one planted for each part that is used.
 - **Its own files may be broken.** Settings and the list of file names are checked when they are read; what makes no sense is thrown away. A settings file from somebody else shows what it would change first, and can only name folders on drives of this PC.
 - **Two programs may be started to read something**, both without a window and by their full path. Windows' own `tar.exe` reads archives other than zip: it gets an open file and never a name, writes nothing to the disk, may use only so much memory, and ends with Tide. `git.exe`, if you have it, tells what changed in a folder, only after you switch that on: nothing that a project's settings name is started, and it may not go online.
-- **Unpacking stays in its folder.** Names that lead out of it, links, and archives that would grow without end are refused. A zip is only moved to the Recycle Bin after everything in it was unpacked and checked.
-- **Links in notes** open only after you were asked, and only web addresses do. Pictures in notes are not fetched.
+- **Unpacking stays in its folder.** Names that lead out of it, links, and archives that would grow without end are refused. The archive itself stays where it is.
+- **Links in notes.** A web address opens in your browser, after you were asked. A link to a file on this PC only shows that file in Tide and opens nothing; one that leads to another computer is not followed. Pictures in notes are not fetched.
 - **Tidying only happens when you ask for it**, shows what it will do first, and can be undone.
 
 ## Good to know

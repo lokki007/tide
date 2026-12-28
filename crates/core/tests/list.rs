@@ -125,6 +125,25 @@ fn the_listener_waits_for_a_drive_to_come_back() {
     assert!(wait(&has("two"), &write("two")), "and hears again");
 }
 #[test]
+fn a_drive_that_is_to_be_taken_out_is_let_go() {
+    let d = Dir::new("eject");
+    let at = d.0.join("drive");
+    std::fs::create_dir(&at).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let p = at.clone();
+    std::thread::spawn(move || walk::watch(&p, |c| tx.send(c).is_ok()));
+    let hears = || { for n in 0..20 { std::fs::write(at.join(format!("f{n}")), "x").unwrap(); if rx.recv_timeout(std::time::Duration::from_millis(100)).is_ok() { return true; } } false };
+    assert!(hears());
+    let on = walk::ears(&at);
+    assert_eq!(on.len(), 1);
+    let t = std::time::Instant::now();
+    walk::let_go(on[0]);
+    assert!(walk::ears(&at).is_empty() && t.elapsed().as_millis() < 900, "closed at once: {:?}", t.elapsed());
+    while rx.recv_timeout(std::time::Duration::from_millis(50)).is_ok() {}
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert!(!hears() && walk::ears(&at).is_empty(), "and not opened again right away");
+}
+#[test]
 fn only_links_and_what_is_not_here_stay_shut() {
     let asked = std::cell::Cell::new(0);
     let go = |attrs: u32, link: bool| walk::enters(attrs, || { asked.set(asked.get() + 1); link });

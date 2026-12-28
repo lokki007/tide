@@ -271,6 +271,8 @@ impl App {
             u.iter().enumerate().rev().take(60).map(|(i, (no, d))| { let (no, after, ids) = (*no, n - 1 - i, u[i..].iter().map(|x| x.0).collect::<Vec<_>>()); let l = Line::new("\u{E7A7}", d.said(), move |a| {
                 if after == 0 { a.undo_last(Some(no)); return After::None; }
                 let ids = ids.clone();
+                let fixed = a.undo.borrow().iter().any(|x| ids.contains(&x.0) && matches!(x.1, Done::Fixed(_)));
+                if fixed { a.ask("Undo this one and what came after it?", &format!("{after} newer things are undone first, but what can't be undone stays as it is."), None, "Undo them all", move |a, _| { a.undo_to(&ids); After::None }); return After::None; }
                 a.ask("Undo this one and what came after it?", &if after == 1 { "One newer thing is undone first.".to_string() } else { format!("{after} newer things are undone first, the last one first.") }, None, "Undo them all", move |a, _| { a.undo_to(&ids); After::None });
                 After::None
             }); if after > 0 { l.note(format!("and {after} after it")) } else { l } }).collect()
@@ -401,7 +403,7 @@ impl App {
     /// Puts the files of one folder into folders by their kind. Shown first, and undone in one go.
     pub fn sort_folder(&mut self, d: PathBuf) {
         let name = file_name(&d);
-        self.asked(move |_| { let v: Vec<Item> = dir::list(&d).unwrap_or_default().into_iter().filter(|i| !i.dir && !i.hidden && i.name.to_lowercase() != "desktop.ini" && !matches!(tide_core::kind::ext(&i.name).to_lowercase().as_str(), "crdownload" | "part" | "tmp" | "download")).collect(); rules::by_kind(&v) }, move |a, p| {
+        self.asked(move |_| { let v: Vec<Item> = dir::list(&d).unwrap_or_default().into_iter().filter(|i| !i.dir && i.name.to_lowercase() != "desktop.ini").collect(); rules::by_kind(&v) }, move |a, p| {
             if p.is_empty() { return a.say("There is nothing to sort in there"); }
             a.show_plan(&format!("Sort {name} by kind"), p)
         });
@@ -416,24 +418,24 @@ impl App {
             let help = match size { Some((_, 0)) => return a.say("The Recycle Bin is empty"), Some((bytes, n)) => format!("{} items, {}. This can't be undone.", crate::view::thousands(n), size_words(bytes)), None => "This can't be undone.".into() };
             a.ask("Empty the Recycle Bin?", &help, None, "Delete for good", |a, _| {
                 a.say("Emptying the Recycle Bin");
-                a.work.later(|_| crate::bin::empty(), |a, r| { a.say(&match r { Ok(()) => "The Recycle Bin is empty".to_string(), Err(e) => e }); a.reload_all() });
+                a.work.toil(|_| crate::bin::empty(), |a, r| { a.say(&match r { Ok(()) => "The Recycle Bin is empty".to_string(), Err(e) => e }); a.reload_all() });
                 After::None
             })
         });
     }
     pub fn for_good(&mut self, v: Vec<PathBuf>) {
         let hwnd = self.hwnd;
-        self.ask(&if v.len() == 1 { "Delete it for good?".to_string() } else { format!("Delete {} items for good?", v.len()) }, "This can't be undone.", None, "Delete for good", move |a, _| { let v = v.clone(); a.work.later(move |_| crate::bin::drop_for_good(hwnd, &v), |a, r| { a.say(&match r { Ok(t) | Err(t) => t }); a.reload_all() }); After::None });
+        self.ask(&if v.len() == 1 { "Delete it for good?".to_string() } else { format!("Delete {} items for good?", v.len()) }, "This can't be undone.", None, "Delete for good", move |a, _| { let v = v.clone(); a.work.toil(move |_| crate::bin::drop_for_good(hwnd, &v), |a, r| { a.say(&match r { Ok(t) | Err(t) => t }); a.reload_all() }); After::None });
     }
     pub fn put_back(&mut self) {
         let v = self.chosen();
         if v.is_empty() { return self.say("Select something first"); }
-        self.work.later(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e) } a.reload_all() });
+        self.work.toil(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e) } a.reload_all() });
     }
     pub fn convert(&mut self, files: Vec<PathBuf>) { self.bring(Panel::Sheet(Sheet::Convert { files, size: 3, kind: 0, place: false })) }
     fn converted(&mut self, files: Vec<PathBuf>, size: Option<u32>, kind: usize, place: bool) {
         let hwnd = self.hwnd;
-        self.work.later(move |_| {
+        self.work.toil(move |_| {
             let flow = shell::going(hwnd, format!("Making {} pictures", files.len()), true);
             let (mut out, mut bad) = (vec![], None);
             for (n, f) in files.iter().enumerate() {
@@ -454,7 +456,8 @@ impl App {
     pub fn keep_search(&mut self) {
         let q = self.query.text().trim().to_string();
         if q.is_empty() || self.hits.is_none() || paths::read(&q).is_some() { return self.say("Search for something first, then it can be kept"); }
-        if q.contains("inside:") { return self.say("A search inside files can't be kept: it would read them all each time"); }
+        if q.to_lowercase().contains("inside:") { return self.say("A search inside files can't be kept: it would read them all each time"); }
+        if self.colls_full() { return; }
         let within = if self.within { match &self.place { Place::Dir(d) => vec![d.clone()], Place::Coll(id) => self.prefs.coll(id).map(|c| c.paths()).unwrap_or_default(), _ => vec![] } } else { vec![] };
         let g = self.group;
         let name = q.clone();

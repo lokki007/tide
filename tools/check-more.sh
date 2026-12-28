@@ -23,7 +23,7 @@ sizes() { part sizes
     Q=$(grip Preview "$O"); O=$(T "go $W\\a" "wait 250" "get preview" "drag ${Q%,*},${Q#*,} $((${Q%,*} - 150)),${Q#*,}" "wait 100" "get preview" "grips"); R=$(grip Preview "$O"); D1=$((${Q%,*} - ${R%,*})); [ $D1 -ge 145 ] && [ $D1 -le 155 ] && ok "the preview grows by as much as it is pulled" || bad "the preview" "moved $D1: $O"
     O=$(T "go $W\\a" "wait 250" "drag $((X)),$Y 5,$Y" "wait 100" "get side" "drag 160,$Y 1290,$Y" "wait 100" "get side"); not "the side bar never gets lost" "side=0" "$O"
     O=$(T "set side 9999" "get side" "set zoom 1" "get zoom" "set rows NaN" "get rows"); says "senseless sizes are not taken" "side=460" "$O"; says "nor a zoom nobody can read" "zoom=70" "$O"; not "nor what is no number" "NaN" "$O"
-    O=$(T "setup sizes" "wait 200" "press Do(\"widths\")" "get side"); says "all lines go back with one button" "side=216" "$O"
+    O=$(T "setup sizes" "wait 200" "press Do(\"widths\")" "get side" "get wtags" "get wplace"); says "all lines go back with one button" "side=216 wtags=120 wplace=180" "$(tr '\n' ' ' <<<"$O")"
     O=$(T "go $W\\a" "wait 250" "view 2" "wait 200" "grips"); Q=$(grip "Wide(Size)" "$O"); O=$(T "go $W\\a" "wait 250" "view 2" "wait 200" "get wsize" "drag ${Q%,*},${Q#*,} $((${Q%,*} - 40)),${Q#*,}" "get wsize"); [ "$(grep -c wsize <<<"$O")" = 2 ] && [ "$(sed -n 1p <<<"$O")" != "$(sed -n 2p <<<"$O")" ] && ok "columns can be made wider" || bad "columns" "$O"
     O=$(T "set zoom 100" "go $W\\a" "wait 250" "view 1" "wait 100" "pick one.txt" "wait 300" "get print" "over 1150,200" "wheel ctrl 1" "get print"); [ "$(sort -u <<<"$O" | grep -c print)" = 2 ] && ok "Ctrl and the wheel make the text in the preview larger" || bad "text size" "$O"
 }
@@ -137,7 +137,7 @@ hands() { part hands
     T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Beta.md" "key 0D" "done" >/dev/null; is "another ending is asked about first" "$ALL"
     T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Beta.md" "key 0D" "key 0D" "done" >/dev/null; is "and done when that is confirmed" "a/Alpha.txt a/Beta.md a/Bravo.txt a/Zebra.txt a/sub/in.txt "; mv "$D/a/Beta.md" "$D/a/Beta.txt"
     T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Alpha.txt" "click 700,600" "done" >/dev/null; is "a click beside a name that is taken replaces nothing" "$ALL"
-    O=$(T "${IN[@]}" "hot Go(Bin" "hot Go(Home"); XY() { sed -n "s/^hot $1.* \([0-9]*,[0-9]*\)\$/\1/p" <<<"$O" | tail -1; }; B=$(XY "Go(Bin"); O=$(T "${IN[@]}" "view 1" "wait 100" "pick Alpha.txt" "land $B" "land 600,20" "land 1200,300" "land 500,600"); says "the Recycle Bin takes what is dropped on it" 'lands Some("tide:bin")' "$(sed -n 1p <<<"$O")"; [ "$(sed -n 2,3p <<<"$O" | grep -c None)" = 2 ] && ok "beside the files nothing can be dropped" || bad "drops beside" "$O"; says "among them it can" "hands" "$(sed -n 4p <<<"$O")"
+    O=$(T "${IN[@]}" "hot Go(Bin" "hot Drag"); XY() { sed -n "s/^hot $1.* \([0-9]*,[0-9]*\)\$/\1/p" <<<"$O" | tail -1; }; B=$(XY "Go(Bin"); G=$(XY "Drag"); O=$(T "${IN[@]}" "view 1" "wait 100" "pick Alpha.txt" "land $B" "land $G" "land 1200,300" "land 500,600"); says "the Recycle Bin takes what is dropped on it" 'lands Some("tide:bin")' "$(sed -n 1p <<<"$O")"; [ "$(sed -n 2,3p <<<"$O" | grep -c None)" = 2 ] && ok "beside the files nothing can be dropped" || bad "drops beside" "$O"; says "among them it can" "hands" "$(sed -n 4p <<<"$O")"
 }
 # The same with a drive that is known by name: a small one, made for this.
 known() { part known

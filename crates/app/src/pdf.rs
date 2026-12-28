@@ -63,7 +63,9 @@ impl Pdf {
         let doc = result(PdfDocument::LoadFromStreamAsync(&s)).map_err(words)?;
         let pages = doc.PageCount().map_err(|e| words(Some(e)))?;
         if pages == 0 { return Err("This PDF has no pages.".into()); }
-        Ok(Pdf { doc, tap, pages, sizes: Default::default() })
+        let d = Pdf { doc, tap, pages, sizes: Default::default() };
+        d.size(0);
+        Ok(d)
     }
     /// Fast.
     pub fn pages(&self) -> u32 { self.pages }
@@ -84,6 +86,8 @@ impl Pdf {
         let page = self.doc.GetPage(i).map_err(|e| words(Some(e)))?;
         let r = shot(&page, w, h);
         let _ = page.Close();
+        // The window asks for these next, and must not wait for the disk.
+        for n in [i + 1, i.saturating_sub(1)] { self.size(n); }
         r.map_err(words)
     }
 }

@@ -168,7 +168,7 @@ impl App {
             "font" => self.font_menu(),
             "pin" => match self.target() { Some(d) => self.pin(d), None => self.say("Select a folder first") },
             _ => if let Some(n) = id.strip_prefix("view").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=8).contains(n)) { self.view_to(View::ALL[n - 1]) }
-                else if let Some(n) = id.strip_prefix("pin").and_then(|n| n.parse::<usize>().ok()) { if let Some(p) = self.pins_shown().get(n - 1).cloned() { self.go(Place::Dir(p), None) } else { self.say("No folder is pinned there") } },
+                else if let Some(n) = id.strip_prefix("pin").and_then(|n| n.parse::<usize>().ok()) { if let Some(p) = self.prefs.pins.get(n - 1).cloned() { self.go(Place::Dir(p), None) } else { self.say("No folder is pinned there") } },
         }
         After::None
     }

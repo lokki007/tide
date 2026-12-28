@@ -17,8 +17,8 @@ One file of 5 MB, written in Rust. No account, no advertising, and it never goes
 - **It finds files as you type.** Every name on the drives of this PC, usually within a few milliseconds. `invoice pdf last week` and `over 1 GB` work too, slips of the finger are forgiven, and `inside: contract` looks into text files.
 - **Several folders, one list.** Both Downloads folders together, or screenshots from the PC and the phone. Each folder keeps its own colour, so you see where a file comes from.
 - **You see it before you open it.** Pictures, films, music, PDFs, notes, tables, code and zips show up beside the list. Space makes them large.
-- **Your hands already know it.** The keys, the mouse, the words and the right-click menu are the ones of Windows Explorer: F2, Backspace, Ctrl+Shift+N, dragging with the right button. The rest is there when you look for it.
-- **Mistakes can be taken back.** Undo and redo for moving, copying, renaming and deleting, with a list of what was done.
+- **Your hands already know it.** The usual keys, the mouse, the words and the order of the right-click menu are those of Windows Explorer: F2, Backspace, Ctrl+Shift+N, dragging with the right button. [What is different on purpose](docs/on-your-pc.md#not-the-same-as-explorer) fits in a short list.
+- **Mistakes can be taken back.** Undo and redo for moving, copying, renaming and deleting, with a list of what was done. When something can't be undone, Tide says so.
 - **It looks like your desktop.** Glass in the colours of your wallpaper, or in ten other themes, or in one of your own.
 
 | | |
@@ -39,7 +39,7 @@ One file of 5 MB, written in Rust. No account, no advertising, and it never goes
 - **For everyone:** every button by keyboard, a high contrast that follows Windows, no movement when Windows shows none, support for screen readers, and seven languages.
 - **For people who write code:** projects with their extra working copies folded away, Git marks, buttons for the terminal and your editor. Can be switched off.
 
-**Keys:** those of Windows Explorer, and type anywhere to search (or to jump to a name, if you prefer that). Space for a large look, F2 to rename, Ctrl+1 to Ctrl+8 for the views, Ctrl+N for a new window, Ctrl+, for the settings, F1 for all the rest.
+**Keys:** the usual ones of Windows Explorer, and type anywhere to search (or to jump to a name, if you prefer that). Space for a large look, F2 to rename, Ctrl+1 to Ctrl+8 for the views, Ctrl+N for a new window, Ctrl+, for the settings, F1 for all the rest.
 
 </details>
 

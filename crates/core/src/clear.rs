@@ -42,10 +42,29 @@ fn same(a: &Path, b: &Path) -> bool {
     let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(&k) = known().get(&[p, q]) { return k; }
     let Some(k) = equal(&mut x, &mut y) else { return false };
+    let k = k && bare(a) && bare(b);
     let mut all = known();
     if all.len() > 20_000 { all.clear(); }
     all.insert([p, q], k);
     k
+}
+/// Whether there is nothing beside what is in the file but where it came from. Some programs keep more there, which would be lost.
+fn bare(p: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::*;
+    unsafe {
+        let mut d: WIN32_FIND_STREAM_DATA = std::mem::zeroed();
+        let h = FindFirstStreamW(dir::wide(p, "").as_ptr(), FindStreamInfoStandard, &mut d as *mut _ as _, 0);
+        // Drives that know no such thing.
+        if h == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE { return true; }
+        let mut ok = true;
+        loop {
+            let n = String::from_utf16_lossy(&d.cStreamName[..d.cStreamName.iter().position(|c| *c == 0).unwrap_or(0)]);
+            ok &= matches!(n.as_str(), "::$DATA" | ":Zone.Identifier:$DATA");
+            if !ok || FindNextStreamW(h, &mut d as *mut _ as _) == 0 { break; }
+        }
+        FindClose(h);
+        ok
+    }
 }
 /// Whether every byte is the same, or `None` when one of them can't be read.
 fn equal(x: &mut std::fs::File, y: &mut std::fs::File) -> Option<bool> {

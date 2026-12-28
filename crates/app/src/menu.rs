@@ -109,7 +109,7 @@ fn last(whole: bool) -> Vec<Entry> { if whole { vec![Entry::gap(), Entry::new("\
 
 impl App {
     /// The list knows, and only for what is not in it the disk is asked.
-    pub fn is_folder(&self, p: &Path) -> bool { self.cur.and_then(|c| self.rows().get(c)).filter(|i| i.path == p).map_or_else(|| p.is_dir(), |i| i.dir) }
+    pub fn is_folder(&self, p: &Path) -> bool { self.rows().iter().find(|i| i.path == p).map_or_else(|| p.is_dir(), |i| i.dir) }
     /// One or more files or folders.
     fn about_files(&self, v: &[PathBuf]) -> (Vec<Entry>, Vec<Entry>) {
         let chosen = v == self.chosen();

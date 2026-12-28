@@ -95,7 +95,8 @@ fn look(p: PathBuf, find: &Find, big: &Mutex<()>, stop: &AtomicBool) -> Option<H
 }
 /// Whether this beginning of a file is one of a text.
 fn texty(b: &[u8]) -> bool {
-    if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) { return true; }
+    // Half of a sound file could begin like this as well: no letter may be an empty one.
+    if b.starts_with(&[0xff, 0xfe]) || b.starts_with(&[0xfe, 0xff]) { return !b[2..].chunks_exact(2).any(|c| c == [0, 0]); }
     if b.starts_with(b"%PDF-") || memchr(0, b).is_some() { return false; }
     b.iter().filter(|&&c| c < 32 && !matches!(c, 9..=13 | 27)).count() * 20 <= b.len()
 }

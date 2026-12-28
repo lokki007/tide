@@ -16,7 +16,7 @@ use miniz_oxide::inflate::stream::{inflate, InflateState};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Seek, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
@@ -606,11 +606,12 @@ impl<'a> Kid<'a> {
         // The same file opened once more, so that two who read at once don't move each other's place in it.
         let mine = unsafe { windows_sys::Win32::Storage::FileSystem::ReOpenFile(f.as_raw_handle() as _, windows_sys::Win32::Foundation::GENERIC_READ, 7, 0) };
         if mine == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE { return Err(said(io::Error::last_os_error())); }
-        let mut mine = unsafe { <File as std::os::windows::io::FromRawHandle>::from_raw_handle(mine as _) };
+        let mine = unsafe { <File as std::os::windows::io::FromRawHandle>::from_raw_handle(mine as _) };
         // No settings and no places to look for programs come along: tar would start others for a few rare formats.
         let mut c = Command::new(sys.join("tar.exe"));
         c.args(["-c", "-b", "1", "-f", "-", "--format=pax", "@-"]).env_clear().env("SystemRoot", sys.parent().unwrap_or(&sys)).env("PATH", &sys).current_dir(&sys).creation_flags(0x0800_0000).stdout(Stdio::piped()).stderr(Stdio::null());
-        c.stdin(if ends.is_some() { Stdio::piped() } else { Stdio::from(mine.try_clone().map_err(said)?) });
+        let mut mine = Some(mine);
+        c.stdin(if ends.is_some() { Stdio::piped() } else { mine.take().map_or_else(Stdio::null, Stdio::from) });
         let mut kid = c.spawn().map_err(|_| NONE)?;
         // One process, so much memory, and it can't outlive Tide.
         let job = unsafe {
@@ -626,7 +627,7 @@ impl<'a> Kid<'a> {
         };
         let (tx, got) = mpsc::sync_channel(4);
         let mut threads = vec![];
-        let place: Box<dyn Fn() -> u64> = if let (Some((a, z)), Some(mut to)) = (ends, kid.stdin.take()) {
+        let place: Box<dyn Fn() -> u64> = if let (Some((a, z)), Some(mut to), Some(mut mine)) = (ends, kid.stdin.take(), mine) {
             let fed = Arc::new(AtomicU64::new(0));
             let n = fed.clone();
             threads.push(std::thread::spawn(move || {
@@ -636,8 +637,12 @@ impl<'a> Kid<'a> {
                 let _ = to.write_all(z);
             }));
             Box::new(move || n.load(Relaxed))
-        // Tar and this one share the place in the file, which tells how far it has come.
-        } else { Box::new(move || (&mine).stream_position().unwrap_or(0)) };
+        // Windows counts what tar has read. Its place in the file is never asked for: that puts it back to where it was a moment ago.
+        } else { Box::new(move || unsafe {
+            let mut c: JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION = std::mem::zeroed();
+            QueryInformationJobObject(job as _, JobObjectBasicAndIoAccountingInformation, &mut c as *mut _ as _, std::mem::size_of_val(&c) as u32, std::ptr::null_mut());
+            c.IoInfo.ReadTransferCount
+        }) };
         let mut from = kid.stdout.take().ok_or(NONE)?;
         threads.push(std::thread::spawn(move || loop {
             let mut b = vec![0; CHUNK];

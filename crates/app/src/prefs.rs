@@ -11,8 +11,7 @@ pub struct Theme { pub tint: Col, pub text: Col, pub dim: Col, pub sel: Col, pub
     pub well: Col, pub light: bool }
 /// Every look, with its name for a person.
 pub const LOOKS: [(&str, &str); 12] = [("tint", "Your wallpaper"), ("glass", "Dark glass"), ("clear", "Clear glass"), ("sheet", "One sheet"), ("square", "Square"), ("graphite", "Graphite"), ("night", "Warm night"), ("black", "True black"), ("paper", "Light paper"), ("contrast", "High contrast"), ("bright", "High contrast, light"), ("own", "Your own")];
-/// The colours to choose from for what is marked.
-/// What they are called when read out.
+/// What the colours for what is marked are called when read out.
 pub const HUES: [&str; 9] = ["Turquoise", "Amber", "Blue", "Red", "Green", "Pink", "Sand", "Orange", "Grey"];
 pub const ACCENTS: [u32; 9] = [0x7fc9b4, 0xe3aa5c, 0x86b8e6, 0xe58c8c, 0xb0cc74, 0xdf9bc0, 0xdccb88, 0xe8956a, 0xd2d0c8];
 pub fn theme(look: &str) -> Theme {
@@ -231,7 +230,9 @@ pub static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 /// What a person has to hear about their settings, once.
 pub static TROUBLE: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
 /// Nothing Tide writes for itself is ever larger.
-const MOST: u64 = 4 << 20;
+pub const LARGEST: u64 = 4 << 20;
+/// Collections, at most.
+pub const COLLS: usize = 60;
 fn odd(f: &Path) { if std::fs::copy(f, f.with_file_name("tide-damaged.txt")).is_ok() { let _ = TROUBLE.set("The settings were damaged. What could be read is used, and the old file is kept beside it"); } }
 impl Kept { /// Rather than one of Tide's own places.
     pub fn is_folder(&self) -> bool { self.place.contains('\\') } }
@@ -245,7 +246,7 @@ impl Prefs {
         let p = loop {
             store::rest();
             let f = crate::work::store().join("tide.txt");
-            match store::read(&f, MOST) {
+            match store::read(&f, LARGEST) {
                 Ok(b) => {
                     // Not as Tide writes it: what can be read of it counts, and all of it is kept beside.
                     if !b.starts_with(b"version=") { odd(&f); }
@@ -278,7 +279,7 @@ impl Prefs {
                 "window" => { let n: Vec<i32> = v2.split(',').filter_map(|x| x.parse().ok()).collect(); p.window = n.try_into().ok() }
                 "kept" if p.kept.len() < 400 => { let mut f = v2.splitn(3, '|'); if let (Some(o), Some(h), Some(place)) = (f.next(), f.next(), f.next()) { p.kept.push(Kept { place: place.into(), sort: SORTS.iter().find(|s| s.1 == o).map(|s| s.0), sheet: SHEETS.iter().find(|s| s.1 == h).map(|s| s.0), ..Default::default() }); } }
                 "colls" => own = true,
-                "coll" => { last = false; let f: Vec<&str> = v2.splitn(5, '|').collect(); if let [id, only, deep, icon, name] = f[..] { if !p.colls.iter().any(|c| c.id == id) && p.colls.len() < 60 { last = true; p.colls.push(Coll { id: id.into(), name: name.into(), icon: icon.parse().unwrap_or(0), only: tide_core::kind::Group::read(only).unwrap_or_default(), deep: deep == "yes", from: vec![], ask: String::new() }) } } }
+                "coll" => { last = false; let f: Vec<&str> = v2.splitn(5, '|').collect(); if let [id, only, deep, icon, name] = f[..] { if !p.colls.iter().any(|c| c.id == id) && p.colls.len() < COLLS { last = true; p.colls.push(Coll { id: id.into(), name: name.into(), icon: icon.parse().unwrap_or(0), only: tide_core::kind::Group::read(only).unwrap_or_default(), deep: deep == "yes", from: vec![], ask: String::new() }) } } }
                 "ask" if last => if let Some(c) = p.colls.last_mut() { c.ask = v2.into(); },
                 "theme" if p.looks.len() < 40 => if let Some((n, o)) = v2.split_once('|') { p.looks.push((n.into(), Own::read(o).word())); },
                 "skip" if p.skip.len() < 200 => p.skip.push(v2.into()),

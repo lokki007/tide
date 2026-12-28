@@ -26,6 +26,17 @@ Folders stay with Explorer until you switch something on in **Settings, Windows*
 
 The first two install Tide as well, so that nothing breaks when you tidy up your downloads. **Give everything back** in the same place takes them away again, and puts back what another program had set there before. Explorer itself is never changed.
 
+## Not the same as Explorer
+
+- **Shift+Delete** moves to the Recycle Bin as well. Windows asks when something can't go there.
+- **Typing** searches everywhere. *Settings, Files* can make it jump to a name in the folder instead.
+- **Ctrl+T** opens a new window; Tide has no tabs. **Ctrl+D** puts files on the stash; Delete deletes.
+- **F2 with several files** shows all the new names before anything happens.
+
+Every key can be changed in *Settings, Shortcuts*.
+
+**Undo has limits.** It can't bring back what Windows replaced after you said yes, or what was deleted for good. A file that may be another one by now is left alone. And on drives without short file names, a very long name can't go to the Recycle Bin, so undoing a copy with such a name asks before it deletes. Tide tells you each time.
+
 ## Removing
 
 In Windows' *Settings, Apps, Installed apps*, or in Tide's own *Settings, Windows*: **Remove Tide**. It gives the folders back to Windows, removes the program with both lines, and asks whether your settings, tags and collections go too. Your own files are never touched. If you keep the settings, they wait in `%LOCALAPPDATA%\Tide` for the next time.

@@ -436,6 +436,21 @@ fn tars_and_what_windows_reads() {
     b[n - 6] ^= 1;
     assert!(un(&r.put("bad.tgz", &b), &o).unwrap_err().contains("damaged"));
 }
+/// How far Windows' tar has come is asked all the time while it reads, and must not move it.
+#[test]
+fn asking_how_far_it_is_disturbs_nothing() {
+    let r = Room::new("far");
+    for i in 0..60 { r.put(&format!("in/{i}.bin"), noise(1_000_000 + i)); }
+    windows(&["-a", "-cf", "x.7z", "--options=compression=store", "in"], &r.0);
+    std::thread::scope(|s| for n in 0..4 { let r = &r; s.spawn(move || for i in 0..3 {
+        let most = std::sync::atomic::AtomicU64::new(0);
+        let to = r.at(&format!("out{n}{i}"));
+        std::fs::create_dir(&to).unwrap();
+        let d = unpack(&r.at("x.7z"), &to, None, &|a, _| { most.fetch_max(a, std::sync::atomic::Ordering::SeqCst); }, &AtomicBool::new(false)).unwrap();
+        assert!(d.starts_with(&to) && most.into_inner() > 0);
+        std::fs::remove_dir_all(&to).unwrap();
+    }); });
+}
 #[test]
 fn seven_zip_and_rar() {
     let r = Room::new("7z");

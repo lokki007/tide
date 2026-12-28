@@ -457,7 +457,7 @@ fn privacy(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, "Forget");
     opt(a, v, p, "Text from screenshots", "", Ctl::Buttons(&[("Forget it", Act::Do("forget-words"))]));
     opt(a, v, p, "Folders opened, how each was shown, and searches", "", Ctl::Buttons(&[("Forget them", Act::Do("forget-recent"))]));
-    opt(a, v, p, "The folder with all of it", "Settings, the list of file names, tags and notes, and the text from screenshots.", Ctl::Buttons(&[("Open", Act::Do("data"))]));
+    opt(a, v, p, "The folder with all of it", "Settings, the list of file names, tags, and the text from screenshots.", Ctl::Buttons(&[("Open", Act::Do("data"))]));
 }
 fn keys(a: &mut App, v: &mut V, p: &mut Pen) {
     say(v, p, "Click a key to choose another one for that command. If something else has it already, Tide asks.");
@@ -488,14 +488,13 @@ fn keys(a: &mut App, v: &mut V, p: &mut Pen) {
 fn about(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, &format!("Tide {}", env!("CARGO_PKG_VERSION")));
     opt(a, v, p, "A short tour", "Five small steps.", Ctl::Buttons(&[("Show it", Act::Do("tour"))]));
-    opt(a, v, p, "Your settings as a file", "To keep, or to take to another PC. Without searches, folders you only opened, tags, notes, or text from screenshots. Before a file is taken over you see what would change.", Ctl::Buttons(&[("Save", Act::Cmd("save-settings")), ("Take from a file", Act::Cmd("load-settings"))]));
+    opt(a, v, p, "Your settings as a file", "To keep, or to take to another PC. Without searches, folders you only opened, tags, or text from screenshots. Before a file is taken over you see what would change.", Ctl::Buttons(&[("Save", Act::Cmd("save-settings")), ("Take from a file", Act::Cmd("load-settings"))]));
     say(v, p, "A file explorer for Windows. Free for everybody, and open: anybody may read, change and share how it is made (MIT licence).");
     opt(a, v, p, "The project", "Opens in your browser.", Ctl::Buttons(&[("How it is made", Act::Do("page")), ("New versions", Act::Do("news"))]));
     opt(a, v, p, "Say thanks", "Tide is free and stays free, with nothing held back. If it helps you, you can leave a tip. Opens in your browser.", Ctl::Buttons(&[("Leave a tip", Act::Do("tip"))]));
     say(v, p, &format!("{}. Deleting goes to the Recycle Bin. When a drive has none, or something is too large for it, Windows asks first.", a.count_words()));
 }
 
-/// New names for many files, shown before anything happens.
 /// A path with its middle left out when it is too long: where it begins and what it is called say the most.
 fn middle(v: &V, p: &str, room: f32) -> String {
     let fits = |t: &str| v.g.width(t, Font::Text) <= room;

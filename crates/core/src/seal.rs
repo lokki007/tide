@@ -17,6 +17,8 @@ impl Seal {
     }
     /// Whether what has this name now is still that one. It may have been written in since, also by a program that saves
     /// by putting a new file in the old one's place: such a file keeps the day it was made, and the old one is no more.
+    /// Drives without short names don't keep the day for programs that only rename. Then it can't be told from another file
+    /// and is taken for one, so that nothing of anybody's is moved.
     pub fn same(&self, p: &Path) -> bool {
         let Some(f) = look(p) else { return false };
         match (self.id, number(&f)) {
@@ -96,9 +98,16 @@ mod tests {
         // Another program, such as one that looks for viruses, may still have the old one open.
         let held = std::fs::File::open(d.join("old.tmp")).unwrap();
         std::fs::remove_file(d.join("old.tmp")).unwrap();
-        assert!(s.same(&a), "saved by a program");
+        let kept = Seal::of(&a).unwrap().made == s.made;
+        assert_eq!(s.same(&a), kept, "saved by a program");
         drop(held);
-        assert!(s.same(&a));
+        assert_eq!(s.same(&a), kept);
+        // Saved the way Windows offers for it, the day is kept on every drive.
+        let s = Seal::of(&a).unwrap();
+        std::fs::write(&new, "again").unwrap();
+        let w = |p: &Path| dir::wide(p, "");
+        assert!(unsafe { ReplaceFileW(w(&a).as_ptr(), w(&new).as_ptr(), std::ptr::null(), 0, std::ptr::null(), std::ptr::null()) } != 0);
+        assert!(s.same(&a) && std::fs::read(&a).unwrap() == b"again");
         assert!(!laden(&a) && !laden(&d));
         std::fs::write(format!("{}:note", a.display()), "x").unwrap();
         std::fs::write(d.join("z.txt"), "").unwrap();

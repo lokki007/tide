@@ -80,6 +80,8 @@ pub fn run(args: &[String]) -> Result<()> {
             "backup" => std::fs::write(v, crate::keep::backup(&a.prefs)).unwrap(),
             "restore" => a.take_settings(&crate::keep::text(std::path::Path::new(v)).unwrap()),
             "clip" => println!("clip {:?} files {:?} picture {}", crate::shell::clip_text(None), crate::shell::clip_files(), unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(8).is_ok() }),
+            "link" => a.link(v),
+            "close" => a.work.close(),
             "looked" => println!("looked {}", a.look_words()),
             "names" => println!("names {:?}", a.rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>()),
             "cuts" => println!("cuts {:?}", crate::shell::cut_now()),

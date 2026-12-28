@@ -374,7 +374,6 @@ impl App {
             pack::unpack(&p, &into, Some(&v), &|a, b| { flow.at(a, b); if flow.stopped() { stop.store(true, std::sync::atomic::Ordering::SeqCst) } }, &stop)
         }, |a, r| match r { Ok(p) => a.work.push(Job::Op(shell::Op::Made(vec![p]))), Err(e) => a.say(&e) });
     }
-    /// Turns the page, and stays within the book.
     /// What is shown of the file that is looked at, in words, for checks.
     pub fn look_words(&self) -> String {
         let f = self.read.facts.as_ref().map(|f| format!(" {f:?}")).unwrap_or_default();
@@ -562,17 +561,19 @@ fn page(a: &mut App, v: &mut V, p: &Page, area: Rect) {
     g.fill(area, 12.0, v.well);
     let k = a.prefs.print / 100.0;
     let set = !p.blocks.is_empty() && !a.prefs.plain;
-    let key = (a.read_of.clone().unwrap_or_default(), area.w as u32, (k * 1000.0) as u32, set, th.text.0 ^ th.accent.0.rotate_left(7) ^ th.tint.0.rotate_left(13));
+    // While an edge is dragged, a long text is set again only now and then.
+    let wide = (area.w / 8.0).floor() * 8.0;
+    let key = (a.read_of.clone().unwrap_or_default(), wide as u32, (k * 1000.0) as u32, set, th.text.0 ^ th.accent.0.rotate_left(7) ^ th.tint.0.rotate_left(13));
     if a.read.key != key || a.read.paras.is_empty() {
         let col = inks(&th);
         let r = &mut a.read;
         r.rich.clear();
         r.sel = None;
         let old = if r.key.0 == key.0 && r.tall > 0.0 { r.y.x / r.tall } else { 0.0 };
-        r.paras = if set { let mut rich = std::mem::take(&mut r.rich); let v = noted(g, &p.blocks, k, area.w - 34.0, &th, &col, &mut rich); r.rich = rich; v } else {
+        r.paras = if set { let mut rich = std::mem::take(&mut r.rich); let v = noted(g, &p.blocks, k, wide - 34.0, &th, &col, &mut rich); r.rich = rich; v } else {
             // Long lines go on below: a letter often is one line for each paragraph.
-            let wide = g.width("0000000000", Font::Mono) / 10.0 * k;
-            lined(p, k, (((area.w - 30.0) / wide.max(1.0)) as usize).max(8), &col)
+            let one = g.width("0000000000", Font::Mono) / 10.0 * k;
+            lined(p, k, (((wide - 30.0) / one.max(1.0)) as usize).max(8), &col)
         };
         r.tall = r.paras.last().map_or(0.0, |p| p.y + p.h);
         let new = key.0 != r.key.0;
@@ -605,7 +606,7 @@ fn page(a: &mut App, v: &mut V, p: &Page, area: Rect) {
         if let Some(s) = &p.sign { g.text(s, Font::Text, rect(x - 24.0 * k, y, 20.0 * k, 19.0 * k), Side::Right, v.d); }
         let low = if p.font == Some(Font::Mono) && !set { (p.h - l.h) / 2.0 } else { 0.0 };
         g.draw_rich(l, x, y + low, v.t.a(0.9));
-        if v.pressed.is_none() { for (f, n, _) in &p.links { for m in l.marks(*f, *n) { let b = rect(x + m.x, y + m.y, m.w, m.h); if v.over(b) { v.hand = true; } } } }
+        if !v.pressed { for (f, n, _) in &p.links { for m in l.marks(*f, *n) { let b = rect(x + m.x, y + m.y, m.w, m.h); if v.over(b) { v.hand = true; } } } }
     }
     if r.room > 0.0 { let h = (area.h * area.h / (r.tall + 28.0)).max(28.0); g.fill(rect(area.right() - 6.0, area.y + (area.h - h) * s / r.room, 3.0, h), 1.5, v.d.a(0.45)); }
     if bar { finder(a, v, area) }

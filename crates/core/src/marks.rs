@@ -196,7 +196,7 @@ pub fn colour_of(tag: &str) -> u32 {
 
 /// Writes the marks if something changed: first beside the old file, then in its place, so that a power cut leaves one of
 /// the two whole. A worker's job. The marks are only held for the moment it takes to write them down in memory.
-pub fn save(m: &Mutex<Marks>) -> Result<(), String> {
+pub fn save(m: &Mutex<Marks>) -> std::io::Result<()> {
     // One at a time, or an older state could be written over a newer one.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -205,7 +205,7 @@ pub fn save(m: &Mutex<Marks>) -> Result<(), String> {
         if strange && dir::here(&file) { std::fs::rename(&file, crate::rename::free(file.parent().unwrap_or(Path::new("")), "marks-not-read.txt", false, &dir::here))?; }
         crate::store::save(&file, text.as_bytes())
     })();
-    r.map_err(|_| { let mut m = hold(m); m.changed = true; m.strange |= strange; "Tags and notes could not be saved".to_string() })
+    r.inspect_err(|_| { let mut m = hold(m); m.changed = true; m.strange |= strange; })
 }
 fn hold(m: &Mutex<Marks>) -> std::sync::MutexGuard<'_, Marks> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 

@@ -193,6 +193,7 @@ fn start(path: &str) -> Result<()> {
         tray(host, NIM_ADD);
         TASKBAR.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         takeover::watch(host.0 as isize);
+        tide_core::walk::hear_of_ejects(host.0 as isize);
         // A folder somebody asked for comes alone. Otherwise what was open before the restart comes back, if that was chosen.
         let quiet = path == "--quiet";
         let back = std::fs::remove_file(resume()).is_ok();
@@ -650,6 +651,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_CLOSE => {
                 keep(hwnd);
                 remember(Some(hwnd));
+                // Nobody could see that it still waits.
+                for f in shell::flows() { if f.owner == hwnd.0 as isize && f.paused { shell::hold(f.id, false) } }
                 if let Some(p) = with(hwnd, |a| a.place.clone()) { if seen(hwnd) { CLOSED.with(|c| { let mut c = c.borrow_mut(); c.push(p); if c.len() > 20 { c.remove(0); } }) } }
                 hide(hwnd);
                 if !with(hwnd, |a| a.prefs.stay).unwrap_or(true) && !windows().into_iter().any(seen) { let _ = PostMessageW(Some(host()), WM_CLOSE, WPARAM(7), LPARAM(0)); }
@@ -684,6 +687,8 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_HOTKEY => { toggle(); LRESULT(0) }
             WM_QUERYENDSESSION => LRESULT(may_end(hwnd) as isize),
             WM_ENDSESSION => { ending(hwnd, w.0 != 0); if w.0 != 0 && l.0 & 1 != 0 { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(8), LPARAM(0)); } LRESULT(0) }
+            // A drive is to be taken out, and something of ours still listens to it.
+            WM_DEVICECHANGE if w.0 == 0x8001 && l.0 != 0 => { let d = &*(l.0 as *const DEV_BROADCAST_HANDLE); if d.dbch_devicetype == DBT_DEVTYP_HANDLE.0 { tide_core::walk::let_go(d.dbch_handle.0 as isize) } LRESULT(1) }
             TRAY => { match l.0 as u32 & 0xffff { WM_LBUTTONUP => all_forward(), WM_RBUTTONUP => tray_menu(hwnd), _ => {} } LRESULT(0) }
             WM_COPYDATA => {
                 if l.0 == 0 { return LRESULT(0); }
@@ -723,6 +728,8 @@ fn tray_menu(hwnd: HWND) {
         for (i, t) in ["Open Tide", "New window", "Open Windows Explorer", if on { "Give folders back to Explorer" } else { "Open every folder in Tide" }, "Settings", "Quit Tide"].iter().enumerate() { let _ = AppendMenuW(m, MF_STRING, i + 1, &HSTRING::from(&*lang::tr(t))); }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
+        // Opened with the keyboard it belongs to the icon, wherever the pointer is.
+        if let Ok(r) = Shell_NotifyIconGetRect(&NOTIFYICONIDENTIFIER { cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32, hWnd: hwnd, uID: 1, ..Default::default() }) { if !PtInRect(&r, p).as_bool() { p = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 }; } }
         // Without this the menu stays open when clicking elsewhere.
         let _ = SetForegroundWindow(hwnd);
         let n = TrackPopupMenuEx(m, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, p.x, p.y, hwnd, None).0;
@@ -738,11 +745,12 @@ fn tray_menu(hwnd: HWND) {
         }
     }
 }
-/// Windows only lets the program in front hand over the front, so borrow its standing for a moment.
+/// Windows only lets the program in front hand over the front. After a click or a key that is Tide; else its standing is borrowed for a moment.
 fn front(hwnd: HWND) {
     unsafe {
         use windows::Win32::System::Threading::*;
         let f = GetForegroundWindow();
+        if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd { let _ = SetFocus(Some(hwnd)); return; }
         let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(f, None));
         let join = other != 0 && other != me && !IsHungAppWindow(f).as_bool() && AttachThreadInput(me, other, true).as_bool();
         let _ = BringWindowToTop(hwnd);

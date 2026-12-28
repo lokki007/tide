@@ -27,8 +27,8 @@ T "go $W\\a" "wait 300" "type two" "wait 300" "key 2E" "done" >/dev/null; is "De
 # --- found by review, 2026-12-27
 says() { if grep -qF -- "$2" <<<"$3"; then echo "ok   $1"; else echo "BAD  $1"; echo "     wanted $2"; echo "     said   $3"; bad=1; fi; }
 mkdir -p "$P/b/deep"; echo old > "$P/b/deep/old.txt"
-O=$(T "go $W\\b" "wait 300" "move $W\\a\\deep|$W\\b" "done" "key ctrl+5A" "done" "say x"); is "undo after joining folders leaves what was there" "./a/one.txt ./a/two.txt ./a/Имя файла.txt ./b/deep/er/in.txt ./b/deep/old.txt "; says "and says why" "can't be undone" "$O"
-mv "$P/b/deep/er" "$P/er"; rm -rf "${P:?}/b/deep"; mkdir "$P/a/deep"; mv "$P/er" "$P/a/deep/"; is "(put back by hand)" "$ALL"
+O=$(T "go $W\\b" "wait 300" "move $W\\a\\deep|$W\\b" "done" "key ctrl+5A" "done" "say x"); is "undo after joining folders takes them apart again" "$ALL./b/deep/old.txt "
+rm -rf "${P:?}/b/deep"; is "and nothing else moved" "$ALL"
 O=$(T "go $W\\a" "wait 300" "pick two.txt" "put $W\\a\\one.txt|$W\\a" "done" "say x"); says "a finished copy leaves the selection alone" 'sel ["two.txt"]' "$O"; rm -f "$P/a/one - Copy.txt"
 O=$(T "go $W\\a" "wait 300" "pick two.txt" "told $W\\a\\one.txt" "wait 400" "say x"); says "show in folder selects the file asked for" 'sel ["one.txt"]' "$O"
 for n in "con" "NUL.txt" "com1"; do O=$(T "go $W\\a" "wait 300" "pick one.txt" "key 71" "key ctrl+41" "type $n" "key 0D" "done" "say x"); says "the name $n is refused" "Windows keeps the name" "$O"; done

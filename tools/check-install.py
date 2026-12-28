@@ -68,7 +68,8 @@ try:
     left = []
     def look(key):
         with R.OpenKey(R.HKEY_CURRENT_USER, key) as h:
-            left.extend(f"{key} {R.EnumValue(h, i)[0]}" for i in range(R.QueryInfoKey(h)[1]))
+            # Windows itself notes there which parts of it were loaded, for every program.
+            if not key.lower().endswith(r"\shell extensions\cached"): left.extend(f"{key} {R.EnumValue(h, i)[0]}" for i in range(R.QueryInfoKey(h)[1]))
             for i in range(R.QueryInfoKey(h)[0]): look(key + "\\" + R.EnumKey(h, i))
     look(CORNER)
     ok(f"nothing is left in the registry {left or ''}", not left)

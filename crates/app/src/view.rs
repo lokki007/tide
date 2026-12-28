@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// One frame while it is drawn.
 pub struct V<'a> { pub g: &'a Gfx, pub t: Col, pub d: Col, pub s: Col, pub acc: Col, pub rim: Col, pub well: Col, pub rad: f32, pub mouse: (f32, f32), pub hot: Vec<Hot>, glass: Vec<(Rect, f32)>, held: Option<Grip>, free: bool,
     /// Something is held down with the mouse.
-    pub pressed: Option<()>, /// The pointer is on something that opens like a link.
+    pub pressed: bool, /// The pointer is on something that opens like a link.
     pub hand: bool, /// Words that come up when the pointer rests: where, what, and the command whose key belongs to it.
     pub tips: Vec<(Rect, String, String)>, /// What the next controls are about, for those who hear them.
     pub about: String, /// Some file has a tag or a star.
@@ -45,7 +45,7 @@ impl V<'_> {
         self.tip(r, tip, key);
     }
     pub fn island(&mut self, th: &Theme, r: Rect) {
-        if th.one { self.g.fill(r, 0.0, th.rim.a(0.0)); return; }
+        if th.one { return; }
         let k = self.rad.min(r.h / 2.0);
         // A soft edge of shade outside the glass keeps it apart from a bright desktop.
         for i in 1..5 { let e = i as f32; self.g.line(rect(r.x - e, r.y - e, r.w + 2.0 * e, r.h + 2.0 * e), k + e, Col(0, 0.10 / e)); }
@@ -135,7 +135,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let th = a.theme.clone();
     g.heard.replace(a.listens.then(Default::default));
     g.wrote.borrow_mut().clear();
-    let mut v = V { under: th.under(), g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marked().is_empty(), cut: shell::cut_now() };
+    let mut v = V { under: th.under(), g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.is_some(), hand: false, tips: vec![], about: String::new(), marks: !a.work.marked().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
     let (m, gap) = (8.0, th.gap);
     if th.one {
@@ -302,7 +302,6 @@ fn asked(a: &mut App, v: &mut V, th: &Theme) {
 fn flow(v: &mut V, th: &Theme, r: Rect, f: &shell::Flow) {
     let k = v.rad.min(r.h / 2.0).min(20.0);
     v.g.fill(r, k, Col(th.tint.0, 1.0));
-    v.g.line(r, k, th.rim);
     v.island(th, r);
     v.on(r, Act::Nothing);
     let right = r.right() - 14.0 - if f.can_stop { 76.0 } else { 40.0 };
@@ -360,7 +359,7 @@ fn header(a: &mut App, v: &mut V, th: &Theme, r: Rect, two: bool) {
     let sw = if inner.w - sw < 300.0 { 0.0 } else { sw };
     v.g.text(&status, Font::Small, rect(inner.right() - sw, p.y, sw, p.h), Side::Right, v.d);
     let mut field = rect(x, p.y, inner.right() - sw - 14.0 - x, p.h);
-    if let Place::Dir(d) = &a.place { if let (Some((_, Some(b))), false) = (a.gits.get(d), typing) { let t = format!("\u{E9D5}"); let w = v.g.width(b, Font::Small).min(150.0); if field.w > 460.0 { let r = rect(field.right() - w - 26.0, p.y + 9.0, w + 26.0, p.h - 18.0); v.g.text(&t, Font::Glyph, rect(r.x, r.y, 18.0, r.h), Side::Left, v.d.a(0.8)); v.g.text(b, Font::Small, rect(r.x + 21.0, r.y, w, r.h), Side::Left, v.d); v.tips.push((r, format!("{} {b}", tr("Git branch")), String::new())); field.w -= w + 36.0; } } }
+    if let Place::Dir(d) = &a.place { if let (Some((_, Some(b))), false) = (a.gits.get(d), typing) { let w = v.g.width(b, Font::Small).min(150.0); if field.w > 460.0 { let r = rect(field.right() - w - 26.0, p.y + 9.0, w + 26.0, p.h - 18.0); v.g.text("\u{E9D5}", Font::Glyph, rect(r.x, r.y, 18.0, r.h), Side::Left, v.d.a(0.8)); v.g.text(b, Font::Small, rect(r.x + 21.0, r.y, w, r.h), Side::Left, v.d); v.tips.push((r, format!("{} {b}", tr("Git branch")), String::new())); field.w -= w + 36.0; } } }
     a.field_at = field;
     if typing {
         v.on(field, Act::Field);
@@ -417,7 +416,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let mut main = vec![("\u{E80F}", Place::Home), ("\u{E81C}", Place::Landed)];
     if a.prefs.code { main.push(("\u{E943}", Place::Projects)); }
     // These come up once there is something in them.
-    let (stars, tags) = if v.marks { let m = a.work.marked(); (!m.with(|m| m.star).is_empty(), m.tags().to_vec()) } else { (false, vec![]) };
+    let (stars, tags) = if v.marks { let m = a.work.marked(); (m.starred(), m.tags().to_vec()) } else { (false, vec![]) };
     if stars || a.place == Place::Starred { main.push(("\u{E734}", Place::Starred)); }
     let free = a.hits.is_none();
     let place = a.place.clone();

@@ -150,7 +150,10 @@ fn marks_are_found_again() {
     for p in [&a, &b, &c, &saved, &gone].into_iter().chain(&far) { note(&mut m.lock().unwrap(), p, &name(p)); }
     let t = std::time::Instant::now();
     assert!(heal(&m, 1000, &stop).is_empty() && t.elapsed().as_secs() < 2, "nothing moved, and nobody far away was asked");
+    // It learned which files they are. That has to be kept although nothing moved.
+    let before = std::fs::read(d.0.join("marks.txt")).unwrap_or_default();
     save(&m).unwrap();
+    assert_ne!(std::fs::read(d.0.join("marks.txt")).unwrap(), before);
     // While nobody looked.
     std::fs::rename(&a, d.0.join("other.txt")).unwrap();
     std::fs::rename(d.0.join("in"), d.0.join("out")).unwrap();

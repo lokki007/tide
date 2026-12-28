@@ -372,7 +372,7 @@ fn words_inside_files() {
     }
     assert_eq!(one(&put("old", b"caf\xe9 \x80 5"), "CAFÉ").map(|h| h.1).as_deref(), Some("café € 5"));
     // No texts.
-    for (n, b) in [("zero", b"needle\0".to_vec()), ("pdf", b"%PDF-1.4 needle".to_vec()), ("odd", [vec![1u8; 100], b"needle".to_vec()].concat()), ("none", vec![])] { assert_eq!(one(&put(n, &b), "needle"), None, "{n}"); }
+    for (n, b) in [("sound", [wide("needle", true), vec![0; 40]].concat()), ("zero", b"needle\0".to_vec()), ("pdf", b"%PDF-1.4 needle".to_vec()), ("odd", [vec![1u8; 100], b"needle".to_vec()].concat()), ("none", vec![])] { assert_eq!(one(&put(n, &b), "needle"), None, "{n}"); }
     let mut b = vec![b'a'; MOST as usize - 6];
     b.extend_from_slice(b"needle");
     let p = put("just", &b);
