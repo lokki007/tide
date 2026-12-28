@@ -3,7 +3,7 @@ Usage: python tools/take-pictures.py <the folder of make-world.py> <where to put
 import os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
-HERE = os.path.dirname(os.path.abspath(__file__)); EXE = os.path.join(HERE, r"..\target\release\tide.exe"); WORLD, OUT = map(os.path.abspath, sys.argv[1:3]); ONLY = sys.argv[3:]
+HERE = os.path.dirname(os.path.abspath(__file__)); EXE = os.environ.get("TIDE_EXE") or os.path.join(HERE, r"..\target\release\tide.exe"); WORLD, OUT = map(os.path.abspath, sys.argv[1:3]); ONLY = sys.argv[3:]
 PREFS = """version=4
 words=no
 makers=no

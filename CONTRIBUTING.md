@@ -22,7 +22,8 @@ target\release\tide.exe
 | `view.rs`, `set.rs` | Drawing it: everything, and the settings. |
 | `work.rs` | The threads that read, so that a window never waits. |
 | `shell.rs` | Copy, move, rename, delete, undo: all through Windows. |
-| `takeover.rs` | The only place that writes to the registry. |
+| `takeover.rs`, `install.rs` | The only places that write to the registry: opening folders, and being installed. |
+| `fun.rs` | The small movements when something was done. |
 | `prefs.rs`, `colls.rs` | Settings and collections. |
 | `gfx.rs` | Direct2D and the glass. |
 | `menu.rs`, `panel.rs`, `cmds.rs` | The right-click menu, the panels that ask something, and every command with its key. |
@@ -34,8 +35,10 @@ cargo test --release
 bash tools/check-files.sh <scratch folder> <any 32-bit .bmp>
 bash tools/check-views.sh <scratch folder> <any 32-bit .bmp>
 bash tools/check-more.sh  <scratch folder> <any 32-bit .bmp>
+bash tools/check-late.sh  <scratch folder> <any 32-bit .bmp>
 python tools/check-planted.py <empty scratch folder>
 python tools/check-features.py <scratch folder>
+python tools/check-install.py <scratch folder>         # with a corner of the registry of its own
 python tools/check-reader.py  <empty scratch folder>   # needs: pip install comtypes
 python tools/check-window.py  <empty scratch folder>   # opens a real window for a few seconds
 ```

@@ -333,7 +333,7 @@ impl Menu {
 /// How wide the lines need it.
 fn wide(v: &V, l: &[Entry], least: f32, w: f32) -> f32 {
     let most = l.iter().map(|e| v.g.width(&e.text, Font::Text) + if e.key.is_empty() { 0.0 } else { v.g.width(&tr(&e.key), Font::Small) + 26.0 } + if matches!(e.does, Does::More(_)) { 26.0 } else { 0.0 }).fold(0.0, f32::max);
-    (most + 74.0).clamp(least, 400.0).min(w - 16.0)
+    (most + 74.0).clamp(least, least.max(400.0)).min(w - 16.0)
 }
 fn lines(v: &mut V, a: &App, m: &mut Menu, part: u8, r: Rect, hides: Option<Rect>) -> Option<Spot> {
     let list = m.part(part).to_vec();
@@ -367,7 +367,9 @@ fn lines(v: &mut V, a: &App, m: &mut Menu, part: u8, r: Rect, hides: Option<Rect
 pub fn draw(a: &mut App, v: &mut V, m: &mut Menu, w: f32, h: f32) {
     shade(v, w, h, 0.0);
     let strip = if m.strip.is_empty() { 0.0 } else { STRIP };
-    let rw = wide(v, &m.rows, if strip > 0.0 { 292.0 } else { 232.0 }, w);
+    // All four words of the strip can be read, in every language.
+    let least = m.strip.iter().map(|e| v.g.width(&e.text, Font::Small) + 12.0).fold(0.0, f32::max) * m.strip.len() as f32 + 14.0;
+    let rw = wide(v, &m.rows, if strip > 0.0 { least.clamp(292.0, 440.0) } else { 232.0 }, w);
     let all = m.rows.iter().map(Entry::high).sum::<f32>() + 14.0 + strip;
     let high = all.min(h - 16.0);
     // Beside the pointer, and on its other side where there is no room.

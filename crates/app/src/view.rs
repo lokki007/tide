@@ -541,7 +541,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
         if a.side_room > 0.0 { let h = (area.h * area.h / tall).max(24.0); g.fill(rect(r.right() - 6.0, area.y + (area.h - h) * a.side.x / a.side_room, 3.0, h), 1.5, v.d.a(0.35)); }
     }
     // Drawn after the others, so a half-hidden line there never takes a click meant for these.
-    for (gl, p) in main { let h = here(&p); v.button(rect(r.x + 10.0, y, r.w - 20.0, 33.0), gl, &title(&p), Act::Go(p), h, true); y += 34.0; }
+    for (gl, p) in main { let (h, b) = (here(&p), rect(r.x + 10.0, y, r.w - 20.0, 33.0)); v.button(b, gl, &title(&p), Act::Go(p), h, true); if h { pointer(a, v, b) } y += 34.0; }
     if tight { return; }
     let mut y = (r.bottom() - foot).max(y + 12.0);
     for d in &drives {
@@ -681,7 +681,7 @@ fn column(a: &mut App, v: &mut V, r: Rect, dir: &PathBuf, on: &PathBuf) {
     }
 }
 /// The small line at the place that is open, as in Windows itself. It comes in from the side.
-fn pointer(a: &App, v: &V, b: Rect) { let k = a.beats.at(Beat::Here); v.g.fill(rect(b.x + 6.0 * k - 5.0, b.y + b.h * 0.27, 3.0, b.h * 0.46), 1.5, v.acc.a(k)); }
+fn pointer(a: &App, v: &V, b: Rect) { let k = a.beats.at(Beat::Here); v.g.fill(rect(b.x + 9.0 * k - 5.0, b.y + b.h * 0.27, 3.0, b.h * 0.46), 1.5, v.acc.a(k)); }
 /// The highlight glides between rows instead of jumping.
 fn mark(a: &mut App, v: &V, area: Rect, y: f32, h: f32, scroll: f32) {
     let at = y + scroll;
@@ -732,7 +732,9 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     if matches!(sheet, Sheet::Grid | Sheet::Wall) && r.w > 720.0 { v.slider(rect(left - 106.0, head.y + 2.0, 90.0, 30.0), "thumb", 45.0, 320.0, a.prefs.thumb); left -= 124.0; }
     let tw = v.g.text(&name, Font::Title, rect(head.x, head.y, (left - head.x - 52.0).max(60.0), head.h), Side::Left, v.t);
     let words = if !a.sel.is_empty() && (a.meant || !searching) { a.sel_words(&rows) } else if searching && !a.said.is_empty() { format!("{}   {}", thousands(rows.len() as u64), a.said) } else if rows.is_empty() { String::new() } else if !searching && a.brimful() { tr(&format!("the newest {}", thousands(rows.len() as u64))).into_owned() } else { thousands(rows.len() as u64) };
-    v.g.text(&words, Font::Small, rect(head.x + tw + 12.0, head.y + 2.0, (left - head.x - tw - 20.0).max(0.0), head.h), Side::Left, v.d);
+    let room = (left - head.x - tw - 20.0).max(0.0);
+    let words = if !a.sel.is_empty() && v.g.width(&words, Font::Small) > room { format!("{} / {}", a.sel.len(), rows.len()) } else { words };
+    v.g.text(&words, Font::Small, rect(head.x + tw + 12.0, head.y + 2.0, room, head.h), Side::Left, v.d);
 
     let mut from_top = 52.0;
     if !searching { from_top += legend(a, v, rect(r.x + 14.0, r.y + from_top - 4.0, r.w - 28.0, 0.0)); }
@@ -1109,7 +1111,7 @@ impl Clock {
 /// A day as people write it.
 pub fn day_words(t: u32) -> String { let (y, m, d, ..) = stamp(t); format!("{d} {} {y}", month(m as usize)) }
 /// A month cut short. French needs one letter more to tell June from July.
-fn month(m: usize) -> String { tr(MONTHS[m.clamp(1, 12) - 1]).chars().take(if crate::lang::now() == "fr" { 4 } else { 3 }).collect() }
+fn month(m: usize) -> String { tr(MONTHS[m.clamp(1, 12) - 1]).chars().take(if crate::lang::now() == "fr" && !matches!(m, 4 | 10..=12) { 4 } else { 3 }).collect() }
 /// Year, month, day, hour and minute as the clock on the wall showed them then, summer time included.
 fn stamp(t: u32) -> (u16, u16, u16, u16, u16) {
     use windows::Win32::{Foundation::{FILETIME, SYSTEMTIME}, System::Time::*};

@@ -492,7 +492,7 @@ fn about(a: &mut App, v: &mut V, p: &mut Pen) {
     say(v, p, "A file explorer for Windows. Free for everybody, and open: anybody may read, change and share how it is made (MIT licence).");
     opt(a, v, p, "The project", "Opens in your browser.", Ctl::Buttons(&[("How it is made", Act::Do("page")), ("New versions", Act::Do("news"))]));
     opt(a, v, p, "Say thanks", "Tide is free and stays free, with nothing held back. If it helps you, you can leave a tip. Opens in your browser.", Ctl::Buttons(&[("Leave a tip", Act::Do("tip"))]));
-    say(v, p, &format!("{}. Deleting always goes to the Recycle Bin. When something is too large for it, Windows asks first.", a.count_words()));
+    say(v, p, &format!("{}. Deleting goes to the Recycle Bin. When a drive has none, or something is too large for it, Windows asks first.", a.count_words()));
 }
 
 /// New names for many files, shown before anything happens.

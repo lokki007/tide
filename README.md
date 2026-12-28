@@ -10,13 +10,14 @@
 
 ![Tide at work: searching for last week's pictures, two Downloads folders as one, a picture wall, a note, and the light theme](docs/pictures/demo.webp)
 
-One file of 5 MB, written in Rust. No account, no advertising, no installer, and it never goes online.
+One file of 5 MB, written in Rust. No account, no advertising, and it never goes online.
 
 ## Why you might like it
 
 - **It finds files as you type.** Every name on the drives of this PC, usually within a few milliseconds. `invoice pdf last week` and `over 1 GB` work too, slips of the finger are forgiven, and `inside: contract` looks into text files.
 - **Several folders, one list.** Both Downloads folders together, or screenshots from the PC and the phone. Each folder keeps its own colour, so you see where a file comes from.
 - **You see it before you open it.** Pictures, films, music, PDFs, notes, tables, code and zips show up beside the list. Space makes them large.
+- **Your hands already know it.** The keys, the mouse, the words and the right-click menu are the ones of Windows Explorer: F2, Backspace, Ctrl+Shift+N, dragging with the right button. The rest is there when you look for it.
 - **Mistakes can be taken back.** Undo and redo for moving, copying, renaming and deleting, with a list of what was done.
 - **It looks like your desktop.** Glass in the colours of your wallpaper, or in ten other themes, or in one of your own.
 
@@ -35,17 +36,19 @@ One file of 5 MB, written in Rust. No account, no advertising, no installer, and
 - **Order:** tags, stars, pinned folders, and searches kept as a collection. Old installers, exact copies and leftover logs in one place, to clear out when you like.
 - **Paths:** paste one in any form, with quotes, as a link, from a Linux shell, even to a folder that has moved since.
 - **Yours:** drag any edge, change any shortcut, choose the size of text and lines, light and dark with Windows. Each group of settings goes back with one click.
-- **For everyone:** every button by keyboard, a high contrast that follows Windows, support for screen readers, and seven languages.
+- **For everyone:** every button by keyboard, a high contrast that follows Windows, no movement when Windows shows none, support for screen readers, and seven languages.
 - **For people who write code:** projects with their extra working copies folded away, Git marks, buttons for the terminal and your editor. Can be switched off.
 
-**Keys:** type anywhere to search. Space for a large look, F2 to rename, Ctrl+1 to Ctrl+8 for the views, Ctrl+N for a new window, Ctrl+, for the settings, F1 for all the rest.
+**Keys:** those of Windows Explorer, and type anywhere to search (or to jump to a name, if you prefer that). Space for a large look, F2 to rename, Ctrl+1 to Ctrl+8 for the views, Ctrl+N for a new window, Ctrl+, for the settings, F1 for all the rest.
 
 </details>
 
 ## Get it
 
 1. Download `tide.exe` from the [latest release](https://github.com/lokki007/tide/releases/latest).
-2. Put it where you like, and open it. Tide needs 64-bit Windows 11.
+2. Open it, and press *Install* when it asks. Tide needs 64-bit Windows 11, and no administrator.
+
+It is then in the Start menu and in the list of installed apps. *Remove* there takes all of it away again, and asks about your settings. You can also say no, and keep it as a single file.
 
 **Windows will warn you the first time** ("Windows protected your PC"): press *More info*, then *Run anyway*. Tide is not signed, because a certificate costs money every year and this is a free project. You can check that the file is the one GitHub built from this code:
 
@@ -55,9 +58,9 @@ gh attestation verify tide.exe --repo lokki007/tide
 
 or compare its SHA-256 with the one in the release. If in doubt, [build it yourself](CONTRIBUTING.md).
 
-**A new version:** download it and open it. If Tide opens your folders, the new one takes the old one's place and keeps your settings.
+**A new version:** download it and open it. It takes the old one's place and keeps your settings.
 
-**Instead of Windows Explorer?** Only if you want: *Settings, Windows* lets every folder open in Tide, and *Give everything back* undoes it completely. [What it changes, and how to remove it](docs/on-your-pc.md).
+**Instead of Windows Explorer?** Only if you want: *Settings, Windows* lets every folder open in Tide, and *Give everything back* undoes it completely. [What it changes on your PC](docs/on-your-pc.md).
 
 ## Your files and your privacy
 

@@ -26,7 +26,6 @@ Put it back first, then it opens
 That address could not be opened
 There is no such file beside this one
 Only links to web pages and to files beside this one are followed
-Open a folder to paste into
 Nothing to undo here
 {} is back
 {} has its folder back
@@ -113,7 +112,6 @@ Eighth pinned folder
 Ninth pinned folder
 Rename, also many at once
 To the Recycle Bin
-Delete
 Undo
 Redo
 What can be undone
@@ -159,7 +157,6 @@ Project board
 Only the bar
 Rows or a grid
 Turn the order around
-Gather under headings
 Choose the columns
 Hidden files
 Read again
@@ -188,7 +185,6 @@ The next button with two folders
 Tab while renaming
 The next file
 F6 and Shift+F6
-Move or copy to the other side
 Larger or smaller
 Everything larger or smaller
 Page keys
@@ -368,11 +364,8 @@ The files themselves are untouched.
 Remove
 This colour
 Stash
-Gather under
 Nothing
 The date
-The kind
-The size
 Columns here
 {} further left
 As they came
@@ -520,7 +513,6 @@ Columns
 Side by side
 Just the bar
 Size
-Came here
 Kind
 Ending
 Where
@@ -652,13 +644,11 @@ Finds Downloads, Screenshots and Pictures on all drives and adds what is missing
 Find them
 Instead of Windows Explorer
 Tide changes nothing in Windows until you switch it on here. Each switch takes its change back completely.
-Folders from the desktop, other programs, “show in folder”, and the Windows key with E.
 Start with Windows
 Waits out of sight, so the first window is there at once.
 Tide keeps its icon by the clock and follows new files. The key below needs this.
 A window comes down from the top of the screen, and goes up again.
 Leave no trace
-Folders, the start and the key go back to how Windows had them. After that Tide can simply be deleted.
 Give everything back
 Everything stays on this PC
 Tide never goes online. It has no account, no advertising and counts nothing. What it remembers lies in one folder, which you can open and delete.
@@ -771,7 +761,6 @@ Choose one or more folders
 Add
 Place in the film
 Volume
-Seconds for each picture
 Back. Hold for the way here
 One folder up
 Minimize
@@ -882,7 +871,6 @@ Move all of it here
 Copy all of it here
 copies
 open folder
-The marks could not be saved: {}
 Nothing on this PC opens that kind of file
 Downloaded from {}
 Probably made by {}
@@ -921,7 +909,6 @@ Log
 File
 Everything
 Programs and zips
-{}, {} more
 Tags and notes could not be saved
 The archive is damaged
 This archive would grow to more than 200 times its size. That is how an archive looks that was made to fill a drive, so it was not unpacked
@@ -986,7 +973,6 @@ Moved {n} to {}
 Copied {n}
 Copied {n} to {}
 {w}, again
-{} files, still reading
 Stopped. {} file was already deleted for good
 Stopped. {} files were already deleted for good
 {w}, {} of them deleted for good
@@ -1003,7 +989,6 @@ Turned {n} to the left
 Nothing was renamed. {}: {w}
 Stopped at {}: {w}. {w}
 {}: {w}. No zip was made
-{} is only kept online. Open it once, so that it is on this PC, and try again
 {} is damaged
 Put back {} of {}. {w}
 {} of {} deleted for good. {w}
@@ -1107,3 +1092,74 @@ A folder can't go into itself
 Say thanks
 Leave a tip
 Tide is free and stays free, with nothing held back. If it helps you, you can leave a tip. Opens in your browser.
+Some keys mean what they mean in Explorer now, such as Backspace, F6 and Ctrl+R
+Tide is in the Start menu now
+The program itself could not be removed. It can be deleted by hand
+Into which folder?
+{} of {} selected, {}
+{} of {} selected
+Enter opens it in Windows Explorer
+Open this page in the browser?
+That is on another computer. Press Enter to go there
+Without “.{}” Windows no longer knows which program opens it.
+From “.{}” to “.{}”. Another program may open it then, or none.
+Change the ending of the name?
+Change it
+Copy as path
+Preview on or off
+Group by
+Sort by
+Refresh
+Type
+Date
+Date modified
+Date added
+File extension
+Show more options
+This PC in Windows Explorer
+Network in Windows Explorer
+The next part of the window
+No name here begins with “{}”
+Tide is still busy with your files. Let it finish, then remove it
+Windows did not allow to give the folders back, so Tide stays
+Remove Tide from this PC?
+Folders open in Windows Explorer again, and nothing of Tide stays behind. Your own files stay exactly as they are.
+Also delete my settings, tags and collections
+How files are shown
+No key
+Letters jump to a name
+Writing in a list goes to the next name that begins like that, as in Windows Explorer. Otherwise it searches every drive.
+Tide stopped by a mistake of its own, and is back
+Tide is still copying files
+Keep Tide on this PC?
+It goes into the Start menu and the list of installed apps, where it can be removed again. No administrator is needed, and folders stay with Windows Explorer until you say so.
+Install
+Something else was done meanwhile. Look at the list again
+This is not a PDF.
+This PDF has no pages.
+This page is not there.
+The picture could not be replaced. It is unharmed and is called {} now
+The settings were damaged. What could be read is used, and the old file is kept beside it
+The settings can't be read just now, so changes to them are not kept
+Tide on this PC
+Installed
+In the Start menu and the list of installed apps. Removing it gives Windows everything back, and asks what to do with your settings.
+Remove Tide
+Only opened, not installed
+Installing puts it into the Start menu and the list of installed apps, where it can be removed again. No administrator is needed.
+Folders from the desktop, other programs, “show in folder”, and the Windows key with E.
+Folders, the start and the key go back to how Windows had them. Tide itself stays.
+{w}. Deleting goes to the Recycle Bin. When a drive has none, or something is too large for it, Windows asks first.
+{} has a sign in its name that Windows can't read. Rename it first
+Open in Tide
+Open it
+This folder leads to another computer, which then learns who opens it
+The settings could not be saved: {}
+The tags could not be saved: {}
+The words from your pictures could not be deleted: {}
+Windows' own unpacker, tar.exe, could not be started
+1 file
+1 file, {} unpacked
+{}, {} more
+{} is only kept online. Open it once, so that it is on this PC, and try again
+Delete
