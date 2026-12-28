@@ -3,7 +3,7 @@ use crate::colls::{Coll, Source};
 use crate::gfx::Col;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use tide_core::dir::Sort;
+use tide_core::{dir::Sort, store};
 
 #[derive(Clone)]
 pub struct Theme { pub tint: Col, pub text: Col, pub dim: Col, pub sel: Col, pub rim: Col, pub accent: Col, pub radius: f32, pub gap: f32, pub one: bool,
@@ -117,7 +117,10 @@ opts! {
     zoom: f32 = 100.0, rows: f32 = 34.0, thumb: f32 = 100.0, print: f32 = 100.0,
     /// How wide the pieces are. `prev` and `split` are parts of what there is.
     side: f32 = 216.0, prev: f32 = 0.36, col: f32 = 216.0, split: f32 = 0.5, wsize: f32 = 84.0, wdate: f32 = 176.0, wkind: f32 = 120.0,
-    hidden: bool = false, first: bool = true, single: bool = false, dates: String = "ago".into(), glow: bool = true,
+    hidden: bool = false, first: bool = true, single: bool = false,
+    /// Letters written in a list go to the next name that begins like that, and don't search.
+    leap: bool = false,
+    dates: String = "ago".into(), glow: bool = true,
     stay: bool = true, start: String = "home".into(), hotkey: String = "alt".into(),
     /// Projects, and buttons for the terminal and editors.
     code: bool = true,
@@ -222,6 +225,11 @@ pub fn scale_in(dpi: f32, w: f32, h: f32, bar: bool) -> f32 {
 pub fn zoom() -> f32 { ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0 }
 /// The settings could not be read this time, so they are not written either.
 static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// What a person has to hear about their settings, once.
+pub static TROUBLE: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+/// Nothing Tide writes for itself is ever larger.
+const MOST: u64 = 4 << 20;
+fn odd(f: &Path) { if std::fs::copy(f, f.with_file_name("tide-damaged.txt")).is_ok() { let _ = TROUBLE.set("The settings were damaged. What could be read is used, and the old file is kept beside it"); } }
 impl Kept { /// Rather than one of Tide's own places.
     pub fn is_folder(&self) -> bool { self.place.contains('\\') } }
 /// A line of its own in the file. Other systems allow line breaks in names; those are not remembered.
@@ -232,13 +240,20 @@ impl Prefs {
         let new = |fresh| Prefs { fresh, o: Opts::newcomer(), colls: crate::colls::found(), ..Default::default() };
         let mut tries = 0;
         let p = loop {
-            match std::fs::read(crate::work::store().join("tide.txt")) {
-                Ok(b) => break Prefs::read(&String::from_utf8_lossy(&b)),
+            store::rest();
+            let f = crate::work::store().join("tide.txt");
+            match store::read(&f, MOST) {
+                Ok(b) => {
+                    // Not as Tide writes it: what can be read of it counts, and all of it is kept beside.
+                    if !b.starts_with(b"version=") { odd(&f); }
+                    break Prefs::read(&String::from_utf8_lossy(&b))
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => { odd(&f); break new(false) }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => break new(true),
                 // Another program has it open for a moment.
                 Err(_) if tries < 20 => { tries += 1; std::thread::sleep(std::time::Duration::from_millis(50)) }
                 // It is there and can't be read, so nothing may be written over it either.
-                Err(_) => { BLIND.store(true, std::sync::atomic::Ordering::Relaxed); break new(false) }
+                Err(_) => { BLIND.store(true, std::sync::atomic::Ordering::Relaxed); let _ = TROUBLE.set("The settings can't be read just now, so changes to them are not kept"); break new(false) }
             }
         };
         ZOOM.store(p.zoom as u32, std::sync::atomic::Ordering::Relaxed);
@@ -247,7 +262,8 @@ impl Prefs {
     pub fn read(t: &str) -> Prefs {
         // What the file does not say stays off, as for somebody new: a damaged file can't switch anything on.
         let mut p = Prefs { o: Opts::newcomer(), ..Default::default() };
-        let mut own = false;
+        // Whether the last collection was taken: the lines after it are about that one and no other.
+        let (mut own, mut last) = (false, false);
         for l in t.lines() {
             let Some((k, v2)) = l.split_once('=') else { continue };
             match k {
@@ -258,19 +274,19 @@ impl Prefs {
                 "window" => { let n: Vec<i32> = v2.split(',').filter_map(|x| x.parse().ok()).collect(); p.window = n.try_into().ok() }
                 "kept" if p.kept.len() < 400 => { let mut f = v2.splitn(3, '|'); if let (Some(o), Some(h), Some(place)) = (f.next(), f.next(), f.next()) { p.kept.push(Kept { place: place.into(), sort: SORTS.iter().find(|s| s.1 == o).map(|s| s.0), sheet: SHEETS.iter().find(|s| s.1 == h).map(|s| s.0), ..Default::default() }); } }
                 "colls" => own = true,
-                "coll" => { let f: Vec<&str> = v2.splitn(5, '|').collect(); if let [id, only, deep, icon, name] = f[..] { if !p.colls.iter().any(|c| c.id == id) && p.colls.len() < 60 { p.colls.push(Coll { id: id.into(), name: name.into(), icon: icon.parse().unwrap_or(0), only: tide_core::kind::Group::read(only).unwrap_or_default(), deep: deep == "yes", from: vec![], ask: String::new() }) } } }
-                "ask" => if let Some(c) = p.colls.last_mut() { c.ask = v2.into(); },
+                "coll" => { last = false; let f: Vec<&str> = v2.splitn(5, '|').collect(); if let [id, only, deep, icon, name] = f[..] { if !p.colls.iter().any(|c| c.id == id) && p.colls.len() < 60 { last = true; p.colls.push(Coll { id: id.into(), name: name.into(), icon: icon.parse().unwrap_or(0), only: tide_core::kind::Group::read(only).unwrap_or_default(), deep: deep == "yes", from: vec![], ask: String::new() }) } } }
+                "ask" if last => if let Some(c) = p.colls.last_mut() { c.ask = v2.into(); },
                 "theme" if p.looks.len() < 40 => if let Some((n, o)) = v2.split_once('|') { p.looks.push((n.into(), Own::read(o).word())); },
                 "skip" if p.skip.len() < 200 => p.skip.push(v2.into()),
                 "asked" if p.asked.len() < 20 => p.asked.push(v2.into()),
                 "label" => if let Some((n, path)) = v2.split_once('|') { if p.label.len() < 500 { p.label.insert(path.into(), n.into()); } },
-                "bind" if p.binds.len() < 200 => if let Some((c, key)) = v2.split_once('|') { p.binds.push((c.into(), key.into())); },
+                "bind" if p.binds.len() < 200 => if let Some((c, key)) = v2.split_once('|').filter(|b| crate::cmds::may(b.0, b.1)) { p.binds.push((c.into(), key.into())); },
                 "shown" if p.shown.len() < 30 => { let f: Vec<&str> = v2.splitn(3, '|').collect(); if let [at, v, path] = f[..] { let n: Vec<i32> = at.split(',').filter_map(|x| x.parse().ok()).collect(); if let Ok(at) = n.try_into() { p.shown.push(Shown { at, view: View::read(v.trim_end_matches('+')).unwrap_or_default(), max: v.ends_with('+'), path: path.into() }) } } }
                 "keptmore" => { let f: Vec<&str> = v2.splitn(4, '|').collect(); if let [turn, by, cols, place] = f[..] {
-                    let i = p.kept.iter().position(|k| k.place == place).unwrap_or_else(|| { p.kept.push(Kept { place: place.into(), ..Default::default() }); p.kept.len() - 1 });
-                    if i < 400 { let k = &mut p.kept[i]; k.turn = turn == "yes"; k.by = BYS.iter().find(|b| b.1 == by).map(|b| b.0); if cols != "-" { let mut v: Vec<Field> = vec![]; for c in cols.split(',') { if let Some(f) = Field::ALL.into_iter().find(|f| f.word() == c) { if !v.contains(&f) { v.push(f) } } } k.cols = Some(v); } }
+                    if p.kept.len() < 400 && !p.kept.iter().any(|k| k.place == place) { p.kept.push(Kept { place: place.into(), ..Default::default() }); }
+                    if let Some(k) = p.kept.iter_mut().find(|k| k.place == place) { k.turn = turn == "yes"; k.by = BYS.iter().find(|b| b.1 == by).map(|b| b.0); if cols != "-" { let mut v: Vec<Field> = vec![]; for c in cols.split(',') { if let Some(f) = Field::ALL.into_iter().find(|f| f.word() == c) { if !v.contains(&f) { v.push(f) } } } k.cols = Some(v); } }
                 } }
-                "from" => if let (Some(c), Some((col, path))) = (p.colls.last_mut(), v2.split_once('|')) { if c.from.len() < 60 { c.from.push(Source { path: path.into(), colour: u32::from_str_radix(col, 16).unwrap_or(crate::colls::COLOURS[0]) & 0xffffff }) } },
+                "from" if last => if let (Some(c), Some((col, path))) = (p.colls.last_mut(), v2.split_once('|')) { if c.from.len() < 60 { c.from.push(Source { path: path.into(), colour: u32::from_str_radix(col, 16).unwrap_or(crate::colls::COLOURS[0]) & 0xffffff }) } },
                 k => p.o.set(k, v2),
             }
         }
@@ -321,9 +337,7 @@ impl Prefs {
     pub fn save(&self) {
         self.publish();
         if BLIND.load(std::sync::atomic::Ordering::Relaxed) { return; }
-        let f = crate::work::store().join("tide.txt");
-        let _ = std::fs::create_dir_all(crate::work::store());
-        if std::fs::write(f.with_extension("new"), self.write()).is_ok() { let _ = std::fs::rename(f.with_extension("new"), f); }
+        store::later(crate::work::store().join("tide.txt"), self.write().into());
     }
 }
 
@@ -398,6 +412,12 @@ mod tests {
         let p = Prefs::read("version=3\nzoom=NaN\nside=1e30\nrows=-5\naccent=zzzzzz\nwindow=1,2\ncoll=a|b\nfrom=xx|C:\\\ncolls=own\n=\n===\nkept=||\nthumb=inf\nhidden=maybe\ncoll=q|zip|x|999999999999|n\nfrom=zz|C:\\u");
         assert_eq!((p.zoom, p.side, p.rows, p.thumb, p.accent, p.hidden), (100.0, 460.0, 24.0, 100.0, None, false));
         assert_eq!(p.colls.len(), 1);
+        // A collection that is not taken keeps its folders to itself.
+        let p = Prefs::read("version=3\ncolls=own\ncoll=a|all|no|0|A\nfrom=112233|C:\\a\ncoll=a|all|no|0|Again\nfrom=112233|C:\\b\nask=x\nbind=undo|Q\nbind=undo|Alt+F4\nbind=nothing|Ctrl+U\nbind=undo|Ctrl+U\nbind=star|\n");
+        assert!(p.colls.len() == 1 && p.colls[0].from.len() == 1 && p.colls[0].ask.is_empty());
+        assert_eq!(p.binds, vec![("undo".to_string(), "Ctrl+U".to_string()), ("star".into(), String::new())]);
+        let many: String = (0..900).map(|n| format!("keptmore=yes|kind|-|C:\\{n}\n")).collect();
+        assert_eq!(Prefs::read(&many).kept.len(), 400);
         let mut p = Prefs::default();
         p.pins = vec!["C:\\a\nwords=yes".into()];
         assert!(!Prefs::read(&p.write()).words, "a line break in a name can't switch anything on");

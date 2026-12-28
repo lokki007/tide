@@ -3,7 +3,7 @@ Usage: python tools/check-install.py <scratch folder> [tide.exe]"""
 import ctypes as C, ctypes.wintypes as W, os, shutil, subprocess, sys, time, winreg as R
 HERE = os.path.dirname(os.path.abspath(__file__)); k, u = C.windll.kernel32, C.windll.user32
 if len(sys.argv) < 2: sys.exit(__doc__)
-EXE = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(HERE, r"..\target\release\tide.exe")
+EXE = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else (os.environ.get("TIDE_EXE") or os.path.join(HERE, r"..\target\release\tide.exe"))
 ROOT = os.path.join(os.path.abspath(sys.argv[1]), f"install-{os.getpid()}"); APP = os.path.join(ROOT, "Local"); TMP = os.path.join(ROOT, "Temp"); CORNER = r"Software\TideCheck-install"
 for d in (APP, TMP): os.makedirs(d)
 u.CreateDesktopW.restype = C.c_void_p

@@ -863,7 +863,10 @@ pub struct Held { from: Option<Instant>, total: Duration }
 pub struct Live { id: u64, owner: isize, what: String, since: Instant, can_stop: bool, done: AtomicU64, all: AtomicU64, pub files: AtomicU64, pub of: AtomicU64, now: Mutex<String>, held: Mutex<Held>, bell: Condvar, stop: AtomicBool, asks: AtomicBool, /// It is writing over an older file, which would be lost if it stopped now.
     over: AtomicBool }
 static FLOWS: Mutex<Vec<Arc<Live>>> = Mutex::new(vec![]);
-fn sure<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
+/// Ends the program when what is to be written is written. Not the gentle way, where every part of Windows that was used is asked
+/// to clean up after itself: one of them may wait for a thread that is no more, and then the program never ends.
+pub fn leave(code: i32) -> ! { tide_core::store::rest(); unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), code as u32); } std::process::exit(code) }
+pub fn sure<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 /// Everything under way, oldest first. Fast, for the drawing thread. Short things are in it, too: show what has `worked` for half a second.
 pub fn flows() -> Vec<Flow> {
     sure(&FLOWS).iter().map(|l| {

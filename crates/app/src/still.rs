@@ -60,6 +60,8 @@ pub fn run(args: &[String]) -> Result<()> {
             // Where the inside of a file stands.
             "inside" => println!("inside {:.0},{:.0} {:.0}x{:.0}", a.look_at.x, a.look_at.y, a.look_at.w, a.look_at.h),
             "panel" => println!("panel {}", a.panel_words()),
+            // Where the keys are, what is being written, and what is on its way.
+            "hand" => println!("hand cur {:?} chosen {} bar {:?} {:?} in it {} renaming {:?} thumb {:.0} scroll {:.0}", a.cur.and_then(|c| a.rows().get(c)).map(|r| r.name.clone()), a.sel.len(), a.query.text(), a.query.span(), a.field, a.rename.as_ref().map(|r| (r.1.text(), r.1.span())), a.prefs.thumb, a.scroll.to),
             "focus" => println!("focus {:?}", a.focused().map(|i| (format!("{:?}", a.hot[i].act), a.hot[i].name.clone()))),
             "hot" => for h in a.hot.iter().filter(|h| h.r.w > 0.0 && h.r.h > 0.0 && format!("{:?}", h.act).starts_with(v)) { println!("hot {:?} {:?} {:?} {:.0},{:.0}", h.act, h.name, h.role, h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) },
             "run" => { let r = a.run(v); finish(&mut a, r) }
@@ -112,7 +114,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         i += 1;
     }
-    std::process::exit(0)
+    crate::shell::leave(0)
 }
 /// As the window does it, with whatever clipboard this session has.
 fn finish(a: &mut App, r: After) {

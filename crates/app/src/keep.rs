@@ -10,14 +10,7 @@ const LOOK: &str = "tide look 1";
 const MOST: u64 = 1 << 20;
 
 pub fn text(p: &Path) -> Result<String, String> {
-    match std::fs::metadata(p) { Ok(m) if m.is_file() && m.len() <= MOST => {} Ok(_) => return Err("This is not a file from Tide".into()), Err(e) => return Err(crate::shell::words(&e)) }
-    std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| crate::shell::words(&e))
-}
-/// A plain path that begins with a drive letter. All the other ways to write one can name another computer.
-fn on_drive(p: &Path) -> bool {
-    use std::path::{Component, Prefix};
-    let mut c = p.components();
-    matches!(c.next(), Some(Component::Prefix(d)) if matches!(d.kind(), Prefix::Disk(_))) && c.next() == Some(Component::RootDir) && c.all(|c| matches!(c, Component::Normal(_)))
+    tide_core::store::read(p, MOST).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| if e.kind() == std::io::ErrorKind::InvalidData { "This is not a file from Tide".into() } else { crate::shell::words(&e) })
 }
 /// Everything that was chosen, and nothing of what was done: no search, no folder that was only opened.
 pub fn backup(p: &Prefs) -> String {
@@ -38,18 +31,24 @@ pub fn compare(now: &Prefs, t: &str) -> Result<(Prefs, Vec<(String, String)>), S
     // The file may come from somebody else, and a folder on another computer would be asked for at once, which tells
     // that computer who asks.
     let ours: Vec<PathBuf> = now.pins.iter().chain(&now.skip).cloned().chain(now.colls.iter().flat_map(|c| c.paths())).collect();
-    let fine = |d: &PathBuf| on_drive(d) || ours.contains(d);
+    let fine = |d: &PathBuf| ours.contains(d) || tide_core::dir::on_this_pc(d);
     p.pins.retain(fine);
     p.skip.retain(fine);
     for c in &mut p.colls { c.from.retain(|s| fine(&s.path)); }
     let mut v: Vec<(String, String)> = vec![];
     for k in Opts::NAMES { let (a, b) = (now.o.get(k), p.o.get(k)); if a != b { v.push((tr(label(k)).into_owned(), format!("{}  \u{2192}  {}", said(k, &a), said(k, &b)))); } }
+    if now.shape != p.shape { v.push((tr("How files are shown").into_owned(), format!("{}  \u{2192}  {}", tr(now.shape.name()), tr(p.shape.name())))); }
     let mut count = |name: &str, same: bool, a: usize, b: usize| if !same { v.push((tr(name).into_owned(), if a == b { tr("Changed").into_owned() } else { format!("{a}  \u{2192}  {b}") })) };
     count("Pinned folders", now.pins == p.pins && now.label == p.label, now.pins.len(), p.pins.len());
     count("Collections", now.colls == p.colls, now.colls.len(), p.colls.len());
     count("Keys of your own", now.binds == p.binds, now.binds.len(), p.binds.len());
     count("Folders left out of the search", now.skip == p.skip, now.skip.len(), p.skip.len());
     count("Looks of your own", now.looks == p.looks, now.looks.len(), p.looks.len());
+    // What a key does and which folders come in is told one by one: a file from somebody else may want something with them.
+    for b in p.binds.iter().filter(|b| !now.binds.contains(b)) { v.push((crate::cmds::cmd(&b.0).map_or(b.0.clone(), |c| tr(c.name).into_owned()), if b.1.is_empty() { tr("No key").into_owned() } else { b.1.clone() })); }
+    let new = p.pins.iter().chain(&p.skip).cloned().chain(p.colls.iter().flat_map(|c| c.paths())).filter(|d| !ours.contains(d));
+    let mut had = vec![];
+    for d in new { if !had.contains(&d) { v.push((tr("A folder").into_owned(), d.to_string_lossy().into_owned())); had.push(d); } }
     Ok((p, v))
 }
 /// What a setting is called where it can be changed.
@@ -59,7 +58,7 @@ pub fn label(k: &str) -> &'static str {
         "zoom" => "Text and buttons", "rows" => "Height of a line", "thumb" => "Pictures in a grid or on the wall", "print" => "Text in the preview",
         "side" => "How wide the side bar is", "prev" => "How wide the preview is", "col" => "How wide the columns are", "split" => "Where two sides meet",
         "wsize" | "wdate" | "wkind" | "wcame" | "wend" | "wtags" | "wplace" => "How wide a column of the list is",
-        "hidden" => "Hidden files", "first" => "Folders first", "single" => "Open with one click", "dates" => "Dates", "glow" => "Mark what just came in",
+        "hidden" => "Hidden files", "first" => "Folders first", "single" => "Open with one click", "leap" => "Letters jump to a name", "dates" => "Dates", "glow" => "Mark what just came in",
         "stay" => "Stay ready after the last window closes", "start" => "A new window shows", "hotkey" => "Slide down with a key", "code" => "Projects and tools",
         "words" => "Find words in screenshots", "makers" => "Say which AI agent made a file", "remember" => "Remember folders",
         "auto" => "Follow the light and dark of Windows", "day" => "By day", "night" => "By night", "own" => "Your own look", "font" => "Font",
@@ -158,8 +157,9 @@ mod tests {
     #[test]
     fn a_strange_file_changes_nothing() {
         assert!(compare(&full(), "look=black").is_err() && compare(&full(), "").is_err());
-        let (q, _) = compare(&full(), &format!("{HEAD}\npin=\\\\evil\\share\npin=//evil/share\npin=\\??\\UNC\\evil\\share\npin=\\\\?\\UNC\\evil\\s\npin=\\\\.\\pipe\\x\npin=\\x\npin=C:x\npin=C:\\a\\..\\b\npin=D:\\x\nzoom=99999\nlook=<b>\n")).unwrap();
-        assert_eq!(q.pins, vec![PathBuf::from(r"D:\x")]);
+        let (q, v) = compare(&full(), &format!("{HEAD}\npin=\\\\evil\\share\npin=//evil/share\npin=\\??\\UNC\\evil\\share\npin=\\\\?\\UNC\\evil\\s\npin=\\\\.\\pipe\\x\npin=\\x\npin=C:x\npin=C:\\a\\..\\b\npin=C:\\x\nbind=delete|Ctrl+B\nzoom=99999\nlook=<b>\n")).unwrap();
+        assert_eq!(q.pins, vec![PathBuf::from(r"C:\x")]);
+        assert!(v.iter().any(|x| x.1 == r"C:\x") && v.iter().any(|x| x.1 == "Ctrl+B"), "{v:?}");
         assert!(q.zoom == 200.0 && q.look == "tint");
     }
     #[test]

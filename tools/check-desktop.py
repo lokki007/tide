@@ -10,7 +10,7 @@ here = os.path.abspath(sys.argv[1]); store = os.path.join(here, "store"); files 
 for d in (store, shots, os.path.join(files, "sub")): os.makedirs(d, exist_ok=True)
 open(os.path.join(files, "one.txt"), "w").write("one")
 open(os.path.join(store, "tide.txt"), "w").write("version=3\nwindow=40,40,900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\ncolls=own\n")
-built = os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe")
+built = (os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe"))
 env = dict(os.environ, TIDE_STORE=store)
 P = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 def kind(h): b = C.create_unicode_buffer(60); u.GetClassNameW(h, b, 60); return b.value

@@ -9,7 +9,7 @@ here = os.path.abspath(sys.argv[1]); at = sys.argv[2] if len(sys.argv) > 2 else 
 os.makedirs(here, exist_ok=True)
 kept = os.path.join(here, "tide.txt")
 open(kept, "w").write(f"version=3\nwindow={at},900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\n")
-exe = os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe")
+exe = (os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe"))
 env = dict(os.environ, TIDE_STORE=here, TIDE_WORLD="C:\\=System=1=2")
 P = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
 def owned(p, kind):

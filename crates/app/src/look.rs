@@ -10,6 +10,7 @@ use crate::view::V;
 use crate::work::Job;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
@@ -95,6 +96,8 @@ pub fn fetch(p: &Path, k: Kind, px: i32) -> Look {
 pub struct Para { pub text: String, inks: Vec<Ink>, font: Option<Font>, k: f32, x: f32, pub y: f32, h: f32, w: Option<f32>, /// It goes on from the one before, so no line break lies between them.
     joined: bool, sign: Option<String>, bar: u8, back: bool, links: Vec<(u32, u32, String)>, rule: bool }
 type At = (usize, u32);
+/// One folder of an archive in order, and what all of it unpacks to: bytes and files.
+pub struct Held { rows: Vec<(String, Option<usize>, bool, u64)>, bytes: u64, files: u64 }
 /// How far one is with reading the file that is shown.
 #[derive(Default)]
 pub struct Read {
@@ -103,7 +106,7 @@ pub struct Read {
     pub y: Spring, pub room: f32, pub x: f32, wide: f32,
     pub cell: Option<(usize, usize)>, cols: Vec<f32>, nums: Vec<bool>,
     /// The folder inside an archive, and what is chosen there.
-    pub inner: String, pub picked: BTreeSet<usize>,
+    pub inner: String, rows: Option<Rc<Held>>, pub picked: BTreeSet<usize>,
     pub page: u32, pages: HashMap<u32, (u32, ID2D1Bitmap1)>, asks: Option<(u32, u32)>, turn: f32,
     /// A place in the film the slider was put on, until the film is there.
     pub facts: Option<Facts>,
@@ -214,6 +217,14 @@ fn noted(g: &Gfx, b: &[Block], k: f32, wide: f32, th: &Theme, col: &[Col; 8], ri
 }
 
 impl Read {
+    /// The card has forgotten every picture.
+    pub fn anew(&mut self) { self.pages.clear(); self.asks = None; }
+    /// Keeps a page. Only so many: large ones take more room than small ones, and the ones furthest from here go first.
+    fn leaf(&mut self, page: u32, want: u32, b: ID2D1Bitmap1) {
+        self.pages.insert(page, (want, b));
+        let dots = |p: &HashMap<u32, (u32, ID2D1Bitmap1)>| p.values().map(|p| { let s = unsafe { p.1.GetPixelSize() }; s.width as u64 * s.height as u64 }).sum::<u64>();
+        while self.pages.len() > 1 && dots(&self.pages) > 40_000_000 { let Some(far) = self.pages.keys().copied().max_by_key(|k| k.abs_diff(self.page)) else { return }; self.pages.remove(&far); }
+    }
     pub fn fresh(&mut self) { let find = self.find.take(); *self = Read { find, ..Default::default() }; }
     /// The place in the text under this point of the page.
     fn spot(&self, x: f32, y: f32) -> Option<At> {
@@ -342,7 +353,7 @@ impl App {
             Peek::Text | Peek::Side => {}
             Peek::Cell(r, c) => self.read.cell = Some((r, c)),
             Peek::Row(i) => { if double { self.take_out(vec![i]) } else { self.read.picked = BTreeSet::from([i]) } }
-            Peek::Dir(d) => { self.read.inner = d; self.read.picked.clear(); self.read.y = Spring::default() }
+            Peek::Dir(d) => { self.read.inner = d; self.read.rows = None; self.read.picked.clear(); self.read.y = Spring::default() }
             Peek::Sheet(n) => if let Some((p, _)) = &self.look { let p = p.clone(); let q = p.clone(); self.work.later(move |_| tide_core::sheet::read(&p, n), move |a, r| match r { Ok(g) => { if a.look.as_ref().is_some_and(|l| l.0 == q) { a.look = Some((q, Seen::Text(Page { table: Some(g), ..Default::default() }))); a.read.key = Default::default(); a.read.cell = None; (a.read.y, a.read.x) = (Spring::default(), 0.0); } } Err(e) => a.say(&e, false) }) }
         }
     }
@@ -681,13 +692,12 @@ fn grid(a: &mut App, v: &mut V, t: &Table, area: Rect) {
 fn col_name(mut n: usize) -> String { let mut s = String::new(); loop { s.insert(0, (b'A' + (n % 26) as u8) as char); if n < 26 { return s } n = n / 26 - 1 } }
 fn packed(a: &mut App, v: &mut V, e: &[Entry], area: Rect) {
     let g = v.g;
-    let rows = inside(e, &a.read.inner);
+    let held = a.read.rows.get_or_insert_with(|| Rc::new(Held { rows: inside(e, &a.read.inner), bytes: e.iter().map(|e| e.size).sum(), files: e.iter().filter(|e| !e.dir).count() as u64 })).clone();
+    let rows = &held.rows;
     let head = rect(area.x, area.y, area.w, 30.0);
     let up = !a.read.inner.is_empty();
     if up { let to = a.read.inner.rsplit_once('\\').map_or(String::new(), |x| x.0.into()); v.small(rect(head.x, head.y, 30.0, 30.0), "\u{E74A}", "Up", Act::Peek(Peek::Dir(to)), true); }
-    let whole: u64 = e.iter().map(|e| e.size).sum();
-    let n = e.iter().filter(|e| !e.dir).count() as u64;
-    let t = if up { a.read.inner.clone() } else { tr(&format!("{} files, {} unpacked", crate::view::thousands(n), size_words(whole))).into_owned() };
+    let t = if up { a.read.inner.clone() } else { tr(&format!("{} files, {} unpacked", crate::view::thousands(held.files), size_words(held.bytes))).into_owned() };
     g.text(&t, Font::Small, rect(head.x + if up { 36.0 } else { 4.0 }, head.y, head.w - 40.0, 30.0), Side::Left, v.d);
     let body = rect(area.x, area.y + 34.0, area.w, area.h - 34.0);
     a.read.room = (rows.len() as f32 * 30.0 - body.h).max(0.0);
@@ -724,7 +734,7 @@ fn book(a: &mut App, v: &mut V, d: &Arc<Pdf>, area: Rect) {
         let (d, of) = (d.clone(), a.read_of.clone());
         a.work.later(move |_| d.draw(page, want), move |a, r| {
             if a.read_of != of { return; }
-            match r { Ok(p) => if let Some(b) = a.g.as_ref().and_then(|g| g.bitmap(&p).ok()) { if a.read.pages.len() > 8 { let now = a.read.page; a.read.pages.retain(|k, _| k.abs_diff(now) < 3); } a.read.pages.insert(page, (want, b)); }, Err(e) => a.say(&e, false) }
+            match r { Ok(p) => if let Some(b) = a.g.as_ref().and_then(|g| g.bitmap(&p).ok()) { a.read.leaf(page, want, b); }, Err(e) => a.say(&e, false) }
         });
     }
     let r = rect(area.x + area.w / 2.0 - w * near.1.clamp(0.0, 1.0), area.y + area.h / 2.0 - h * near.2.clamp(0.0, 1.0), w, h);

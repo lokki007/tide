@@ -118,8 +118,8 @@ fn main() -> Result<()> {
     match args.first().map(|a| a.as_str()) {
         // Its own folder, the Start menu and the list of installed apps. Folders stay with Explorer until somebody says so,
         // here with --folders: then they open with Tide, and it starts with Windows.
-        Some("--install") => { unsafe { let _ = OleInitialize(None); } install::keep_to_the_corner(); let mut r = install::install(); if let (true, Ok(to)) = (args.iter().any(|a| a == "--folders"), r.clone()) { r = takeover::take(&to).and_then(|_| takeover::start_with(&to)).map_err(|e| e.message()).and_then(|_| std::process::Command::new(&to).arg("--quiet").spawn().map(|_| to).map_err(|e| shell::words(&e))); } if let Err(e) = &r { eprintln!("{e}"); } std::process::exit(r.is_err() as i32); }
-        Some("--uninstall") => { install::keep_to_the_corner(); let has = |n: &str| args.iter().any(|a| a == n); std::process::exit(install::remove(has("--quiet"), has("--all"))); }
+        Some("--install") => { unsafe { let _ = OleInitialize(None); } install::keep_to_the_corner(); let mut r = install::install(); if let (true, Ok(to)) = (args.iter().any(|a| a == "--folders"), r.clone()) { r = takeover::take(&to).and_then(|_| takeover::start_with(&to)).map_err(|e| e.message()).and_then(|_| std::process::Command::new(&to).arg("--quiet").spawn().map(|_| to).map_err(|e| shell::words(&e))); } if let Err(e) = &r { eprintln!("{e}"); } shell::leave(r.is_err() as i32); }
+        Some("--uninstall") => { install::keep_to_the_corner(); let has = |n: &str| args.iter().any(|a| a == n); shell::leave(install::remove(has("--quiet"), has("--all"))); }
         Some("--swept") => { install::swept(); return Ok(()); }
         Some("--give-back") => { install::keep_to_the_corner(); takeover::forget_start(); return takeover::give_back(); }
         _ => {}
@@ -203,7 +203,7 @@ fn start(path: &str) -> Result<()> {
         let mut msg = MSG::default();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_QUIT { return Ok(()); }
+                if msg.message == WM_QUIT { tide_core::store::rest(); return Ok(()); }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -222,7 +222,7 @@ fn reopen(back: bool) -> bool {
     for s in v.into_iter().take(20) {
         let Some(p) = work::Place::read(&s.path) else { continue };
         // A drive that is always there answers at once; any other is left to the window itself.
-        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && !d.is_dir())).unwrap_or(false) { continue; } }
+        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && tide_core::dir::abroad(d).is_none() && !d.is_dir())).unwrap_or(false) { continue; } }
         if let work::Place::Coll(id) = &p { if !windows().first().and_then(|&h| with(h, |a| a.prefs.coll(id).is_some())).unwrap_or(false) { continue; } }
         let Some(h) = fresh(None, |a| { a.go(p, None); a.back.clear(); a.view_to(s.view); }) else { continue };
         any = true;
@@ -446,7 +446,9 @@ fn frame(hwnd: HWND) -> bool {
         if let Err(e) = ok {
             // The driver restarted or the PC slept: make everything on the card anew.
             if matches!(e.code().0 as u32, 0x887A0005 | 0x887A0007 | 0x8899000C) {
-                if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.icons.clear(); a.look = None; a.see(); } }
+                if let Ok(mut n) = Gfx::new(a.g.as_ref().unwrap().scale) { if n.attach(hwnd, w, h).is_ok() { a.g = Some(n); a.icons.clear(); a.read.anew(); a.look = None; a.paint(false); a.see(); } }
+                // Not ready yet: once more in a moment.
+                a.again = Some(250);
             }
         }
         // A film, a message or a hint wants to be drawn again a little later although nothing moves.
@@ -485,7 +487,7 @@ fn after(hwnd: HWND, x: After) {
                 let Some((name, text)) = with(hwnd, |a| if set { ("Tide settings".to_string(), keep::backup(&a.prefs)) } else { let n = a.look_name().unwrap_or("My look".into()); let t = keep::look_file(&n, &a.prefs.own); (n.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect(), t) }) else { return };
                 let mut to = None;
                 modal(&mut || to = shell::choose_file(hwnd, true, &name, &lang::tr(if set { "Settings of Tide" } else { "A look for Tide" }), if set { "tidesettings" } else { "tidelook" }));
-                if let Some(p) = to { let r = std::fs::write(&p, text); with(hwnd, |a| match r { Ok(()) => a.say("Saved", false), Err(e) => a.say(&shell::words(&e), false) }); }
+                if let Some(p) = to { let r = tide_core::store::save(&p, text.as_bytes()); with(hwnd, |a| match r { Ok(()) => a.say("Saved", false), Err(e) => a.say(&shell::words(&e), false) }); }
             }
             After::LoadSettings | After::LoadLook => {
                 let set = x == After::LoadSettings;
@@ -528,6 +530,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
         dirty(hwnd);
         match msg {
             // Another picture on the desktop, light or dark, or a contrast theme.
+            // A drive came or went.
+            WM_DEVICECHANGE if matches!(w.0, 0x8000 | 0x8004) => { with(hwnd, |a| a.look_drives()); return LRESULT(1); }
             WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => { let wall = msg == WM_SETTINGCHANGE && w.0 == 0x14; with(hwnd, |a| a.paint(wall)); return LRESULT(0); }
             WM_NCCALCSIZE if w.0 != 0 => return LRESULT(0),
             WM_NCACTIVATE => return LRESULT(1),
@@ -538,7 +542,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             reader::DO => { for x in reader::wishes(hwnd.0 as isize) { let r = with(hwnd, |a| a.wish(x)).unwrap_or(After::None); after(hwnd, r); } return LRESULT(0); }
             WM_TIMER => { if w.0 == 1 { for h in windows() { if h == hwnd || IsWindowVisible(h).as_bool() { frame(h); } } } else { let _ = KillTimer(Some(hwnd), 2); } return LRESULT(0); }
             WM_SIZE => { frame(hwnd); return LRESULT(0); }
-            WM_ACTIVATE => { let on = w.0 & 0xffff != 0; with(hwnd, |a| a.active = on); if on { used(hwnd); } return LRESULT(0); }
+            WM_ACTIVATE => { let on = w.0 & 0xffff != 0; with(hwnd, |a| { a.active = on; a.woke = std::time::Instant::now(); a.slow = None }); if on { used(hwnd); } return LRESULT(0); }
             WM_GETMINMAXINFO if l.0 != 0 => {
                 let m = &mut *(l.0 as *mut MINMAXINFO);
                 let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -619,7 +623,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_LBUTTONDOWN => { SetCapture(hwnd); let (x, y) = dip(pt()); with(hwnd, |a| a.pressed(x, y, down(VK_CONTROL), down(VK_SHIFT))); return LRESULT(0); }
             // Letting go of the mouse counts as an interrupted press, so the press is dealt with first.
             WM_LBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.released(x, y, down(VK_CONTROL), down(VK_SHIFT))).unwrap_or(After::None); let _ = ReleaseCapture(); after(hwnd, r); return LRESULT(0); }
-            WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if matches!(hit, Some(Act::Item(_))) { let r = with(hwnd, |a| a.double(x, y)).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
+            WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if with(hwnd, |a| a.caret(x, y, true)).unwrap_or(false) {} else if matches!(hit, Some(Act::Item(_) | Act::Peek(look::Peek::Text | look::Peek::Row(_)))) { let r = with(hwnd, |a| if down(VK_MENU) { a.run("props") } else { a.double(x, y) }).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
             WM_RBUTTONUP => { let (x, y) = dip(pt()); let more = GetKeyState(0x10) < 0; let r = with(hwnd, |a| { let r = a.context(x, y); if more { a.natively().unwrap_or(r) } else { r } }).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
             WM_XBUTTONUP => { let b = (w.0 >> 16) & 3; let r = with(hwnd, |a| a.act(if b == 1 { Act::Back } else { Act::Forward }, false, false)).unwrap_or(After::None); after(hwnd, r); return LRESULT(1); }
             WM_MOUSEWHEEL => { with(hwnd, |a| a.wheel((w.0 >> 16) as i16 as f32 / 120.0, w.0 & 8 != 0, w.0 & 4 != 0)); return LRESULT(0); }
@@ -648,7 +652,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 return LRESULT(0);
             }
             WM_QUERYENDSESSION => return LRESULT(may_end(hwnd) as isize),
-            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(l.0 & 1 == 0); } ending(hwnd, w.0 != 0); return LRESULT(0); }
+            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(l.0 & 1 == 0); tide_core::store::rest(); } ending(hwnd, w.0 != 0); return LRESULT(0); }
             _ => {}
         }
         DefWindowProcW(hwnd, msg, w, l)
@@ -687,7 +691,7 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_CLOSE if w.0 != 7 => LRESULT(0),
             // Quitting in the middle of a copy would cut a file in half: go out of sight, finish, then stop.
             WM_CLOSE if busy() => { for f in shell::flows() { if f.paused { shell::hold(f.id, false) } } remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
-            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
+            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); shell::leave(0) }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }
@@ -744,7 +748,7 @@ fn front(hwnd: HWND) {
 }
 fn show(hwnd: HWND) {
     let was = unsafe { IsWindowVisible(hwnd).as_bool() };
-    with(hwnd, |a| { a.leaving = false; if !was { a.open = Spring::at(0.0); a.drives = tide_core::walk::drives(); a.reload_all(); } a.open.to = 1.0; });
+    with(hwnd, |a| { a.leaving = false; if !was { a.open = Spring::at(0.0); a.look_drives(); a.reload_all(); } a.open.to = 1.0; });
     used(hwnd);
     dirty(hwnd);
     unsafe {
@@ -847,7 +851,16 @@ impl Drop {
         let mut cur = self.inner.borrow_mut();
         // Folders brought to a collection join it: nothing on the disk moves.
         let joins = spot.as_ref().and_then(|s| s.0.to_str()?.strip_prefix(app::JOIN).map(String::from)).filter(|_| data.as_ref().is_some_and(|d| { let v = shell::dropped(d); !v.is_empty() && v.len() < 60 && v.iter().all(|p| p.is_dir()) }));
+        // Or into the Recycle Bin, as they go there with the Delete key.
+        let bin = spot.as_ref().is_some_and(|s| s.0.as_os_str() == app::BIN);
+        let joins = if bin { data.as_ref().map(shell::dropped).filter(|v| !v.is_empty() && v.iter().all(|p| tide_core::dir::here(p) && p.parent().is_some())).map(|_| app::BIN.to_string()) } else { joins };
         *self.joins.borrow_mut() = joins.clone();
+        if bin {
+            if let Some(c) = cur.take() { unsafe { let _ = c.1.DragLeave(); } }
+            with(hwnd, |a| a.drop = spot.map(|s| s.1).filter(|_| joins.is_some()));
+            unsafe { *eff = DROPEFFECT(if joins.is_some() { eff.read().0 & DROPEFFECT_MOVE.0 } else { 0 }); }
+            return Ok(());
+        }
         if joins.is_some() {
             if let Some(c) = cur.take() { unsafe { let _ = c.1.DragLeave(); } }
             with(hwnd, |a| a.drop = spot.map(|s| s.1));
@@ -864,7 +877,7 @@ impl Drop {
                     if let Ok(t) = shell::receiver(&dir) { unsafe { let _ = t.DragEnter(&d, keys, *pt, eff); } *cur = Some((dir, t, d)); return Ok(()); }
                 } else if let Some(c) = cur.as_ref() { return unsafe { c.1.DragOver(keys, *pt, eff) }; }
             }
-            _ => { with(hwnd, |a| a.drop = None); }
+            _ => { if let Some(c) = cur.take() { unsafe { let _ = c.1.DragLeave(); } } with(hwnd, |a| a.drop = None); }
         }
         unsafe { *eff = DROPEFFECT_NONE }
         Ok(())
@@ -881,7 +894,8 @@ impl IDropTarget_Impl for Drop_Impl {
         with(hwnd, |a| a.drop = None);
         if let (Some(id), Some(d)) = (self.joins.borrow_mut().take(), d.as_ref()) {
             let v = shell::dropped(d);
-            with(hwnd, |a| a.add_folders(&id, v, false));
+            // Nothing is told of a move: the other side would remove the files itself.
+            if id == app::BIN { unsafe { *e = DROPEFFECT_NONE; } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Bin(v)))); } else { with(hwnd, |a| a.add_folders(&id, v, false)); }
             dirty(hwnd);
             return Ok(());
         }

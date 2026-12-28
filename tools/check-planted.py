@@ -4,7 +4,7 @@ import subprocess,os,shutil,struct,sys,time
 from concurrent.futures import ThreadPoolExecutor
 here=os.path.abspath(sys.argv[1]); os.makedirs(here,exist_ok=True); wall=here+'\\wall.bmp'; pics=os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),r'..\docs\pictures'))
 open(wall,'wb').write(b'BM'+struct.pack('<IHHI',54+64*64*4,0,0,54)+struct.pack('<IiiHHIIiiII',40,64,64,1,32,0,0,0,0,0,0)+bytes((70,60,40,255))*4096)
-exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),r'..\target\release\tide.exe'); pic=next(f for f in os.listdir(pics) if f.lower().endswith(('.jpg','.png')))
+exe=(os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)),r'..\target\release\tide.exe')); pic=next(f for f in os.listdir(pics) if f.lower().endswith(('.jpg','.png')))
 os.environ['TIDE_WORLD']='C:\\=System=1=2'
 # A sound, a PDF and a font, too: each brings parts of Windows with it.
 made=here+'\\made'; os.makedirs(made,exist_ok=True)
