@@ -136,20 +136,6 @@ fn colours(w: &IWICImagingFactory, f: &IWICBitmapFrameDecode, keep: bool) -> (Op
     }
 }
 
-/// The picture in grey, 32 by 32, squeezed to that and the right way up, for `tide_core::pics::print`. See-through
-/// parts are white. About 20 to 80 thousandths of a second for a photo.
-pub fn gray32(p: &Path) -> Option<Vec<u8>> {
-    let w = factory().ok()?;
-    let pic = open(&w, p).ok()?;
-    let s: IWICBitmapSource = pic.frame.cast().ok()?;
-    let fmt = &GUID_WICPixelFormat32bppPBGRA;
-    // A JPEG gives an eighth of its size while it is read, several times as fast. The rest of the way is the same for all.
-    let s = if pic.jpg && pic.w.min(pic.h) >= 512 { sized(&w, &s, pic.w.div_ceil(8), pic.h.div_ceil(8), WICBitmapInterpolationModeFant).ok()? } else { s };
-    let small = plain(&w, &s, fmt).and_then(|s| sized(&w, &s, 32, 32, WICBitmapInterpolationModeFant)).ok()?;
-    let (b, ..) = dots(&small).ok()?;
-    let g: Vec<u8> = b.chunks_exact(4).map(|c| { let v = (c[0] as u32 * 29 + c[1] as u32 * 150 + c[2] as u32 * 77) >> 8; (v + 255 - c[3] as u32).min(255) as u8 }).collect();
-    Some(pics::spin(&g, 32, 32, 8, 32, 1, pic.turned).0)
-}
 
 /// Every step of a moving GIF, WebP or PNG as a whole picture, and how long it stays. Empty when it does not move
 /// or can't be read. They take `most` bytes together at the utmost: if they would not fit they are made smaller, down to a quarter
@@ -603,12 +589,23 @@ mod tests {
     /// Whether this PC has the reader for it; Windows gets those for WebP and AVIF from its store.
     fn reads(b: &[u8]) -> bool { let r = Room::new(&format!("reads{}", b.len())); let p = r.put("a", b); let w = factory().unwrap(); let Ok(o) = open(&w, &p) else { return false }; dots(&plain(&w, &o.frame.cast().unwrap(), &GUID_WICPixelFormat32bppBGRA).unwrap()).is_ok() }
 
+    /// What is seen, in grey, as 32 by 32 dots.
+    fn grey(p: &Path) -> Vec<u8> {
+        let s = seen(p);
+        let (w, h) = (s.w as usize, s.h as usize);
+        (0..1024).map(|i| {
+            let (x, y) = (i % 32, i / 32);
+            let (mut sum, mut n) = (0u32, 0u32);
+            for y in y * h / 32..((y + 1) * h).div_ceil(32) { for x in x * w / 32..((x + 1) * w).div_ceil(32) { sum += s.data[(y * w + x) * 4..][..3].iter().map(|v| *v as u32).sum::<u32>() / 3; n += 1; } }
+            (sum / n) as u8
+        }).collect()
+    }
     #[test]
-    fn grey_and_the_right_way_up() {
+    fn the_right_way_up() {
         let r = Room::new("grey");
         // Dark at the top, light at the bottom, and a bright mark at the top left, whoever wrote it.
         let up = draw(800, 1200, |x, y| if x < 200 && y < 300 { [255; 4] } else { let v = (y * 200 / 1200) as u8; [v, v, v, 255] });
-        let want = gray32(&r.put("up.png", &file(&up, None))).unwrap();
+        let want = grey(&r.put("up.png", &file(&up, None)));
         assert!(want[0] > 240 && want[31] < 10 && want[32 * 31] > 180);
         for o in 1..=8u8 {
             // Stored the way a camera held like that would.
@@ -619,27 +616,16 @@ mod tests {
             notes[18] = o;
             let p = r.put(&format!("{o}.jpg"), &pics::with_notes(file(&px, Some(95)), &notes));
             assert_eq!(facts(&p).map(|f| (f.turned, f.w, f.h)), Some((o, 800, 1200)));
-            let g = gray32(&p).unwrap();
+            let g = grey(&p);
             let off: u32 = g.iter().zip(&want).map(|(a, b)| a.abs_diff(*b) as u32).sum();
             assert!(off < 1024 * 2, "{o} {off}");
-            let far = pics::alike(pics::print(&g), pics::print(&want));
-            assert!(far <= 4, "{o} {far} {:x?} {:x?}", pics::print(&g), pics::print(&want));
             let s = seen(&p);
             assert_eq!((s.w, s.h), (800, 1200));
         }
-        // What one can see through counts as white.
-        let hole = r.put("hole.png", &file(&draw(64, 64, |x, _| if x < 32 { [0; 4] } else { [0, 0, 0, 255] }), None));
-        let g = gray32(&hole).unwrap();
-        assert!(g[0] == 255 && g[31] == 0);
-        assert!(gray32(&r.0).is_none() && gray32(&r.put("bad.jpg", b"\xff\xd8\xff nonsense")).is_none());
-        // The same small picture from three writers, two of which Windows turns differently.
-        let want = gray32(&r.put("t.jpg", small!("turned.jpg"))).unwrap();
+        // The same small picture from two writers, which Windows turns differently.
         for (n, b) in [("t.webp", small!("turned.webp")), ("t.avif", small!("turned.avif"))] {
             if !reads(b) { println!("no reader for {n} here"); continue; }
             let p = r.put(n, b);
-            // Windows shows a WebP the way it is stored.
-            let want = if n == "t.avif" { want.clone() } else { pics::spin(&want, 32, 32, 8, 32, 1, 8).0 };
-            assert!(near(&gray32(&p).unwrap(), &want, 40), "{n}");
             let s = seen(&p);
             assert_eq!((s.w, s.h), if n == "t.avif" { (16, 24) } else { (24, 16) }, "{n}");
         }
@@ -905,7 +891,7 @@ mod tests {
         assert!(place(&p) && !place(&q));
         assert!(place(&resize(&p, Some(12), None, r.0.join("with.jpg"), true).unwrap()));
         // The same thing is seen, only smaller.
-        assert!(near(&gray32(&q).unwrap(), &gray32(&p).unwrap(), 40));
+        assert!(near(&grey(&q), &grey(&p), 40));
         // Never over another file, whatever it is called.
         assert_eq!(resize(&p, Some(5), None, r.0.join("b.jpg"), false), Err("There is already a file called b.jpg".into()));
         assert_eq!(resize(&p, Some(5), Some(Kind::Jpg(80)), r.0.join("b.png"), false), Err("There is already a file called b.jpg".into()));
@@ -985,7 +971,8 @@ mod tests {
                 let mut v = b.to_vec();
                 for _ in 0..1 + d(4) { let k = d(v.len()); v[k] = d(256) as u8; }
                 let p = r.put(&format!("{i}"), &v);
-                let _ = (gray32(&p), frames(&p, 1 << 20, &go).len());
+                let w = factory().unwrap();
+                let _ = (open(&w, &p).is_ok_and(|o| upright(&w, &o).is_ok()), frames(&p, 1 << 20, &go).len());
                 if turn(&p, true).is_err() { assert_eq!(std::fs::read(&p).unwrap(), v); }
                 std::fs::remove_file(&p).unwrap();
             }

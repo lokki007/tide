@@ -23,7 +23,6 @@ fn on_drive(p: &Path) -> bool {
 pub fn backup(p: &Prefs) -> String {
     let mut q = p.clone();
     (q.recent, q.asked, q.shown, q.second, q.window) = (vec![], vec![], vec![], None, None);
-    q.o.warned.clear();
     q.kept.retain(|k| !k.is_folder());
     format!("{HEAD}\n{}", q.write())
 }
@@ -32,26 +31,22 @@ pub fn compare(now: &Prefs, t: &str) -> Result<(Prefs, Vec<(String, String)>), S
     let Some(t) = t.trim_start_matches('\u{feff}').strip_prefix(HEAD) else { return Err("This file holds no settings of Tide".into()) };
     let mut p = Prefs::read(t);
     (p.recent, p.asked, p.shown, p.second, p.window) = (now.recent.clone(), now.asked.clone(), now.shown.clone(), now.second.clone(), now.window);
-    p.o.warned = now.o.warned.clone();
     p.o.toured = now.o.toured;
     let had: Vec<Kept> = now.kept.iter().filter(|k| k.is_folder() && !p.kept.iter().any(|o| o.place == k.place)).cloned().collect();
     p.kept.retain(|k| !k.is_folder());
     p.kept.extend(had);
-    // The file may come from somebody else. A rule moves files, so a new one waits until it is switched on here;
-    // and a folder on another computer would be asked for at once, which tells that computer who asks.
-    for r in &mut p.moves { if !now.moves.contains(r) { r.on = false; } }
-    let ours: Vec<PathBuf> = now.pins.iter().chain(&now.skip).cloned().chain(now.colls.iter().flat_map(|c| c.paths())).chain(now.moves.iter().flat_map(|r| [r.folder.clone(), r.to.clone()])).collect();
+    // The file may come from somebody else, and a folder on another computer would be asked for at once, which tells
+    // that computer who asks.
+    let ours: Vec<PathBuf> = now.pins.iter().chain(&now.skip).cloned().chain(now.colls.iter().flat_map(|c| c.paths())).collect();
     let fine = |d: &PathBuf| on_drive(d) || ours.contains(d);
     p.pins.retain(fine);
     p.skip.retain(fine);
-    p.moves.retain(|r| fine(&r.folder) && fine(&r.to));
     for c in &mut p.colls { c.from.retain(|s| fine(&s.path)); }
     let mut v: Vec<(String, String)> = vec![];
     for k in Opts::NAMES { let (a, b) = (now.o.get(k), p.o.get(k)); if a != b { v.push((tr(label(k)).into_owned(), format!("{}  \u{2192}  {}", said(k, &a), said(k, &b)))); } }
     let mut count = |name: &str, same: bool, a: usize, b: usize| if !same { v.push((tr(name).into_owned(), if a == b { tr("Changed").into_owned() } else { format!("{a}  \u{2192}  {b}") })) };
-    count("Pinned folders", now.pins == p.pins && now.label == p.label && now.group == p.group, now.pins.len(), p.pins.len());
+    count("Pinned folders", now.pins == p.pins && now.label == p.label, now.pins.len(), p.pins.len());
     count("Collections", now.colls == p.colls, now.colls.len(), p.colls.len());
-    count("Rules", now.moves == p.moves, now.moves.len(), p.moves.len());
     count("Keys of your own", now.binds == p.binds, now.binds.len(), p.binds.len());
     count("Folders left out of the search", now.skip == p.skip, now.skip.len(), p.skip.len());
     count("Looks of your own", now.looks == p.looks, now.looks.len(), p.looks.len());
@@ -68,8 +63,8 @@ pub fn label(k: &str) -> &'static str {
         "stay" => "Stay ready after the last window closes", "start" => "A new window shows", "hotkey" => "Slide down with a key", "code" => "Projects and tools",
         "words" => "Find words in screenshots", "makers" => "Say which AI agent made a file", "remember" => "Remember folders",
         "auto" => "Follow the light and dark of Windows", "day" => "By day", "night" => "By night", "own" => "Your own look", "font" => "Font",
-        "blocks" => "On the first screen", "parts" => "In the side bar", "folded" => "What is folded up", "sums" => "Sizes of folders", "counts" => "How many things are in a folder", "bars" => "A bar for the size", "git" => "Changes that Git knows of", "binzip" => "Delete the zip after unpacking",
-        "full" => "Tell when a drive is nearly full", "large" => "Large files start at", "months" => "Old files start at", "loud" => "Sound", "secs" => "A picture of the slideshow stays", "linux" => "Paths in Linux style", "lang" => "Language", "rules" => "Rules", "plain" => "Plain text in the preview",
+        "blocks" => "On the first screen", "parts" => "In the side bar", "folded" => "What is folded up", "sums" => "Sizes of folders", "git" => "Changes that Git knows of",
+        "large" => "Large files start at", "months" => "Old files start at", "loud" => "Sound", "linux" => "Paths in Linux style", "lang" => "Language", "plain" => "Plain text in the preview",
         _ => "Something else",
     }
 }
@@ -101,8 +96,7 @@ impl App {
     pub fn take_settings(&mut self, t: &str) {
         let (p, v) = match compare(&self.prefs, t) { Ok(x) => x, Err(e) => return self.say(&e, false) };
         if v.is_empty() { return self.say("Everything in this file is set like that already", false); }
-        let rules = p.moves.iter().any(|r| !r.on);
-        self.plan("Take these settings?", if rules { "This is what changes. New rules come in switched off." } else { "This is what changes. Your files stay as they are." }, v, "Take them", move |a| {
+        self.plan("Take these settings?", "This is what changes. Your files stay as they are.", v, "Take them", move |a| {
             let mut p = p.clone();
             // Something else may have been changed while the list was open; what is not a setting stays as it is now.
             (p.recent, p.asked, p.window) = (a.prefs.recent.clone(), a.prefs.asked.clone(), a.prefs.window);
@@ -144,12 +138,10 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tide_core::rules::Rule;
     fn full() -> Prefs {
         let mut p = Prefs { pins: vec![r"C:\a".into()], recent: vec![r"C:\secret".into()], asked: vec!["tax".into()], ..Default::default() };
         p.o.rows = 40.0;
         p.binds = vec![("star".into(), "Ctrl+D".into())];
-        p.moves = vec![Rule { on: true, kind: None, bigger: None, smaller: None, name: "*.pdf".into(), folder: r"C:\a".into(), to: r"C:\b".into() }];
         p
     }
     #[test]
@@ -159,9 +151,8 @@ mod tests {
         assert!(!t.contains("secret") && !t.contains("tax"));
         let (q, v) = compare(&p, &t).unwrap();
         assert!(v.is_empty(), "{v:?}");
-        assert!(q.moves[0].on && q.recent == p.recent && q.asked == p.asked);
+        assert!(q.recent == p.recent && q.asked == p.asked);
         let (q, v) = compare(&Prefs::default(), &t).unwrap();
-        assert!(!q.moves[0].on, "a rule that is new here waits");
         assert!(q.rows == 40.0 && q.pins == p.pins && v.iter().any(|x| x.0 == "Height of a line"));
     }
     #[test]

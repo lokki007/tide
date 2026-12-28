@@ -188,9 +188,7 @@ pub mod tests {
         has(&round(&at, Op::Gather(vec![p("sub"), p(r"sub\c.txt")]), "Put sub into a new folder"), r"New folder\sub\c.txt");
         let v = round(&at, Op::Sort(vec![(p("a.txt"), p(r"Text\Old\a.txt")), (p("b.png"), p(r"Pictures\b.png")), (p("gone.txt"), p(r"Text\g.txt"))]), "Sorted 2 files into 2 folders");
         for n in [r"Text\Old\a.txt", r"Pictures\b.png"] { has(&v, n) }
-        has(&round(&at, Op::Unpack(p("a.txt"), false), "Unpacked a.txt"), r"out\in.txt");
-        let v = round(&at, Op::Unpack(p("a.txt"), true), "Unpacked a.txt");
-        assert!(!v.contains(&"a.txt".to_string()) && v.contains(&r"out\in.txt".to_string()));
+        has(&round(&at, Op::Unpack(p("a.txt")), "Unpacked a.txt"), r"out\in.txt");
         has(&round(&at, Op::Pack(vec![p("a.txt")], None), "Packed a.txt into a.zip"), "a.zip");
         has(&round(&at, Op::Pack(vec![p(r"sub\c.txt"), p(r"sub\deep")], None), "Packed 2 items into sub.zip"), r"sub\sub.zip");
         round(&at, Op::Turn(p("b.png"), true), "Turned b.png to the right");
@@ -659,7 +657,7 @@ pub enum Op { Bin(Vec<PathBuf>), Rename(PathBuf, String), Renames(Vec<(PathBuf, 
     /// All of them into a new folder where they are.
     Gather(Vec<PathBuf>),
     /// Unpacks a zip beside it; `true` moves the zip to the bin when that went well.
-    Unpack(PathBuf, bool),
+    Unpack(PathBuf),
     /// One zip of all of these, beside them.
     Pack(Vec<PathBuf>, Option<String>),
     /// Many moves as one step, each to its own new path. Folders that are missing are made.
@@ -843,7 +841,7 @@ pub fn run_op(owner: isize, op: Op) -> Out {
         Op::Copy2(paths) => copy2(owner, paths),
         Op::Gather(paths) => gather(owner, paths),
         Op::Sort(v) => sort(owner, v),
-        Op::Unpack(p, away) => {
+        Op::Unpack(p) => {
             let m = makers()?;
             if slips(&p) { return Err(SLIPS.into()); }
             let at = p.parent().ok_or("There is no folder to unpack it in")?;
@@ -851,10 +849,8 @@ pub fn run_op(owner: isize, op: Op) -> Out {
             let new = (m.unpack)(&p, at, &|d, a| l.at(d, a), &l.stop)?;
             drop(l);
             let said = format!("Unpacked {}", file_name(&p));
-            let mut steps = vec![Done::Put(vec![(None, new.clone())])];
-            let mut words = format!("{} unpacked to {}", file_name(&p), file_name(&new));
-            if away { match bin(owner, vec![p]) { Ok((Some(d), _)) => steps.push(d), _ => words.push_str(". The zip could not be moved to the Recycle Bin") } }
-            Ok((Some(step(said, steps)), words))
+            let words = format!("{} unpacked to {}", file_name(&p), file_name(&new));
+            Ok((Some(step(said, vec![Done::Put(vec![(None, new)])])), words))
         }
         Op::Pack(mut paths, name) => {
             let m = makers()?;

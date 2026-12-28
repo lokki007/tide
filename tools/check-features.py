@@ -180,10 +180,6 @@ def _(t):
 def _(t):
     t.put("quiet/leftout one.txt"); t.put("loud/leftout two.txt"); o = t.run(f"go {t.l}", "wait 300", "pick quiet", "run skip", "wait 200", "type leftout", "wait 500", "names", live=True); t.ok("a folder left out", names(o) == ["leftout two.txt"], o)
     o = t.run(f"go {t.l}\\quiet", "wait 300", "names", "setup search", "wait 200", "hot Unskip", "press Unskip", "wait 200", "key 1B", "type leftout", "wait 500", "names", live=True); t.ok("it still opens", "leftout one.txt" in names(o, False), o); t.ok("and comes back from the settings", len(names(o)) == 2, o)
-@f(12)
-def _(t):
-    t.put("dimtest wide.png", flat(2600, 300)); t.put("dimtest small.png", flat(200, 100)); t.put("dimtest hd.png", flat(1920, 1080)); t.put("dimtest four.png", flat(3840, 2160))
-    for q, want in {"wider than 1920": ["dimtest four.png", "dimtest wide.png"], "1920x1080": ["dimtest hd.png"], "4k": ["dimtest four.png"]}.items(): o = t.run(f"type dimtest {q}", "wait 1500", "names", live=True); t.ok(q, sorted(names(o)) == want, o)
 @f(13)
 def _(t):
     t.put("tone.wav", sound(6)); t.put("z.txt", "words")
@@ -208,9 +204,6 @@ def _(t):
 @f(19)
 def _(t):
     t.put("moves.gif", open(os.path.join(PICS, "moves.gif"), "rb").read()); o = t.go("pick moves.gif", "wait 600", "looked"); t.has("it moves", o, "moving "); a, b, c = (t.at(f"../m{i}.bmp") for i in "123"); t.go("pick moves.gif", "wait 700", f"shot {a}", *["wait 130", f"shot {b}"] * 1); t.go("set feel none", "set glow no", "pick moves.gif", "wait 700", f"shot {b}", "wait 330", f"shot {c}"); t.ok("and stands still when movement is off", open(b, "rb").read() == open(c, "rb").read())
-@f(20)
-def _(t):
-    t.put("face.ttf", open(r"C:\Windows\Fonts\arial.ttf", "rb").read()); o = t.go("pick face.ttf", "wait 700", "looked"); t.has("a sample", o, 'fonts ["Arial"')
 @f(21)
 def _(t):
     t.put("a.txt", "one cat\ntwo Cats\nno dog\ncat again\n"); o = t.go("pick a.txt", "wait 400", "run big", "wait 300", "key ctrl+46", "wait 100", "type cat", "wait 300", "looked", "key 0D", "wait 100", "looked"); v = re.findall(r"found (\d+) at (\d+)", o); t.ok("all marked, Enter goes on", len(v) == 2 and v[0][0] == "3" and v[0][1] != v[1][1], o)
@@ -229,14 +222,7 @@ def _(t):
     t.put("a.png", scene()); o = t.go("pick a.png", "wait 500", "hot Cmd(\"copy-picture", "run copy-picture", "wait 1200", "say x", "clip", clip=True); t.has("the picture itself", o, "picture true", "hot Cmd(\"copy-picture")
 @f(25)
 def _(t):
-    t.put("a.jpg", photo()); t.put("b.png", scene()); o = t.go("pick a.jpg", "wait 700", "looked", "pick b.png", "wait 500", "looked"); t.has("camera and date", o, "Leaf One", "120")
-@f(26)
-def _(t):
-    t.put("a.png", scene()); t.put("b.png", scene(9)); o = t.go("pick a.png", "ctrl b.png", "key ctrl+4B", "wait 900", "panel", "over 400,400", "wheel 3", "wait 200", "panel"); t.has("side by side with their facts", o, "compare [", "120 \u00d7 90")
-@f(27)
-def _(t):
-    for n in "abc": t.put(n + ".png", scene(ord(n)))
-    o = t.go("pick a.png", "set secs 1", "key 76", "panel", "wait 1500", "panel", "key 20", "panel", "key 27", "panel", "key 1B", "panel"); v = re.findall(r"slides (\d) of 3 (\w+)", o); t.ok("goes on, pauses, steps, ends", len(v) == 4 and v[0] == ("1", "true") and v[1][0] == "2" and v[2][1] == "false" and v[3][0] != v[2][0] and "panel none" in o, o); t.has("on the whole screen", o, "after Full(true)")
+    t.put("a.jpg", photo()); t.put("b.png", scene()); o = t.go("pick a.jpg", "wait 1500", "looked", "pick b.png", "wait 1500", "looked"); t.has("camera and date", o, "Leaf One", "120")
 @f(28)
 def _(t):
     p = t.put("a.jpg", photo()); was = open(p, "rb").read(); o = t.go("pick a.jpg", "wait 400", "key ctrl+52", "done", "wait 400", "say x"); now = open(p, "rb").read(); t.ok("turned", now != was, o)
@@ -265,12 +251,6 @@ def _(t):
     os.makedirs(t.at("ugly_name")); t.first(f"pin={t.at('ugly_name')}\n"); o = t.run("wait 200", "hot Go(Dir"); m = re.search(r"(\d+),(\d+)\r?$", o.strip().splitlines()[0]) if "hot " in o else None
     if not m: return t.ok("the pin is there", False, o)
     o = t.run("wait 200", f"right {m[1]},{m[2]}", "wait 100", "panel", "key 0D", "panel", "type Nice name", "key 0D", "wait 200", "hot Go(Dir"); t.has("another name", o, '"Nice name"'); t.ok("the folder keeps its own", os.path.isdir(t.at("ugly_name")))
-@f(35)
-def _(t):
-    for n in ("p1", "p2"): os.makedirs(t.at(n))
-    t.first("".join(f"pin={t.at(n)}\n" for n in ("p1", "p2"))); o = t.run("wait 200", "hot Go(Dir"); m = re.search(r"p2.*? (\d+),(\d+)\r?$", o, re.M)
-    if not m: return t.ok("the pin is there", False, o)
-    o = t.run("wait 200", f"right {m[1]},{m[2]}", "type heading", "key 0D", "panel", "type Clients", "key 0D", "wait 200", "hot Fold", "press FoldPart(\"pins:Clients", "wait 300", "hot Go(Dir"); t.has("a heading of its own", o, "Clients"); t.no("which folds", o.split("hot Fold")[-1], "p2\")")
 @f(36)
 def _(t):
     for n in ("p1", "p2"): os.makedirs(t.at(n))
@@ -320,9 +300,6 @@ def _(t):
 def _(t):
     for n in "abc": t.put(n + ".txt", n)
     o = t.go("pick a.txt", "key 71", "type 1", "key 09", "done", "wait 200", "type 2", "key 0D", "done", "say x"); t.ok("Tab goes to the next", t.there() == ["1.txt", "2.txt", "c.txt"], (t.there(), o))
-@f(50)
-def _(t):
-    t.put("ONE THING.TXT"); t.put("two Things.txt"); o = t.go("key ctrl+41", "key 71", "wait 200", "hot BatchPick", "press BatchPick(0, 3", "wait 100", "key 0D", "done", "say x"); v = os.listdir(t.d); t.ok("capitals in many names", v != ["ONE THING.TXT", "two Things.txt"] and len(v) == 2, (v, o))
 @f(51)
 def _(t):
     t.put("a.txt", days=400); t.put("b.txt", days=400); y = time.strftime("%Y-%m-%d", time.localtime(time.time() - 400 * 86400)); o = t.go("key ctrl+41", "key 71", "wait 200", "hot BatchPick", "type {date} {n}", "wait 300", "key 0D", "done", "say x"); v = os.listdir(t.d); t.ok("dates in names", len(v) == 2 and all(x.startswith(y) for x in v), (v, o))
@@ -334,14 +311,6 @@ def _(t):
 def _(t):
     p = t.put("held.txt"); h = subprocess.Popen([sys.executable, "-c", f"import time;f=open({p!r},'a');time.sleep(12)"], creationflags=0x08000000); time.sleep(1); o = t.go("pick held.txt", "run who", "wait 1500", "panel", "hot Panel"); h.kill(); t.has("who holds it", o, "locked Some(1)")
     o = t.go("pick held.txt", "run who", "wait 1500", "panel"); t.has("and that nobody does", o, "locked Some(0)")
-@f(54)
-def _(t):
-    for n in "abc": t.put(n + ".txt")
-    o = t.go("pick a.txt", "key ctrl+shift+49", "say x"); t.has("the others", o, 'sel ["b.txt", "c.txt"]')
-@f(55)
-def _(t):
-    for n in ("a.txt", "b.png", "c.txt"): t.put(n)
-    o = t.go("pick a.txt", "key ctrl+shift+41", "say x"); t.has("the same ending", o, 'sel ["a.txt", "c.txt"]')
 @f(56)
 def _(t):
     t.big("src/huge.bin", 3 << 30); os.makedirs(t.at("to")); o = t.run(f"go {t.at('to')}", "wait 200", f"put {t.at('src')}\\huge.bin|{t.at('to')}", *["wait 40", "hot Flow"] * 25, "press Flow(", "wait 100", "done", "say x"); t.ok("a bar with buttons", "hot Flow" in o, o[-1500:])
@@ -364,9 +333,6 @@ def _(t):
 def _(t):
     t.put("sub/deep/a.bin", b"x" * 300000); t.put("other/b.bin", b"x" * 5000); a, b = t.at("../s1.bmp"), t.at("../s2.bmp"); t.run(f"go {t.l}", "view 2", "wait 900", f"shot {a}", "set sums yes", "wait 900", f"shot {b}", live=True); t.ok("sizes on folders", open(a, "rb").read() != open(b, "rb").read())
     o = t.run(f"go {t.l}", "view 2", "set sums yes", "wait 900", "press Order(Largest", "wait 500", "names", live=True); t.ok("and sorting by them", names(o)[:2] == ["sub", "other"], o)
-@f(62)
-def _(t):
-    t.put("a.bin", b"x" * 900000); t.put("b.bin", b"x" * 90000); a, b = t.at("../s1.bmp"), t.at("../s2.bmp"); a, b = a.replace("s1", "b1"), b.replace("s2", "b2"); t.go("view 2", "wait 200", f"shot {a}", "set bars yes", "wait 400", f"shot {b}"); t.ok("a faint bar", open(a, "rb").read() != open(b, "rb").read())
 @f(63)
 def _(t):
     t.put("a.txt"); os.makedirs(t.at("in")); o = t.go("view 2", "wait 200", "hot Order", "run columns", "wait 100", "panel", "type ending", "key 0D", "key 1B", "wait 200", "hot Order", f"go {t.at('in')}", "wait 300", "hot Order", f"go {t.d}", "wait 300", "hot Order"); t.has("the columns can be chosen", o, "list columns"); s = open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(); t.ok("and are kept for that folder", "cols" in s or "end" in s, s + o)
@@ -378,47 +344,19 @@ def _(t):
 @f(65)
 def _(t):
     t.put("s.txt"); t.put("n.txt"); o = t.go("pick s.txt", "key ctrl+42", "wait 200", "run starred", "wait 500", "names"); t.ok("a place with what has a star", names(o) == ["s.txt"], o)
-@f(66)
-def _(t):
-    t.put("noted file.txt"); o = t.run(f"go {t.l}", "wait 300", "pick noted file.txt", "key ctrl+shift+45", "panel", "type call the plumber", "key 0D", "wait 200", "key 1B", "type plumber", "wait 600", "names", live=True); t.ok("found by its note", names(o) == ["noted file.txt"], o)
-@f(67)
-def _(t):
-    os.makedirs(t.at("sub")); a, b = t.at("../c1.bmp"), t.at("../c2.bmp"); t.go("wait 300", "pick sub", "wait 500", f"shot {a}", "run colour", "key 28", "key 0D", "key 1B", "wait 500", f"shot {b}"); t.ok("another colour in Tide", open(a, "rb").read() != open(b, "rb").read()); t.ok("nothing in the folder itself", os.listdir(t.at("sub")) == [])
-@f(68)
-def _(t):
-    for n in range(7): t.put(f"sub/{n}.txt")
-    a, b = t.at("../n1.bmp"), t.at("../n2.bmp"); t.run(f"go {t.l}", "wait 700", f"shot {a}", "set counts yes", "wait 700", f"shot {b}", live=True); t.ok("numbers on folders", open(a, "rb").read() != open(b, "rb").read())
 @f(69)
 def _(t):
     t.put("a.txt"); t.put("b.txt"); a, b, c = (t.at(f"../x{i}.bmp") for i in "123"); o = t.go("wait 300", "pick a.txt", "wait 500", f"shot {a}", "key ctrl+58", "cuts", "wait 9000", f"shot {b}", "pick b.txt", "key ctrl+43", "cuts", clip=True); v = re.findall(r"^cuts (.*)$", o, re.M); t.ok("faded until something else is copied", len(v) == 2 and "a.txt" in v[0] and "a.txt" not in v[1], o); t.ok("and it shows", open(a, "rb").read() != open(b, "rb").read())
 @f(70)
 def _(t):
     t.big("old large.bin", 60 << 20, 900); t.big("new large.bin", 60 << 20); t.big("old small.bin", 1 << 20, 900); o = t.run("set large 50", "set months 12", "run large-old", "wait 1500", "names", live=True); t.ok("large and old only", [x for x in names(o) if x.startswith(("old", "new"))] == ["old large.bin"], o)
-@f(71)
-def _(t):
-    t.put("a.png", scene()); t.put("b.png", scene(1, 3)); t.put("c.png", png(120, 90, lambda x, y: ((x * 7) % 256, (y * 11) % 256, (x * y) % 256))); t.first(f"coll=pics|pictures|yes|0|Pics\nfrom=7fc9b8|{t.l}\n"); o = t.run(f"go {t.l}", "wait 300", "run alike", "wait 5000", "names", "say x", live=True); v = names(o); t.ok("the two that look alike", "a.png" in v and "b.png" in v and "c.png" not in v, o)
-@f(72)
-def _(t):
-    os.makedirs(t.at("hollow")); os.makedirs(t.at("proj/.git/hooksx")); t.put("full/a.txt"); o = t.run("run empties", "wait 1500", "names", live=True); v = names(o); t.ok("empty ones, none of a project's own", "hollow" in v and "full" not in v and "hooksx" not in v, o)
 @f(73)
 def _(t):
     t.put("dl/a.jpg", photo()); t.put("dl/b.pdf", pdf(1)); t.put("dl/c.zip", pack({"a": "b"})); t.first(f"coll=downloads|all|no|0|Downloads\nfrom=7fc9b8|{t.at('dl')}\n"); o = t.run(f"go {t.at('dl')}", "wait 300", "run sort-downloads", "wait 600", "panel", "key 0D", "done", "wait 200", "say x"); v = t.there(); t.has("shown first", o, "plan "); t.ok("in folders by kind", len(v) == 3 and all(x.count("/") == 2 for x in v), (v, o))
     o = t.run(f"go {t.at('dl')}", "wait 200", "say x")
-@f(74)
-def _(t):
-    os.makedirs(t.at("land")); os.makedirs(t.at("bills")); t.put("land/invoice 1.pdf"); t.put("land/other.txt"); o = t.run("setup rules", "wait 200", "hot RuleDo", "hot Set(\"rules"); t.ok("off at first", "rules\", \"yes\"" in o or "Switch(false)" in o, o); t.has("rules can be made", o, "hot RuleDo")
-@f(75)
-def _(t):
-    o = t.run("set full 200", "wait 1200", "say x"); t.ok("a quiet word about a drive with little room", "C:" in (re.search(r"says Some\((.*?)\), first", o) or [""])[0] or "room" in o or "left" in o, o); o = t.run("set full 200", "wait 1200", "say x"); t.has("once per drive", o, "says None")
-@f(76)
-def _(t):
-    t.put("a.zip", pack({"one.txt": "1", "two.txt": "2"})); t.put("bad.zip", pack({"one.txt": "1" * 9000})[:-60]); o = t.go("set binzip yes", "pick a.zip", "key ctrl+55", "done", "wait 500", "pick bad.zip", "key ctrl+55", "done", "wait 300", "say x"); v = t.there(); t.ok("gone only when all went well", "a.zip" not in v and "a/one.txt" in v and "bad.zip" in v, (v, o))
 @f(77)
 def _(t):
     t.put("a.txt"); t.put("b.txt"); t.go("key ctrl+41", "key ctrl+44", "wait 300"); os.remove(t.at("b.txt")); o = t.run("wait 600", "hot StashDrop"); t.ok("there again, without what is gone", o.count("hot StashDrop") == 1, o)
-@f(78)
-def _(t):
-    t.put("a.txt"); t.put("b.txt"); o = t.go("pick a.txt", "key ctrl+44", "key ctrl+shift+53", "panel", "type Trip", "wait 100", "panel", "key 0D", "wait 200", "pick b.txt", "key ctrl+44", "key ctrl+shift+53", "panel"); t.has("two stashes with names", o, "Trip (1)", "Stash (1)")
 @f(79)
 def _(t):
     t.put("a.txt", "A"); os.makedirs(t.at("to")); o = t.go("pick a.txt", "key ctrl+44", f"go {t.at('to')}", "wait 300", "hot StashHere", "press StashHere(false", "done", "wait 200"); t.ok("copied here", "to/a.txt" in t.there() and "a.txt" in t.there(), (t.there(), o)); t.ok("two buttons", o.count("hot StashHere") == 2, o)
@@ -441,9 +379,6 @@ def _(t):
 @f(85)
 def _(t):
     o = t.run("run agents", "say x"); t.has("behind its switch", o, "Switch on"); o = t.run("set makers yes", "run agents", "wait 2500", "say x"); t.has("a place of its own", o, "x: Agents")
-@f(86)
-def _(t):
-    t.put("a.txt", "one\ntwo\nthree\nfour\n" + "same\n" * 30 + "end\n"); t.put("b.txt", "one\nTWO\nthree\nfour\n" + "same\n" * 30 + "END\n"); o = t.go("pick a.txt", "ctrl b.txt", "key ctrl+4B", "wait 600", "panel", "key 0D", "panel"); t.has("both changes, one after the other", o, "2 changes, at 0", "2 changes, at 1")
 @f(87)
 def _(t):
     a, b = t.at("../l1.bmp"), t.at("../l2.bmp"); t.run("set auto yes", "wait 200", f"shot {a}", env={"TIDE_LIGHT": "1"}); t.run("wait 200", f"shot {b}", env={"TIDE_LIGHT": "0"}); m = lambda p: sum(open(p, "rb").read()[54::997]); t.ok("light by day, dark by night", m(a) > m(b) * 1.3, (m(a), m(b)))
@@ -466,8 +401,6 @@ def _(t):
 @f(93)
 def _(t):
     t.put("a.txt"); o = t.go("setup keys", "wait 200", "press Bind(\"star", "key ctrl+44", "wait 200", "panel", "say x", "key 0D", "key 1B", "wait 300", "pick a.txt", "wait 100", "key ctrl+44", "wait 100", "run starred", "wait 400", "names", size="1300x5200@1"); t.ok("a key of one's own", names(o) == ["a.txt"], o); s = open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(); t.ok("and it is kept", "star" in s and "Ctrl+D" in s, s)
-@f(94)
-def _(t): t.has("asked for", t.run("run top"), "after Top")
 @f(97)
 def _(t):
     a, b = t.at("../k1.bmp"), t.at("../k2.bmp"); t.run("wait 100", f"shot {a}"); t.run("wait 100", f"shot {b}", env={"TIDE_CONTRAST": "1"}); t.ok("the colours of Windows", open(a, "rb").read() != open(b, "rb").read())

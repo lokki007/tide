@@ -270,12 +270,11 @@ impl Volume {
             let n = if d { match &p.totals { Some(t) => t.of(i).bytes, None => return false } } else { self.size[i as usize] };
             if n < a.min || n > a.max { return false; }
         }
-        if d && (a.dims.is_some() || a.inside.is_some()) { return false; }
+        if d && a.inside.is_some() { return false; }
         if p.at != NONE && !self.inside(i, p.at) { return false; }
         let kind = || if d { Kind::Folder } else { std::str::from_utf8(self.lower(i)).map_or(Kind::Other, kind::of) };
         if p.group != kind::Group::All && !p.group.has(kind()) { return false; }
         if !match a.kind { None => a.since == 0 || !d || p.group == kind::Group::Folders, Some(Kind::Folder) => d, Some(k) => !d && kind() == k } { return false; }
-        if a.dims.is_some() && !matches!(kind(), Kind::Picture | Kind::Video) { return false; }
         p.like.iter().all(|l| like(l, self.lower(i)))
     }
     /// Every name with `find` in it. `lead`: which of the words that is, if it is one.
@@ -407,30 +406,6 @@ impl Volume {
         v.truncate(limit);
         v.into_iter().map(|x| x.1).collect()
     }
-    /// Folders with no file anywhere below, only the topmost of each. What is hidden, belongs to Windows, a program
-    /// or a project, or was not looked into is left out, and so are the folders every user has. A fraction of a second.
-    /// The list can be behind, and does not know which folders may not be read: ask `still_empty` before showing one.
-    pub fn empty_dirs(&self, limit: usize) -> Vec<u32> {
-        if self.is_empty() { return vec![]; }
-        let t = self.totals();
-        // Not looked into: a link, or one of those nobody wants to see. A list made by hand can't say.
-        let blind: Vec<u32> = t.ids.par_iter().copied().filter(|&i| self.shut(i) || self.scanned != 0 && self.size[i as usize] == 0).collect();
-        let mut full: HashSet<u32> = HashSet::new();
-        for i in blind { let mut up = i; while up != NONE && full.insert(up) { up = self.parent[up as usize]; } }
-        let repos = self.repos();
-        let bare = |i: u32| t.of(i).files == 0 && !full.contains(&i) && !self.others(i, &repos) && !self.given(i);
-        let mut v: Vec<u32> = t.ids.par_iter().copied().filter(|&i| t.of(i).files == 0 && bare(i) && { let up = self.parent[i as usize]; up == NONE || !bare(up) }).collect();
-        v.truncate(limit);
-        v
-    }
-    /// Folders that Windows makes for everybody and misses when they are gone.
-    fn given(&self, i: u32) -> bool {
-        let up = self.parent[i as usize];
-        if up == NONE { return matches!(self.lower(i), b"users" | b"perflogs" | b"inetpub"); }
-        let top = self.parent[up as usize];
-        if top == NONE { return self.lower(up) == b"users"; }
-        self.parent[top as usize] == NONE && self.lower(top) == b"users" && matches!(self.lower(i), b"music" | b"videos" | b"pictures" | b"documents" | b"downloads" | b"desktop" | b"contacts" | b"favorites" | b"links" | b"searches" | b"saved games" | b"3d objects" | b"onedrive")
-    }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
         let tmp = file.with_extension("tmp");
@@ -484,23 +459,6 @@ pub struct Totals { ids: Vec<u32>, each: Vec<Total>, root: Total }
 impl Totals {
     /// `NONE` is the whole drive. A file, or a folder that is gone, holds nothing.
     pub fn of(&self, id: u32) -> Total { if id == NONE { self.root } else { self.ids.binary_search(&id).map_or(Total::default(), |i| self.each[i]) } }
-}
-/// Whether there is still no file in this folder or below, asked of the disk. Anything that can't be read, leads
-/// somewhere else or takes too long to look through counts as something. For a worker.
-pub fn still_empty(p: &Path, stop: &std::sync::atomic::AtomicBool) -> bool {
-    if crate::dir::leads_out(p) || crate::dir::is_link(p) { return false; }
-    let mut todo = vec![p.to_path_buf()];
-    let mut left = 10_000;
-    while let Some(d) = todo.pop() {
-        if stop.load(std::sync::atomic::Ordering::Relaxed) || left == 0 { return false; }
-        left -= 1;
-        let mut bare = true;
-        let ok = crate::dir::each(&d, |r| {
-            if !r.is_dir() || r.is_link() { bare = false; } else { todo.push(d.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name))); }
-        });
-        if ok.is_err() || !bare { return false; }
-    }
-    true
 }
 
 type Tier<T> = Vec<(i32, T)>;

@@ -20,9 +20,6 @@ Newest first
 Largest first
 By name
 Every key is as it came
-The rules have not moved anything yet
-Drive {}: is nearly full, {} left
-What to clear out
 That has moved. Found it in {}
 Not found on any drive
 Put it back first, then it opens
@@ -59,16 +56,7 @@ Put back
 Delete for good
 Open the folder it is about first
 Sorted
-Only files called
-For example *.pdf or invoice*. Leave it empty for any name.
 Keep
-Only files larger than so many MB
-Only files smaller than so many MB
-Leave it empty for any size.
-New files in this folder
-Move them to this folder
-Paste or write its path. A folder that is not there yet is made when the first file comes.
-That is not the path of a folder
 Could not open a terminal here
 Folders
 Over 1 GB
@@ -76,7 +64,6 @@ Over 1 GB
 1 to 100 MB
 Under 1 MB
 Empty
-Group {}
 It is not in the Recycle Bin any more
 Nothing says where it was
 {} can't go back to where it was
@@ -118,8 +105,6 @@ Starred
 What agents made today
 Recycle Bin
 Large old files
-Empty folders
-Pictures that look alike
 First pinned folder
 Second pinned folder
 Third pinned folder
@@ -149,17 +134,13 @@ Put in a zip
 Copy to the other side
 Move to the other side
 What holds this file
-Turn the selection around
-Select all of the same kind
 Sort Downloads by kind
 Empty the Recycle Bin
 Put back from the Recycle Bin
 Star
 Tags
 Note
-Colour or sign for this folder
 Put in the stash
-All stashes
 Copy the path
 Copy the path in Linux style
 Copy the folder's layout as text
@@ -169,8 +150,6 @@ Copy the text in the picture
 Turn to the right
 Turn to the left
 Another size or format
-Compare two files
-Slideshow
 Play or pause
 Plain text or set out nicely
 A large look
@@ -188,7 +167,6 @@ Gather under headings
 Choose the columns
 Hidden files
 Read again
-Keep this window on top
 Terminal here
 Open in the code editor
 Open in T3 Code
@@ -199,7 +177,6 @@ A short tour
 Keep a copy of the settings
 Take settings from a file
 Pin or unpin this folder
-Rules for new files
 Enter
 Esc
 Any letter
@@ -225,9 +202,7 @@ Select something first
 Switch on “Say which AI agent made a file” in the settings under Privacy first
 Put it back first
 Select a zip first
-{} folders selected
 {} selected
-{} {} files selected
 {} starred
 No star any more
 Select a folder first
@@ -244,18 +219,12 @@ No folder is pinned there
 Downloads
 Screenshots
 Pictures
-This font is damaged.
-Windows can't show fonts right now.
-This font is too large to show here.
 The file can't be read.
-This is not a font that Windows knows.
-The quick brown fox jumps over the lazy dog
 This is not a file from Tide
 This file holds no settings of Tide
 Changed
 Pinned folders
 Collections
-Rules
 Keys of your own
 Folders left out of the search
 Looks of your own
@@ -294,15 +263,10 @@ On the first screen
 In the side bar
 What is folded up
 Sizes of folders
-How many things are in a folder
-A bar for the size
 Changes that Git knows of
-Delete the zip after unpacking
-Tell when a drive is nearly full
 Large files start at
 Old files start at
 Sound
-A picture of the slideshow stays
 Paths in Linux style
 Language
 Plain text in the preview
@@ -313,7 +277,6 @@ As Windows has it
 A look
 Everything in this file is set like that already
 Take these settings?
-This is what changes. New rules come in switched off.
 This is what changes. Your files stay as they are.
 Take them
 The settings are taken over
@@ -348,8 +311,6 @@ Play
 Pause
 Another program uses that key already
 No closed window to bring back
-This window stays on top
-This window is among the others again
 Tide settings
 My look
 Settings of Tide
@@ -417,21 +378,7 @@ Remove this tag from every file?
 The files themselves are untouched.
 Remove
 This colour
-Note on {}
-Kept by Tide, beside the file. A search finds it.
-Colour or sign for {}
-This sign
-Like any other folder
-Stashes
-Find one, or write a new name
 Stash
-New stash
-New stash {}
-A name for the new stash
-Make it
-Rename this stash
-Another name for this stash
-Remove this stash
 The files stay where they are
 Gather under
 Nothing
@@ -449,11 +396,6 @@ Another name here
 What to call it here
 Only in the side bar. The folder keeps its name. Leave it empty for the real one.
 Its real name
-Under {}
-Under a new heading
-A name for the heading
-Drag other pinned folders under it, too.
-Under Pinned
 Unpin
 More
 The layout of {}
@@ -476,8 +418,6 @@ There is nothing to sort in there
 Sort {} by kind
 {} files move. It can be undone in one go.
 Move them
-No file there now fits a rule
-What the rules would do now
 The Recycle Bin is empty
 Empty the Recycle Bin?
 {} items, {}. This can't be undone.
@@ -486,11 +426,6 @@ Delete it for good?
 Delete {} items for good?
 This can't be undone.
 Making {} pictures
-Select two files to compare them
-{} is not on this PC
-{} is not a text file, or it is too large
-Both say the same
-There are no pictures in this list
 Search for something first, then it can be kept
 A search inside files can't be kept: it would read them all each time
 It stands in the side bar and is looked up again each time you open it.
@@ -510,11 +445,7 @@ Format
 Keep where the picture was taken
 Always as new files beside the old ones. Smaller ones are never made larger.
 Make them
-The next change
-The change before
-Change {} of {}
 Go on
-{} s each
 Start
 Next
 Skip
@@ -674,7 +605,6 @@ When a list is in order of name or kind.
 3 days ago
 A small dot on files of the last three minutes.
 Worked out from the list of file names Tide already keeps.
-Behind each line: how much of this folder it takes.
 Small marks on files that are new, changed or in conflict since the last commit.
 A right click on the headings of the full list chooses its columns. A second click on a heading turns the order around.
 Looking inside
@@ -683,7 +613,6 @@ Otherwise headings, lists and tables are set out nicely.
 Films and music never start by themselves.
 {} seconds
 Zips
-To the Recycle Bin, and only when everything came out whole.
 Opening
 Otherwise one click chooses and two clicks open.
 When Tide starts
@@ -700,7 +629,6 @@ Further up
 “Made by agents today” stays empty until “Say which AI agent made a file” is on, under Privacy.
 Reset both lists
 Not changed for so long.
-Once for each drive, when less than this is free.
 Never
 What you can type
 invoice pdf last week
@@ -713,8 +641,6 @@ Without a word
 "exact words"
 Together, in this order
 * for anything, ? for one letter
-4k, 1920x1080, wider than 1920
-Pictures by their size
 Inside text files. Esc stops it
 What you marked
 Remember what was searched
@@ -722,24 +648,11 @@ A click into the empty bar offers it again. Goes together with the folders you o
 Folders left out
 No search looks into these. They open as always. A right click on a folder leaves it out, or takes it in again.
 Search in it again
-When a file like this lands in a folder, move it there. Every move can be undone and is written down. Nothing happens until you switch this on.
-Use the rules
 Rule
-Remove this rule
-New files in
 that are
 Any kind
-Any name
-Any size
-No limit
 go to
-New rule
-Try them
-Shows what the rules that are on would do with the files there now. Nothing moves until you say so.
 Try
-What they did
-Open the list
-In one go
 Pictures, documents and so on each get a folder. Shown first, and undone in one go.
 Show me
 A collection shows several folders as one. The files stay where they are. Each folder has a colour, so you can see where a file comes from.
@@ -805,8 +718,6 @@ Number 001
 Day changed
 Day taken
 lower case
-Every Word
-Only the first
 Count from
 and {} more
 {} can't be named like that
@@ -920,7 +831,6 @@ Still looking, Esc stops it
 Nothing in {} ms
 First 200 in {} ms
 {} found in {} ms
-This window stays on top. Click to end that
 Git branch
 Type a name, or paste a path
 The folders beside the next one
@@ -987,12 +897,10 @@ Ctrl+B gives a file a star
 Nothing here yet
 Select something to look at it here
 Copy path
-Compare
 taken {}
 {} pages
 just now
 {} ago
-Other stashes, and names for them
 Move all of it here
 Copy all of it here
 copies
@@ -1002,7 +910,6 @@ Nothing on this PC opens that kind of file
 Downloaded from {}
 Probably made by {}
 close to what you typed, {}
-Your rules: {}
 This collection is not there any more
 1 more copy
 {} more copies
@@ -1021,7 +928,6 @@ folders
 not {}
 inside: {}
 tagged {}
-note: {}
 same as {}
 {} days
 {} weeks
@@ -1087,16 +993,9 @@ This BMP is of a kind that can't be turned without loss
 This TIFF has several pages, and only all of them could be turned together
 The notes in this picture are damaged, so it can't be turned without loss
 Windows keeps the name {} for itself
-all small
-ALL CAPITALS
-First word
 There is no date for it
 Nothing in it says when it was taken
 Two files would be called {}
-Choose the folder to look in
-Choose where the files go
-The files are there already
-A rule puts files into this folder, so they are not moved on from there
 Other
 The spreadsheet is damaged
 There is no such sheet
@@ -1121,7 +1020,6 @@ Stopped. {} files were already deleted for good
 {} of {} sorted, then stopped
 {} of {} sorted, the rest are in use
 Sorted {n} into {n}
-{w}. The zip could not be moved to the Recycle Bin
 Turned {n} to the right
 Turned {n} to the left
 {w}. {} left out: no text, or too large
@@ -1134,9 +1032,7 @@ Stopped at {}: {w}. {w}
 {} is damaged
 Put back {} of {}. {w}
 {} of {} deleted for good. {w}
-Keep: {}
 line {}: {}
-line {}, {} times: {}
 {} selected, {}
 the newest {}
 {} in {} files
@@ -1190,8 +1086,6 @@ PDF
 compare
 at least {}
 at most {}
-wider than {}
-taller than {}
 24 Dec 2026
 Alt and `
 Ctrl and `

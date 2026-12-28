@@ -349,7 +349,6 @@ impl Gfx {
         }
     }
     pub fn draw_rich(&self, r: &Rich, x: f32, y: f32, c: Col) { let snap = |v: f32| (v * self.scale).round() / self.scale; unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &r.l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
-    pub fn layout_at(&self, l: &IDWriteTextLayout, x: f32, y: f32, c: Col) { unsafe { self.dc.DrawTextLayout(Vector2 { X: x, Y: y }, l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) } }
     /// One line of text, `k` times its usual size.
     pub fn scaled(&self, s: &str, f: Font, r: Rect, k: f32, c: Col) {
         if (k - 1.0).abs() < 0.01 { self.text(s, f, r, Side::Left, c); return; }

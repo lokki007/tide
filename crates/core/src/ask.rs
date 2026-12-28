@@ -5,15 +5,8 @@
 use crate::kind::{Group, Kind};
 use std::path::PathBuf;
 
-/// How big a picture has to be.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Dims { pub min_w: u32, pub min_h: u32,
-    /// Exactly this size, and not at least.
-    pub exact: bool,
-    /// An upright picture counts as well: 4K is 4K on a phone held upright.
-    pub turned: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Mark { Tag(String), Star, Note(String) }
+pub enum Mark { Tag(String), Star }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
@@ -29,8 +22,6 @@ pub struct Ask {
     pub like: Vec<String>,
     /// Left out. With `*` or `?` it is about the whole name, otherwise whatever the same word would have found.
     pub not: Vec<String>,
-    /// The list of names knows no sizes of pictures: `search` only leaves out what is neither picture nor video.
-    pub dims: Option<Dims>,
     /// For `grep`. Words that belong together keep their quotes.
     pub inside: Option<String>,
     /// All of them have to be there. `search` does not know them.
@@ -41,7 +32,7 @@ pub struct Ask {
     pub rank: i32,
     pub heard: Vec<String> }
 impl Default for Ask {
-    fn default() -> Ask { Ask { words: vec![], kind: None, since: 0, until: u32::MAX, group: Group::All, within: None, skip: vec![], min: 0, max: u64::MAX, like: vec![], not: vec![], dims: None, inside: None, marks: vec![], also: vec![], rank: 0, heard: vec![] } }
+    fn default() -> Ask { Ask { words: vec![], kind: None, since: 0, until: u32::MAX, group: Group::All, within: None, skip: vec![], min: 0, max: u64::MAX, like: vec![], not: vec![], inside: None, marks: vec![], also: vec![], rank: 0, heard: vec![] } }
 }
 /// More letters and words than this are a paste, and looking for the first ones finds all that the rest would.
 const LETTERS: usize = 1000;
@@ -61,7 +52,7 @@ impl Bit {
     /// `tag:red` is ("tag", "red", not in quotes).
     fn head(&self) -> Option<(&'static str, &str, bool)> {
         let i = self.text.find(':').filter(|&i| !self.minus && self.quote.is_none_or(|q| q > i))?;
-        let h = ["tag", "note", "inside"].into_iter().find(|h| self.text[..i].eq_ignore_ascii_case(h))?;
+        let h = ["tag", "inside"].into_iter().find(|h| self.text[..i].eq_ignore_ascii_case(h))?;
         Some((h, &self.text[i + 1..], self.quote == Some(i + 1)))
     }
     fn wild(&self) -> bool { self.text.contains(['*', '?']) }
@@ -148,23 +139,6 @@ fn size(w: &[String]) -> Option<(u64, u64, String, usize)> {
     let m = much(at(i), at(i + 1)).filter(|m| m.unit.is_some())?;
     let b = m.bytes();
     Some(if more { (if same { b } else { b.saturating_add(1) }, u64::MAX, format!("{} {}", if same { "at least" } else { "over" }, m.said()), i + m.used) } else { (0, if same { b } else { b.saturating_sub(1) }, format!("{} {}", if same { "at most" } else { "under" }, m.said()), i + m.used) })
-}
-/// "wider than 1920 pixels"
-fn side(w: &[String]) -> Option<(Dims, String, usize)> {
-    let at = |i: usize| w.get(i).map_or("", |s| s.as_str());
-    let wide = match at(0) { "wider" => true, "taller" => false, _ => return None };
-    let i = 1 + (at(1) == "than") as usize;
-    let n: u32 = at(i).trim_end_matches("px").parse().ok().filter(|&n| n < 1_000_000)?;
-    let d = Dims { min_w: if wide { n + 1 } else { 0 }, min_h: if wide { 0 } else { n + 1 }, ..Default::default() };
-    Some((d, format!("{} than {n}", at(0)), i + 1 + matches!(at(i + 1), "px" | "pixel" | "pixels") as usize))
-}
-/// "4k", "1920x1080", "1920 x 1080"
-fn frame(w: &[String]) -> Option<(Dims, String, usize)> {
-    let at = |i: usize| w.get(i).map_or("", |s| s.as_str());
-    if at(0) == "4k" { return Some((Dims { min_w: 3840, min_h: 2160, exact: false, turned: true }, "4K".into(), 1)); }
-    let n = |s: &str| s.parse::<u32>().ok().filter(|n| (100..100_000).contains(n) && s.len() < 6);
-    let (a, b, used) = match at(0).split_once(['x', '\u{d7}']) { Some((a, b)) => (n(a)?, n(b.trim_end_matches("px"))?, 1), None if matches!(at(1), "x" | "\u{d7}") => (n(at(0))?, n(at(2))?, 3), None => return None };
-    Some((Dims { min_w: a, min_h: b, exact: true, turned: false }, format!("{a} x {b}"), used))
 }
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -300,21 +274,13 @@ impl Ask {
                 }
                 if v.is_empty() && i < b.len() && !b[i].minus { v = b[i].text.clone(); i += 1; }
                 if v.is_empty() { continue; }
-                heard.push((from, if h == "tag" { format!("tagged {v}") } else { format!("note: {v}") }));
-                a.marks.push(if h == "tag" { Mark::Tag(v) } else { Mark::Note(v) });
+                heard.push((from, format!("tagged {v}")));
+                a.marks.push(Mark::Tag(v));
                 speech = true;
                 continue;
             }
             if t.wild() { if t.text != "?" { a.like.push(t.text.clone()); heard.push((from, t.text.clone())); } continue; }
             if let Some((min, max, said, used)) = size(&low[from..]) { a.min = a.min.max(min); a.max = a.max.min(max); heard.push((from, said)); speech = true; i = from + used; continue; }
-            if let Some((d, said, used)) = side(&low[from..]) {
-                let o = a.dims.unwrap_or_default();
-                a.dims = Some(Dims { min_w: o.min_w.max(d.min_w), min_h: o.min_h.max(d.min_h), ..d });
-                heard.push((from, said));
-                speech = true;
-                i = from + used;
-                continue;
-            }
             if t.quote.is_some() { heard.push((from, format!("\"{}\"", t.text))); }
             left.push(from);
         }
@@ -331,7 +297,6 @@ impl Ask {
                 let t = lately(&w[i], next, midnight).map(|(s, u, n)| (s, u, w[i..i + n].join(" "), n)).or_else(|| clock.when(&w, i));
                 if let Some((s, u, said, n)) = t { (a.since, a.until, time, used) = (s, u, true, n); heard.push((left[i], said)); }
             }
-            if used == 0 && a.dims.is_none() { if let Some((d, said, n)) = frame(&w[i..]) { a.dims = Some(d); heard.push((left[i], said)); used = n; } }
             if used == 0 {
                 let m = if w[i] == "starred" { Some((Mark::Star, "starred".to_string())) } else { w[i].strip_prefix('#').filter(|t| !t.is_empty()).map(|_| { let t = b[left[i]].text[1..].to_string(); (Mark::Tag(t.clone()), format!("tagged {t}")) }) };
                 if let Some((m, said)) = m { a.marks.push(m); heard.push((left[i], said)); used = 1; }
@@ -362,10 +327,6 @@ impl Ask {
     }
     /// Short words for what was understood, in the order it was typed: "over 1 GB", "March 2025", "not draft".
     pub fn said(&self) -> Vec<String> { self.heard.clone() }
-    /// Whether a picture of this size is wanted. The sides as a person sees them.
-    pub fn dims_ok(&self, w: u32, h: u32) -> bool {
-        self.dims.is_none_or(|d| { let ok = |w, h| if d.exact { w == d.min_w && h == d.min_h } else { w >= d.min_w && h >= d.min_h }; ok(w, h) || d.turned && ok(h, w) })
-    }
     /// The reading a find belongs to: 0 is this one, the rest are in `also`.
     pub fn reading(&self, n: usize) -> &Ask { if n == 0 { self } else { self.also.get(n - 1).unwrap_or(self) } }
 }

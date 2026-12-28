@@ -1,4 +1,4 @@
-//! What a person noted about a file or a folder: tags, a star, a few words, a colour and a sign for a folder.
+//! What a person noted about a file or a folder: tags and a star.
 //! It lies in one small text file of Tide's own. The files themselves are never touched.
 use crate::dir;
 use std::collections::BTreeMap;
@@ -15,16 +15,14 @@ pub const KEPT: u32 = 60 * 86_400;
 const MOST: usize = 500_000;
 const MOST_BYTES: u64 = 200 << 20;
 const MOST_TAGS: usize = 1000;
-const NOTE: usize = 4000;
 const TAG: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tag { pub name: String, pub colour: u32 }
-/// `colour` and `glyph` are for folders. No colour and no glyph look as usual.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Mark { pub tags: Vec<String>, pub star: bool, pub note: String, pub colour: Option<u32>, pub glyph: Option<char> }
+pub struct Mark { pub tags: Vec<String>, pub star: bool }
 impl Mark {
-    pub fn empty(&self) -> bool { self.tags.is_empty() && !self.star && self.note.is_empty() && self.colour.is_none() && self.glyph.is_none() }
+    pub fn empty(&self) -> bool { self.tags.is_empty() && !self.star }
     pub fn has(&self, tag: &str) -> bool { self.tags.iter().any(|t| low(t) == low(tag)) }
 }
 /// The number of a drive, and the number it gave a file. Both stay when the file gets another name or folder there.
@@ -85,9 +83,6 @@ impl Marks {
                     match k {
                         "star" => e.mark.star = true,
                         "tag" => if let Some(t) = tag_name(&show(v)) { if !e.mark.has(&t) && e.mark.tags.len() < 100 { e.mark.tags.push(t) } },
-                        "note" => e.mark.note = cut(&show(v), NOTE),
-                        "colour" => e.mark.colour = u32::from_str_radix(v, 16).ok().map(|c| c & 0xff_ffff),
-                        "glyph" => e.mark.glyph = u32::from_str_radix(v, 16).ok().and_then(char::from_u32),
                         "id" => e.id = v.split_once(':').and_then(|(d, f)| Some(Id { drive: u64::from_str_radix(d, 16).ok()?, file: u128::from_str_radix(f, 16).ok()? })),
                         "gone" => e.gone = v.parse().unwrap_or(0),
                         _ => e.more.push(x.into()),
@@ -109,11 +104,8 @@ impl Marks {
             let m = &e.mark;
             if m.star { o.push_str("\tstar"); }
             for t in &m.tags { let _ = write!(o, "\ttag={}", hide(t)); }
-            if let Some(c) = m.colour { let _ = write!(o, "\tcolour={c:06x}"); }
-            if let Some(g) = m.glyph { let _ = write!(o, "\tglyph={:x}", g as u32); }
             if let Some(i) = e.id { let _ = write!(o, "\tid={:x}:{:x}", i.drive, i.file); }
             if e.gone > 0 { let _ = write!(o, "\tgone={}", e.gone); }
-            if !m.note.is_empty() { let _ = write!(o, "\tnote={}", hide(&m.note)); }
             for x in &e.more { o.push('\t'); o.push_str(x); }
             o.push('\n');
         }
@@ -131,7 +123,6 @@ impl Marks {
         let mut e = old.unwrap_or(Entry { path: p.into(), mark: Mark::default(), id: None, gone: 0, more: vec![] });
         let was = e.mark.clone();
         f(&mut e.mark);
-        e.mark.note = cut(e.mark.note.trim(), NOTE);
         let mut tags: Vec<String> = vec![];
         for t in e.mark.tags.iter().filter_map(|t| tag_name(t)) {
             // The way it was written first counts for everybody.
@@ -145,7 +136,6 @@ impl Marks {
         true
     }
     pub fn star(&mut self, p: &Path, on: bool) -> bool { self.set(p, |m| m.star = on) }
-    pub fn note(&mut self, p: &Path, words: &str) -> bool { self.set(p, |m| m.note = words.into()) }
     pub fn tag(&mut self, p: &Path, tag: &str, on: bool) -> bool { self.set(p, |m| if on { if !m.has(tag) { m.tags.push(tag.into()) } } else { m.tags.retain(|t| low(t) != low(tag)) }) }
     /// All tags there are, also those no file has.
     pub fn tags(&self) -> &[Tag] { &self.tags }

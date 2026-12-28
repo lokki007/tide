@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use tide_core::code::{colour, tongue, Ink, Lang, State};
 use tide_core::notes::{self, Block, Mark as Dot, Side};
-use tide_core::{diff, git, table, tree};
+use tide_core::{git, table, tree};
 
 const NO: AtomicBool = AtomicBool::new(false);
 /// A folder of our own that goes away again.
@@ -204,65 +204,6 @@ fn tables_have_an_end() {
     for w in ["\"", "\"a,", ",\"", "\"\n", "\"\"\"", "a\"b,", "\r", ";,|\t"] { let b = w.repeat((8 << 20) / w.len()); quick(&format!("table {w:?}"), 800, || { table::csv(b.as_bytes()); }); }
     let mut d = Dice(5);
     for _ in 0..20_000 { let b: Vec<u8> = (0..d.roll(40)).map(|_| b"\",;\t|\r\n a\xc3\xa9\xff\xfe\0="[d.roll(15)]).collect(); let t = table::csv(&b); table::widths(&t, 9); }
-}
-
-fn lines(s: &str) -> Vec<String> { s.lines().map(String::from).collect() }
-/// Every line is there once and in order, and only what is the same says so.
-fn fits(a: &[String], b: &[String], r: &[diff::Row]) {
-    assert_eq!(r.iter().filter_map(|r| r.left).collect::<Vec<_>>(), (0..a.len()).collect::<Vec<_>>());
-    assert_eq!(r.iter().filter_map(|r| r.right).collect::<Vec<_>>(), (0..b.len()).collect::<Vec<_>>());
-    for r in r { match (r.left, r.right) { (Some(i), Some(j)) => assert_eq!(r.same, a[i] == b[j], "{i} {j}"), (None, None) => panic!(), _ => assert!(!r.same) } }
-}
-#[test]
-fn differences_are_the_smallest() {
-    let (a, b) = (lines("one\ntwo\nthree\nfour\nfive"), lines("zero\none\nthree\nfour and more\nfive"));
-    let r = diff::diff(&a, &b);
-    fits(&a, &b, &r);
-    let short: Vec<_> = r.iter().map(|r| (r.left, r.right, r.same)).collect();
-    assert_eq!(short, [(None, Some(0), false), (Some(0), Some(1), true), (Some(1), None, false), (Some(2), Some(2), true), (Some(3), Some(3), false), (Some(4), Some(4), true)]);
-    // The changed line finds its partner among the new ones.
-    let (a, b) = (lines("let total = 5;"), lines("// a note\nfn other() {}\nlet total = 6;"));
-    assert_eq!(diff::diff(&a, &b)[2], diff::Row { left: Some(0), right: Some(2), same: false });
-    fits(&[], &a, &diff::diff(&[], &a));
-    assert!(diff::diff(&[], &[]).is_empty());
-    let mut d = Dice(11);
-    for _ in 0..4000 {
-        let k = 1 + d.roll(5);
-        let mut make = |n: usize| (0..d.roll(n)).map(|_| ["a", "b", "c", "d", "e"][d.roll(k)].to_string()).collect::<Vec<_>>();
-        let (a, b) = (make(14), make(14));
-        let r = diff::diff(&a, &b);
-        fits(&a, &b, &r);
-        let mut t = vec![vec![0; b.len() + 1]; a.len() + 1];
-        for i in 0..a.len() { for j in 0..b.len() { t[i + 1][j + 1] = if a[i] == b[j] { t[i][j] + 1 } else { t[i][j + 1].max(t[i + 1][j]) }; } }
-        assert_eq!(r.iter().filter(|r| r.same).count(), t[a.len()][b.len()], "{a:?} {b:?}");
-    }
-}
-#[test]
-fn differences_come_to_an_end() {
-    let many = |s: &str, n: usize| (0..n).map(|i| format!("{s} {i}")).collect::<Vec<_>>();
-    let mut d = Dice(9);
-    let mut few = |n: usize, k: usize| (0..n).map(|_| format!("  {}", d.roll(k))).collect::<Vec<_>>();
-    let (x, y, z, w) = (few(50_000, 3), few(50_000, 3), few(50_000, 300), few(50_000, 300));
-    let old = many("line", 50_000);
-    let mut new = old.clone();
-    for i in (0..50_000).step_by(20) { new[i] = format!("line {i} changed"); }
-    new.splice(20_000..20_000, many("put in", 5000));
-    for (what, a, b) in [("unrelated", &old, &many("other", 50_000)), ("three kinds", &x, &y), ("300 kinds", &z, &w), ("changed", &old, &new), ("all the same line", &vec!["}".into(); 50_000], &vec!["}".into(); 40_000])] {
-        quick(&format!("diff, {what}"), 1500, || { let r = diff::diff(a, b); fits(a, b, &r); if what == "changed" { assert_eq!(r.iter().filter(|r| r.same).count(), 47_500); } });
-    }
-}
-#[test]
-fn words_that_changed() {
-    let w = |a: &str, b: &str| { let (x, y) = diff::words(a, b); (x.into_iter().map(|r| a[r].to_string()).collect::<Vec<_>>(), y.into_iter().map(|r| b[r].to_string()).collect::<Vec<_>>()) };
-    assert_eq!(w("let total = 5;", "let total = 6;"), (vec!["5".to_string()], vec!["6".to_string()]));
-    assert_eq!(w("say good bye now", "say hello now"), (vec!["good bye".to_string()], vec!["hello".to_string()]));
-    assert_eq!(w("abc", "abc"), (vec![], vec![]));
-    assert_eq!(w("été a", "été b").1, ["b"]);
-    assert_eq!(w("alpha beta (x)", "(omega) years").0, ["alpha beta (x)"]);
-    let (a, b) = ("é".repeat(20_000) + "1", "é".repeat(20_000) + "è");
-    assert_eq!(w(&a, &b), (vec!["1".into()], vec!["è".into()]));
-    let (a, b): (String, String) = ((0..9000).map(|i| format!("{} ", i % 7)).collect(), (0..9000).map(|i| format!("{} ", i % 5)).collect());
-    quick("words", 200, || { diff::words(&a, &b); });
 }
 
 #[test]

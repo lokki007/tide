@@ -8,21 +8,21 @@ use crate::shell::Op;
 use crate::work::{Job, Place};
 use std::path::PathBuf;
 use tide_core::dir::{self, Sort};
-use tide_core::kind::{ext, Kind};
+use tide_core::kind::Kind;
 
 pub struct Cmd { pub id: &'static str, pub name: &'static str, pub key: &'static str, pub part: usize }
 const fn c(part: usize, id: &'static str, name: &'static str, key: &'static str) -> Cmd { Cmd { id, name, key, part } }
 pub const PARTS: [&str; 7] = ["Finding", "Moving around", "Files", "Marks and copying", "Pictures and previews", "Looking", "Tools"];
-pub const CMDS: [Cmd; 103] = [
+pub const CMDS: [Cmd; 92] = [
     c(0, "box", "All commands", "Ctrl+Shift+P"), c(0, "bar", "Write in the bar", "Ctrl+L"), c(0, "find", "Find, or find in the preview", "Ctrl+F"), c(0, "inside", "Search inside files", "Ctrl+Shift+F"), c(0, "keep-search", "Keep this search as a collection", "Ctrl+S"), c(0, "asked", "Recent searches", ""),
     c(1, "back", "Back", "Alt+Left"), c(1, "forward", "Forward", "Alt+Right"), c(1, "up", "Up", "Alt+Up"), c(1, "past", "Folders from before", "Alt+Down"), c(1, "home", "Home", "Alt+Home"), c(1, "recent", "Recent folders", "Ctrl+Shift+R"), c(1, "beside", "Folders beside this one", ""), c(1, "new-window", "New window", "Ctrl+N"), c(1, "close", "Close the window", "Ctrl+W"), c(1, "reopen", "Bring back a closed window", "Ctrl+Shift+T"),
-    c(1, "landed", "Just landed", ""), c(1, "projects", "Projects", ""), c(1, "starred", "Starred", ""), c(1, "agents", "What agents made today", ""), c(1, "bin", "Recycle Bin", ""), c(1, "large-old", "Large old files", ""), c(1, "empties", "Empty folders", ""), c(1, "alike", "Pictures that look alike", ""),
+    c(1, "landed", "Just landed", ""), c(1, "projects", "Projects", ""), c(1, "starred", "Starred", ""), c(1, "agents", "What agents made today", ""), c(1, "bin", "Recycle Bin", ""), c(1, "large-old", "Large old files", ""),
     c(1, "pin1", "First pinned folder", "Alt+1"), c(1, "pin2", "Second pinned folder", "Alt+2"), c(1, "pin3", "Third pinned folder", "Alt+3"), c(1, "pin4", "Fourth pinned folder", "Alt+4"), c(1, "pin5", "Fifth pinned folder", "Alt+5"), c(1, "pin6", "Sixth pinned folder", "Alt+6"), c(1, "pin7", "Seventh pinned folder", "Alt+7"), c(1, "pin8", "Eighth pinned folder", "Alt+8"), c(1, "pin9", "Ninth pinned folder", "Alt+9"),
-    c(2, "rename", "Rename, also many at once", "F2"), c(2, "delete", "To the Recycle Bin", "Delete"), c(2, "undo", "Undo", "Ctrl+Z"), c(2, "redo", "Redo", "Ctrl+Y"), c(2, "done", "What can be undone", "Ctrl+Alt+Z"), c(2, "copy", "Copy", "Ctrl+C"), c(2, "cut", "Cut", "Ctrl+X"), c(2, "paste", "Paste, or go to a copied path", "Ctrl+V"), c(2, "new-folder", "New folder", "Ctrl+Shift+N"), c(2, "gather", "New folder with what is selected", "Ctrl+Shift+G"), c(2, "new-text", "New text file", "Ctrl+Alt+N"), c(2, "twice", "Duplicate", "Ctrl+Shift+D"), c(2, "move-to", "Move to", "Ctrl+M"), c(2, "copy-to", "Copy to", "Ctrl+Shift+M"), c(2, "unpack", "Unpack here", "Ctrl+U"), c(2, "zip", "Put in a zip", "Ctrl+Shift+K"), c(2, "send", "Copy to the other side", "Shift+F6"), c(2, "send-cut", "Move to the other side", "F6"), c(2, "who", "What holds this file", ""), c(2, "invert", "Turn the selection around", "Ctrl+Shift+I"), c(2, "same", "Select all of the same kind", "Ctrl+Shift+A"), c(2, "sort-downloads", "Sort Downloads by kind", ""), c(2, "empty-bin", "Empty the Recycle Bin", ""), c(2, "put-back", "Put back from the Recycle Bin", ""),
-    c(3, "star", "Star", "Ctrl+B"), c(3, "tag", "Tags", "Ctrl+Shift+L"), c(3, "note", "Note", "Ctrl+Shift+E"), c(3, "colour", "Colour or sign for this folder", ""), c(3, "stash", "Put in the stash", "Ctrl+D"), c(3, "stashes", "All stashes", "Ctrl+Shift+S"), c(3, "copy-path", "Copy the path", "Ctrl+Shift+C"), c(3, "copy-linux", "Copy the path in Linux style", ""), c(3, "copy-tree", "Copy the folder's layout as text", ""), c(3, "copy-words", "Copy what is in the file", "Ctrl+Alt+C"),
-    c(4, "copy-picture", "Copy the picture", "Ctrl+Alt+P"), c(4, "picture-words", "Copy the text in the picture", "Ctrl+Alt+T"), c(4, "turn-right", "Turn to the right", "Ctrl+R"), c(4, "turn-left", "Turn to the left", "Ctrl+Alt+R"), c(4, "convert", "Another size or format", ""), c(4, "compare", "Compare two files", "Ctrl+K"), c(4, "slides", "Slideshow", "F7"), c(4, "play", "Play or pause", "Ctrl+P"), c(4, "plain", "Plain text or set out nicely", ""), c(4, "big", "A large look", ""),
-    c(5, "view1", "Preview view", "Ctrl+1"), c(5, "view2", "List view", "Ctrl+2"), c(5, "view3", "Columns view", "Ctrl+3"), c(5, "view4", "Two folders", "Ctrl+4"), c(5, "view5", "Picture wall", "Ctrl+5"), c(5, "view6", "Timeline", "Ctrl+6"), c(5, "view7", "Project board", "Ctrl+7"), c(5, "view8", "Only the bar", "Ctrl+8"), c(5, "grid", "Rows or a grid", "Ctrl+G"), c(5, "reverse", "Turn the order around", ""), c(5, "groups", "Gather under headings", ""), c(5, "columns", "Choose the columns", ""), c(5, "hidden", "Hidden files", "Ctrl+H"), c(5, "refresh", "Read again", "F5"), c(5, "top", "Keep this window on top", "Ctrl+Shift+O"),
-    c(6, "terminal", "Terminal here", "Ctrl+T"), c(6, "editor", "Open in the code editor", "Ctrl+E"), c(6, "t3", "Open in T3 Code", "Ctrl+J"), c(6, "skip", "Leave this folder out of the search", ""), c(6, "settings", "Settings", "Ctrl+,"), c(6, "keys", "All keys", "F1"), c(6, "tour", "A short tour", ""), c(6, "save-settings", "Keep a copy of the settings", ""), c(6, "load-settings", "Take settings from a file", ""), c(6, "pin", "Pin or unpin this folder", ""), c(6, "rules", "Rules for new files", ""),
+    c(2, "rename", "Rename, also many at once", "F2"), c(2, "delete", "To the Recycle Bin", "Delete"), c(2, "undo", "Undo", "Ctrl+Z"), c(2, "redo", "Redo", "Ctrl+Y"), c(2, "done", "What can be undone", "Ctrl+Alt+Z"), c(2, "copy", "Copy", "Ctrl+C"), c(2, "cut", "Cut", "Ctrl+X"), c(2, "paste", "Paste, or go to a copied path", "Ctrl+V"), c(2, "new-folder", "New folder", "Ctrl+Shift+N"), c(2, "gather", "New folder with what is selected", "Ctrl+Shift+G"), c(2, "new-text", "New text file", "Ctrl+Alt+N"), c(2, "twice", "Duplicate", "Ctrl+Shift+D"), c(2, "move-to", "Move to", "Ctrl+M"), c(2, "copy-to", "Copy to", "Ctrl+Shift+M"), c(2, "unpack", "Unpack here", "Ctrl+U"), c(2, "zip", "Put in a zip", "Ctrl+Shift+K"), c(2, "send", "Copy to the other side", "Shift+F6"), c(2, "send-cut", "Move to the other side", "F6"), c(2, "who", "What holds this file", ""), c(2, "sort-downloads", "Sort Downloads by kind", ""), c(2, "empty-bin", "Empty the Recycle Bin", ""), c(2, "put-back", "Put back from the Recycle Bin", ""),
+    c(3, "star", "Star", "Ctrl+B"), c(3, "tag", "Tags", "Ctrl+Shift+L"), c(3, "stash", "Put in the stash", "Ctrl+D"), c(3, "copy-path", "Copy the path", "Ctrl+Shift+C"), c(3, "copy-linux", "Copy the path in Linux style", ""), c(3, "copy-tree", "Copy the folder's layout as text", ""), c(3, "copy-words", "Copy what is in the file", "Ctrl+Alt+C"),
+    c(4, "copy-picture", "Copy the picture", "Ctrl+Alt+P"), c(4, "picture-words", "Copy the text in the picture", "Ctrl+Alt+T"), c(4, "turn-right", "Turn to the right", "Ctrl+R"), c(4, "turn-left", "Turn to the left", "Ctrl+Alt+R"), c(4, "convert", "Another size or format", ""), c(4, "play", "Play or pause", "Ctrl+P"), c(4, "plain", "Plain text or set out nicely", ""), c(4, "big", "A large look", ""),
+    c(5, "view1", "Preview view", "Ctrl+1"), c(5, "view2", "List view", "Ctrl+2"), c(5, "view3", "Columns view", "Ctrl+3"), c(5, "view4", "Two folders", "Ctrl+4"), c(5, "view5", "Picture wall", "Ctrl+5"), c(5, "view6", "Timeline", "Ctrl+6"), c(5, "view7", "Project board", "Ctrl+7"), c(5, "view8", "Only the bar", "Ctrl+8"), c(5, "grid", "Rows or a grid", "Ctrl+G"), c(5, "reverse", "Turn the order around", ""), c(5, "groups", "Gather under headings", ""), c(5, "columns", "Choose the columns", ""), c(5, "hidden", "Hidden files", "Ctrl+H"), c(5, "refresh", "Read again", "F5"),
+    c(6, "terminal", "Terminal here", "Ctrl+T"), c(6, "editor", "Open in the code editor", "Ctrl+E"), c(6, "t3", "Open in T3 Code", "Ctrl+J"), c(6, "skip", "Leave this folder out of the search", ""), c(6, "settings", "Settings", "Ctrl+,"), c(6, "keys", "All keys", "F1"), c(6, "tour", "A short tour", ""), c(6, "save-settings", "Keep a copy of the settings", ""), c(6, "load-settings", "Take settings from a file", ""), c(6, "pin", "Pin or unpin this folder", ""),
 ];
 /// Little ones that are on buttons and need no line in a list.
 pub const QUIET: [(&str, &str); 6] = [("found-before", "Shift+Enter"), ("found-next", "Enter"), ("found-close", "Esc"), ("page-before", "PageUp"), ("page-next", "PageDown"), ("mute", "")];
@@ -93,7 +93,7 @@ impl App {
             "reopen" => return After::Again,
             "landed" => self.go(Place::Landed, None), "projects" => self.go(Place::Projects, None), "starred" => self.go(Place::Starred, None), "bin" => self.go(Place::Bin, None),
             "agents" => { if !self.prefs.makers { self.say("Switch on “Say which AI agent made a file” in the settings under Privacy first", false) } else { self.go(Place::Agents, None) } }
-            "large-old" => self.go(Place::Clear(3), None), "empties" => self.go(Place::Clear(4), None), "alike" => self.go(Place::Clear(5), None),
+            "large-old" => self.go(Place::Clear(3), None),
             "rename" => if self.sel.len() > 1 { if !self.in_bin() { self.many() } } else if let Some(p) = self.cur.and_then(|c| self.rows().get(c)).map(|i| i.path.clone()).filter(|p| !unreal(p) && p.parent().is_some()) { if self.in_bin() { self.say("Put it back first", false) } else { self.start_rename(&p) } },
             "delete" => { let v = self.chosen(); if v.is_empty() {} else if self.in_bin() { self.for_good(v) } else { self.work.push(Job::Op(Op::Bin(v))) } }
             "undo" => if self.query.s.is_empty() || self.offers().is_some() { self.undo_last(None) },
@@ -106,29 +106,16 @@ impl App {
             "gather" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.work.push(Job::Op(Op::Gather(v))) } }
             "twice" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.swap = Some(self.chosen()); self.work.push(Job::Op(Op::Copy2(v))) } }
             "move-to" | "copy-to" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.move_to(v, id == "move-to") } }
-            "unpack" => { let v = self.work_on(); let v: Vec<_> = v.into_iter().filter(|i| !i.dir && tide_core::pack::opens(&i.name)).collect(); if let Some(v) = self.need(v, "Select a zip first") { for p in v { self.work.push(Job::Op(Op::Unpack(p, self.prefs.binzip))) } } }
+            "unpack" => { let v = self.work_on(); let v: Vec<_> = v.into_iter().filter(|i| !i.dir && tide_core::pack::opens(&i.name)).collect(); if let Some(v) = self.need(v, "Select a zip first") { for p in v { self.work.push(Job::Op(Op::Unpack(p))) } } }
             "zip" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.zip(v) } }
             "send" | "send-cut" => return self.act(Act::Across(id == "send-cut"), false, false),
             "who" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.who_holds(v) } }
-            "invert" => { let n = self.rows().len(); let fit = self.place == Place::Home && self.hits.is_none(); self.sel = (0..n).filter(|i| !self.sel.contains(i) && (!fit || self.fit.contains(i))).collect(); self.cur = self.sel.first().copied(); self.meant = true; self.see() }
-            "same" => if let Some(it) = self.cur.and_then(|c| self.rows().get(c)).cloned() {
-                let e = ext(&it.name).to_lowercase();
-                let fit = self.place == Place::Home && self.hits.is_none();
-                let v: std::collections::BTreeSet<usize> = self.rows().iter().enumerate().filter(|(n, r)| (!fit || self.fit.contains(n)) && r.dir == it.dir && if e.is_empty() { r.kind == it.kind } else { ext(&r.name).to_lowercase() == e }).map(|x| x.0).collect();
-                let n = v.len();
-                self.sel = v;
-                self.meant = true;
-                self.say(&if it.dir { format!("{n} folders selected") } else if e.is_empty() { format!("{n} selected") } else { format!("{n} {} files selected", e.to_uppercase()) }, false);
-            } else { self.say(FIRST, false) },
             "sort-downloads" => self.sort_down(),
             "empty-bin" => self.empty_bin(),
             "put-back" => if self.in_bin() { self.put_back() } else { self.go(Place::Bin, None) },
             "star" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST, false) } else { let on = !v.iter().all(|p| self.mark(p).is_some_and(|m| m.star)); let n = v.len(); self.work.mark(move |m| for p in &v { m.star(p, on); }); self.say(&match (on, n) { (true, 1) => "Starred".to_string(), (true, n) => format!("{n} starred"), _ => "No star any more".into() }, false) } }
             "tag" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST, false) } else { self.tags(v) } }
-            "note" => { let v = paths(self.picked()); if v.is_empty() || self.in_bin() { self.say(FIRST, false) } else { self.note(v[0].clone()) } }
-            "colour" => match self.target() { Some(d) => self.paint_folder(d), None => self.say("Select a folder first", false) },
             "stash" => return self.act(Act::Stash, false, false),
-            "stashes" => self.piles_menu(),
             "copy-path" => return self.act(Act::CopyPath, false, false),
             "copy-linux" => { let v = match self.chosen() { v if v.is_empty() => self.here().into_iter().collect(), v => v }; let wsl = self.prefs.linux != "short"; let t: Vec<String> = v.iter().map(|p| tide_core::tree::linux(p, wsl)).collect(); if !t.is_empty() { self.clip(&t.join("\n"), if t.len() == 1 { "Path copied" } else { "Paths copied" }) } }
             "copy-tree" => match self.target() { Some(d) => self.copy_tree(d), None => self.say("Open a folder first", false) },
@@ -137,8 +124,6 @@ impl App {
             "picture-words" => if let Some(p) = self.one_picture() { self.say("Reading", false); self.work.later(move |_| crate::pics_win::words_in(&p), |a, r| match r { Ok(t) if t.trim().is_empty() => a.say("There is no text in this picture", false), Ok(t) => a.clip(&t, "The text is copied"), Err(e) => a.say(&e, false) }) },
             "turn-right" | "turn-left" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| i.kind == Kind::Picture).collect(); if let Some(v) = self.need(v, "Select a picture first") { for p in v { self.work.push(Job::Op(Op::Turn(p, id == "turn-right"))) } } }
             "convert" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| i.kind == Kind::Picture).collect(); if let Some(v) = self.need(v, "Select a picture first") { self.convert(v) } }
-            "compare" => self.compare(),
-            "slides" => return self.slides(),
             "play" => { if matches!(self.look, Some((_, Seen::Media(..)))) { self.play() } else { self.say("Select a film or a sound first", false) } }
             "plain" => { let v = if self.prefs.plain { "no" } else { "yes" }; self.set("plain", v, true); self.read.key = Default::default() }
             "big" => return self.act(Act::Big, false, false),
@@ -148,7 +133,6 @@ impl App {
             "columns" => self.columns_menu(),
             "hidden" => { let h = !self.prefs.hidden; self.set("hidden", if h { "yes" } else { "no" }, true); self.say(if h { "Showing hidden files" } else { "Hidden files are out of sight" }, false) }
             "refresh" => { self.drives = tide_core::walk::drives(); self.sums.clear(); self.reload_all() }
-            "top" => return After::Top,
             "terminal" => return self.act(Act::Terminal, false, false),
             "editor" => if let Some(t) = crate::tools::editor() { return self.act(Act::OpenIn(t.name), false, false) },
             "t3" => if crate::tools::found().iter().any(|t| t.name == "T3 Code") { return self.act(Act::OpenIn("T3 Code"), false, false) },
@@ -164,7 +148,6 @@ impl App {
             "drop-look" => self.drop_look(),
             "font" => self.font_menu(),
             "pin" => match self.target() { Some(d) => self.pin(d), None => self.say("Select a folder first", false) },
-            "rules" => { self.setting = None; self.setup(Some(Sec::Rules)) }
             _ => if let Some(n) = id.strip_prefix("view").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=8).contains(n)) { self.view_to(View::ALL[n - 1]) }
                 else if let Some(n) = id.strip_prefix("pin").and_then(|n| n.parse::<usize>().ok()) { if let Some(p) = self.pins_shown().get(n - 1).cloned() { self.go(Place::Dir(p), None) } else { self.say("No folder is pinned there", false) } },
         }

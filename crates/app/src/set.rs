@@ -10,10 +10,10 @@ use crate::view::V;
 use tide_core::kind::Group;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sec { Look, Sizes, Home, Files, Search, Colls, Rules, Windows, Privacy, Keys, About }
+pub enum Sec { Look, Sizes, Home, Files, Search, Colls, Windows, Privacy, Keys, About }
 impl Sec {
-    pub const ALL: [Sec; 11] = [Sec::Look, Sec::Sizes, Sec::Home, Sec::Files, Sec::Search, Sec::Colls, Sec::Rules, Sec::Windows, Sec::Privacy, Sec::Keys, Sec::About];
-    fn name(self) -> &'static str { ["Look", "Sizes", "First screen", "Files", "Search", "Collections", "Rules", "Windows", "Privacy", "Shortcuts", "About"][self as usize] }
+    pub const ALL: [Sec; 10] = [Sec::Look, Sec::Sizes, Sec::Home, Sec::Files, Sec::Search, Sec::Colls, Sec::Windows, Sec::Privacy, Sec::Keys, Sec::About];
+    fn name(self) -> &'static str { ["Look", "Sizes", "First screen", "Files", "Search", "Collections", "Windows", "Privacy", "Shortcuts", "About"][self as usize] }
     fn glyph(self) -> &'static str { ["\u{E790}", "\u{E740}", "\u{E80F}", "\u{E8FD}", "\u{E721}", "\u{E8F1}", "\u{E8AB}", "\u{E7C4}", "\u{E72E}", "\u{E765}", "\u{E946}"][self as usize] }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -105,7 +105,6 @@ pub fn draw(a: &mut App, v: &mut V, r: Rect) {
         Sec::Home => first(a, v, &mut p),
         Sec::Files => files(a, v, &mut p),
         Sec::Search => search(a, v, &mut p),
-        Sec::Rules => rules(a, v, &mut p),
         Sec::Colls => collections(a, v, &mut p),
         Sec::Windows => windows(a, v, &mut p),
         Sec::Privacy => privacy(a, v, &mut p),
@@ -290,16 +289,11 @@ fn files(a: &mut App, v: &mut V, p: &mut Pen) {
     opt(a, v, p, "Dates", "", Ctl::Pick("dates", &[("3 days ago", "ago"), ("24 Dec 2026", "date")]));
     opt(a, v, p, "Mark what just came in", "A small dot on files of the last three minutes.", Ctl::Switch("glow"));
     opt(a, v, p, "Sizes of folders", "Worked out from the list of file names Tide already keeps.", Ctl::Switch("sums"));
-    opt(a, v, p, "How many things are in a folder", "", Ctl::Switch("counts"));
-    opt(a, v, p, "A bar for the size", "Behind each line: how much of this folder it takes.", Ctl::Switch("bars"));
     opt(a, v, p, "Changes that Git knows of", "Small marks on files that are new, changed or in conflict since the last commit.", Ctl::Switch("git"));
     say(v, p, "A right click on the headings of the full list chooses its columns. A second click on a heading turns the order around.");
     head(v, p, "Looking inside");
     opt(a, v, p, "Notes and tables as plain text", "Otherwise headings, lists and tables are set out nicely.", Ctl::Switch("plain"));
     opt(a, v, p, "Sound", "Films and music never start by themselves.", Ctl::Slide("loud", 0.0, 100.0, &percent));
-    opt(a, v, p, "A picture of the slideshow stays", "", Ctl::Slide("secs", 1.0, 30.0, &|n| format!("{n:.0} seconds")));
-    head(v, p, "Zips");
-    opt(a, v, p, "Delete the zip after unpacking", "To the Recycle Bin, and only when everything came out whole.", Ctl::Switch("binzip"));
     head(v, p, "Opening");
     opt(a, v, p, "Open with one click", "Otherwise one click chooses and two clicks open.", Ctl::Switch("single"));
     opt(a, v, p, "When Tide starts", "All windows come back after a restart, each at its place. Folders that are gone are left out.", Ctl::Pick("start", &[("The first screen", "home"), ("The last folder", "last"), ("All windows as they were", "all")]));
@@ -336,12 +330,12 @@ fn first(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, "To clear out");
     opt(a, v, p, "Large files start at", "", Ctl::Pick("large", &[("100 MB", "100"), ("500 MB", "500"), ("1 GB", "1000"), ("5 GB", "5000"), ("20 GB", "20000")]));
     opt(a, v, p, "Old files start at", "Not changed for so long.", Ctl::Pick("months", &[("3 months", "3"), ("6 months", "6"), ("1 year", "12"), ("2 years", "24"), ("5 years", "60")]));
-    opt(a, v, p, "Tell when a drive is nearly full", "Once for each drive, when less than this is free.", Ctl::Pick("full", &[("Never", "0"), ("5 GB", "5"), ("20 GB", "20"), ("50 GB", "50"), ("100 GB", "100"), ("200 GB", "200")]));
+    opt(a, v, p, "Sort Downloads by kind", "Pictures, documents and so on each get a folder. Shown first, and undone in one go.", Ctl::Buttons(&[("Show me", Act::Cmd("sort-downloads"))]));
 }
 fn search(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, "What you can type");
     let k = (p.w * 0.46).min(260.0);
-    for (t, b) in [("invoice pdf last week", "Words, kinds and days together"), ("over 1 GB, under 5 MB, 2 to 10 MB", "By size"), ("March 2025", "By month or year"), ("invoice -draft", "Without a word"), ("\"exact words\"", "Together, in this order"), ("*.psd", "* for anything, ? for one letter"), ("4k, 1920x1080, wider than 1920", "Pictures by their size"), ("inside: contract", "Inside text files. Esc stops it"), ("tag:red, starred, note:paid", "What you marked")] {
+    for (t, b) in [("invoice pdf last week", "Words, kinds and days together"), ("over 1 GB, under 5 MB, 2 to 10 MB", "By size"), ("March 2025", "By month or year"), ("invoice -draft", "Without a word"), ("\"exact words\"", "Together, in this order"), ("*.psd", "* for anything, ? for one letter"), ("inside: contract", "Inside text files. Esc stops it"), ("tag:red, starred", "What you marked")] {
         let h = v.g.para(t, Font::Text, p.x, p.y + 3.0, k, v.t).max(v.g.para(&tr(b), Font::Text, p.x + k + 14.0, p.y + 3.0, p.w - k - 14.0, v.d));
         p.y += h + 9.0;
     }
@@ -358,50 +352,6 @@ fn search(a: &mut App, v: &mut V, p: &mut Pen) {
         v.about.clear();
         p.y += 36.0;
     }
-}
-fn rules(a: &mut App, v: &mut V, p: &mut Pen) {
-    head(v, p, "Rules for new files");
-    say(v, p, "When a file like this lands in a folder, move it there. Every move can be undone and is written down. Nothing happens until you switch this on.");
-    opt(a, v, p, "Use the rules", "", Ctl::Switch("rules"));
-    for (n, r) in a.prefs.moves.clone().into_iter().enumerate() {
-        let top = p.y;
-        let mut q = Pen { x: p.x + 14.0, y: top + 12.0, w: p.w - 28.0 };
-        // Drawn after its size is known, so the shade behind it goes by the size it had last time.
-        let trouble = tide_core::rules::trouble(&a.prefs.moves, n);
-        let mb = |b: Option<u64>| b.map(|b| tide_core::dir::size_words(b));
-        v.about = format!("{} {}", tr("Rule"), n + 1);
-        v.g.text(&format!("{} {}", tr("Rule"), n + 1), Font::Strong, rect(q.x, q.y, q.w - 120.0, 28.0), Side::Left, v.t);
-        v.small(rect(q.x + q.w - 98.0, q.y - 2.0, 34.0, 32.0), "\u{E74D}", "Remove this rule", Act::RuleDo("remove", n), true);
-        switch(v, q.x + q.w - 48.0, q.y + 1.0, r.on, Act::RuleDo("on", n));
-        q.y += 36.0;
-        v.put("New files in", Font::Small, rect(q.x, q.y, q.w, 22.0), Side::Left, v.d);
-        q.y += 24.0;
-        let at = middle(v, &r.folder.to_string_lossy(), q.w - 30.0);
-        chips(v, &mut q, &[(at, Act::RuleDo("folder", n), None)]);
-        v.put("that are", Font::Small, rect(q.x, q.y, q.w, 22.0), Side::Left, v.d);
-        q.y += 24.0;
-        let kind = r.kind.map_or(tr("Any kind").into_owned(), |k| tr(crate::view::kinds(k)).into_owned());
-        let name = if r.name.is_empty() { tr("Any name").into_owned() } else { format!("{} {}", tr("called"), r.name) };
-        let more = mb(r.bigger).map_or(tr("Any size").into_owned(), |b| format!("{} {b}", tr("over")));
-        let less = mb(r.smaller).map_or(tr("No limit").into_owned(), |b| format!("{} {b}", tr("under")));
-        chips(v, &mut q, &[(kind, Act::RuleDo("kind", n), None), (name, Act::RuleDo("name", n), None), (more, Act::RuleDo("bigger", n), None), (less, Act::RuleDo("smaller", n), None)]);
-        v.put("go to", Font::Small, rect(q.x, q.y, q.w, 22.0), Side::Left, v.d);
-        q.y += 24.0;
-        let to = middle(v, &r.to.to_string_lossy(), q.w - 30.0);
-        chips(v, &mut q, &[(to, Act::RuleDo("to", n), None)]);
-        if let Some(t) = trouble { q.y += v.g.para(&tr(&t), Font::Small, q.x, q.y, q.w, Col(0xe39a5c, 1.0)) + 8.0; }
-        v.about.clear();
-        v.g.line(rect(p.x, top, p.w, q.y - top + 2.0), 14.0, v.rim);
-        p.y = q.y + 14.0;
-    }
-    let b = rect(p.x, p.y, wide(v, "New rule") + 26.0, 36.0);
-    v.g.line(b, 12.0, v.acc);
-    v.button(b, "\u{E710}", "New rule", Act::RuleDo("new", 0), false, true);
-    p.y += 52.0;
-    opt(a, v, p, "Try them", "Shows what the rules that are on would do with the files there now. Nothing moves until you say so.", Ctl::Buttons(&[("Try", Act::Do("try-rules"))]));
-    opt(a, v, p, "What they did", "", Ctl::Buttons(&[("Open the list", Act::Do("rule-log"))]));
-    head(v, p, "In one go");
-    opt(a, v, p, "Sort Downloads by kind", "Pictures, documents and so on each get a folder. Shown first, and undone in one go.", Ctl::Buttons(&[("Show me", Act::Cmd("sort-downloads"))]));
 }
 fn collections(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, "Collections");
@@ -570,12 +520,10 @@ pub fn batch(a: &mut App, v: &mut V, th: &Theme, w: f32, h: f32) {
         if on { v.edit(e, f.pad(12.0, 0.0), Font::Text) } else { v.g.text(&e.text(), Font::Text, f.pad(12.0, 0.0), Side::Left, v.t); }
         v.role(f, Act::BatchField(i == 1), &tr(t), Role::Text);
     }
-    // What can be put into the new name, how it is written, and where counting begins.
-    let (case, start) = (b.case, b.start);
+    // What can be put into the new name, and where counting begins.
+    let start = b.start;
     let mut q = Pen { x, y: r.y + 122.0, w: iw };
-    let l: Vec<(String, Act, Option<bool>)> = ["Old name", "Number", "Number 001", "Day changed", "Day taken"].iter().enumerate().map(|(i, t)| (format!("+ {}", tr(t)), Act::BatchPick(2, i as i32), None)).collect();
-    chips(v, &mut q, &l);
-    let mut l: Vec<(String, Act, Option<bool>)> = ["As it is", "lower case", "CAPITALS", "Every Word", "Only the first"].iter().enumerate().map(|(i, t)| (tr(t).into_owned(), Act::BatchPick(0, i as i32), Some(case == tide_core::rename::Case::EVERY[i]))).collect();
+    let mut l: Vec<(String, Act, Option<bool>)> = ["Old name", "Number", "Number 001", "Day changed", "Day taken"].iter().enumerate().map(|(i, t)| (format!("+ {}", tr(t)), Act::BatchPick(2, i as i32), None)).collect();
     l.extend([("\u{2212}".to_string(), Act::BatchPick(1, -1), None), (format!("{} {start}", tr("Count from")), Act::Drag, Some(false)), ("+".to_string(), Act::BatchPick(1, 1), None)]);
     chips(v, &mut q, &l);
     let top = q.y - r.y + 2.0;

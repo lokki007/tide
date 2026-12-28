@@ -14,33 +14,6 @@ pub fn wrong(name: &str) -> Option<String> {
 /// Windows drops spaces and dots at the end by itself, which would make a name nobody asked for.
 pub fn tidy(name: &str) -> &str { name.trim_start().trim_end_matches([' ', '.']) }
 
-/// How letters are to be written. The ending of a file always stays as it is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Case { #[default] Keep, Lower, Upper, Title, Sentence }
-impl Case {
-    pub const EVERY: [Case; 5] = [Case::Keep, Case::Lower, Case::Upper, Case::Title, Case::Sentence];
-    pub fn word(self) -> &'static str { ["As it is", "all small", "ALL CAPITALS", "Every Word", "First word"][self as usize] }
-    fn put(self, s: &str) -> String {
-        match self {
-            Case::Keep => s.to_string(),
-            Case::Lower => s.to_lowercase(),
-            // One letter that would become two ("ß") stays, so that a name never grows by itself.
-            Case::Upper => s.chars().map(up).collect(),
-            Case::Title | Case::Sentence => {
-                let (mut out, mut first) = (String::new(), true);
-                for c in s.chars() {
-                    if c.is_alphanumeric() { if first { out.push(up(c)) } else { out.extend(c.to_lowercase()) } first = false } else {
-                        out.push(c);
-                        // An apostrophe is inside a word: "Don't", not "Don'T".
-                        if self == Case::Title && !matches!(c, '\'' | '\u{2019}') { first = true }
-                    }
-                }
-                out
-            }
-        }
-    }
-}
-fn up(c: char) -> char { let mut u = c.to_uppercase(); match (u.next(), u.next()) { (Some(u), None) => u, _ => c } }
 /// One thing that is to get a new name. Times are seconds since 1970 as a clock on the wall here shows them
 /// (`local` makes them from what files keep). `None`: not known, and a name that asks for it gets a reason instead.
 #[derive(Clone, Debug, Default)]
@@ -48,9 +21,9 @@ pub struct Old { pub folder: String, pub name: String, pub dir: bool, pub change
 /// What all of them get. In `with` there may be `{name}`, `{n}`, `{n:12}` (counts from 12) or `{n:001}` (at least three
 /// digits), `{date}` and `{taken}`, both also with a form: `{taken:yyyy-mm-dd hh.mi}`.
 #[derive(Clone, Debug)]
-pub struct Way { pub find: String, pub with: String, pub case: Case, /// Where `{n}` begins.
+pub struct Way { pub find: String, pub with: String, /// Where `{n}` begins.
     pub start: usize }
-impl Default for Way { fn default() -> Way { Way { find: String::new(), with: String::new(), case: Case::Keep, start: 1 } } }
+impl Default for Way { fn default() -> Way { Way { find: String::new(), with: String::new(), start: 1 } } }
 
 /// `names`: the folder, the name, and whether it is a folder itself.
 /// With something to find: that is swapped in every name. Without: `with` is the whole new name, where
@@ -68,7 +41,7 @@ pub fn plan_all(names: &[Old], way: &Way) -> Vec<Result<String, String>> {
         let old = o.name.as_str();
         let ext = if o.dir { "" } else { crate::kind::ext(old) };
         let stem = if ext.is_empty() { old } else { &old[..old.len() - ext.len() - 1] };
-        let new = if !find.is_empty() { cased(&swap(old, find, with), o.dir, way.case) } else if with.is_empty() { cased(old, o.dir, way.case) } else {
+        let new = if !find.is_empty() { swap(old, find, with) } else if with.is_empty() { old.to_string() } else {
             // Piece by piece, so that nothing inside an old name is taken for a sign.
             let mut s = String::new();
             let count = |from: usize, digits: usize| { let last = from.saturating_add(names.len() - 1); let wide = if digits > 0 { digits } else { last.to_string().len().max(2) }; format!("{:0wide$}", from.saturating_add(i)) };
@@ -82,7 +55,6 @@ pub fn plan_all(names: &[Old], way: &Way) -> Vec<Result<String, String>> {
             }
             // Many files can't share one name, so a number is added when none was asked for. Dates may be the same for several.
             if names.len() > 1 && !has(|s| matches!(s, Sign::Count(..) | Sign::Name)) { s = format!("{s} {}", count(way.start, 0)); }
-            let s = way.case.put(&s);
             if ext.is_empty() { s } else { format!("{s}.{ext}") }
         };
         let new = tidy(&new).to_string();
@@ -93,10 +65,6 @@ pub fn plan_all(names: &[Old], way: &Way) -> Vec<Result<String, String>> {
     let key = |i: usize, m: &str| (names[i].folder.to_lowercase(), m.to_lowercase());
     for (i, m) in made.iter().enumerate() { if let Ok(m) = m { *count.entry(key(i, m)).or_default() += 1; } }
     made.into_iter().enumerate().map(|(i, m)| m.and_then(|m| if count[&key(i, &m)] > 1 { Err(format!("Two files would be called {m}")) } else { Ok(m) })).collect()
-}
-fn cased(name: &str, dir: bool, case: Case) -> String {
-    let ext = if dir { "" } else { crate::kind::ext(name) };
-    if ext.is_empty() { case.put(name) } else { format!("{}.{ext}", case.put(&name[..name.len() - ext.len() - 1])) }
 }
 enum Sign { Text(String), Name, Count(Option<usize>, usize), Date(String), Taken(String) }
 /// Takes a new name apart. What is no sign stays as it was typed.

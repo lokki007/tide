@@ -32,13 +32,11 @@ pub fn lines(a: &App, v: &[PathBuf]) -> (Vec<(Own, String, usize)>, Vec<String>)
     if folder || v.is_empty() { out.push((Own::New, say("Open in a new window"), 0)); }
     if v.is_empty() {
         add(0, &["new-folder", "new-text"]);
-        add(4, &["groups", "columns", "reverse", "grid", "hidden", "slides"]);
+        add(4, &["groups", "columns", "reverse", "grid", "hidden"]);
         add(3, &["copy-linux", "copy-tree"]);
-        add(2, &["star", "tag", "colour"][2..]);
     } else {
         if chosen {
             if !dir && v.iter().any(|p| tide_core::pack::opens(&p.to_string_lossy())) { add(0, &["unpack"]); }
-            if v.len() == 2 && !dir { add(0, &["compare"]); }
             if a.other.is_some() { out.push((Own::Side(false), say("Copy to the other side"), 0)); out.push((Own::Side(true), say("Move to the other side"), 0)); }
         }
         add(0, &["move-to", "copy-to", "stash"]);
@@ -46,10 +44,9 @@ pub fn lines(a: &App, v: &[PathBuf]) -> (Vec<(Own, String, usize)>, Vec<String>)
         add(1, &["zip"]);
         if chosen && pics { add(1, &["turn-right", "turn-left", "convert"]); }
         add(1, &["who"]);
-        if chosen { add(1, &["same", "invert"]); add(2, &["star"]); }
+        if chosen { add(2, &["star"]); }
         add(2, &["tag"]);
-        if one { add(2, &["note"]); }
-        if folder { add(2, &["colour"]); add(3, &["copy-tree"]); }
+        if folder { add(3, &["copy-tree"]); }
         if chosen { add(3, &["copy-linux"]); if !dir { add(3, &["copy-words"]); } if pics && one { add(3, &["copy-picture", "picture-words"]); } }
     }
     out.push((Own::Path, say("Copy the path"), 0));
@@ -85,10 +82,10 @@ pub fn does(a: &mut App, w: Own, v: Vec<PathBuf>, bg: Option<PathBuf>) -> After 
         Own::Cmd(id) => match id {
             "new-folder" => a.work.push(Job::Op(Op::Folder(one))),
             "new-text" => a.work.push(Job::Op(Op::Text(one))),
-            "pin" => a.pin(one), "skip" => a.skip(one), "colour" => a.paint_folder(one), "copy-tree" => a.copy_tree(one),
+            "pin" => a.pin(one), "skip" => a.skip(one), "copy-tree" => a.copy_tree(one),
             _ if chosen => return a.run(id),
             "move-to" | "copy-to" => a.move_to(v, id == "move-to"),
-            "stash" => a.stash_add(v), "zip" => a.zip(v), "who" => a.who_holds(v), "tag" => a.tags(v), "note" => a.note(one),
+            "stash" => a.stash_add(v), "zip" => a.zip(v), "who" => a.who_holds(v), "tag" => a.tags(v),
             _ => {}
         },
     }

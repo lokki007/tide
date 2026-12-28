@@ -4,7 +4,6 @@ use crate::gfx::Col;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tide_core::dir::Sort;
-use tide_core::rules::Rule;
 
 #[derive(Clone)]
 pub struct Theme { pub tint: Col, pub text: Col, pub dim: Col, pub sel: Col, pub rim: Col, pub accent: Col, pub radius: f32, pub gap: f32, pub one: bool,
@@ -127,12 +126,10 @@ opts! {
     auto: bool = false, day: String = "paper".into(), night: String = "tint".into(), own: String = String::new(), font: String = String::new(),
     /// What stands on the first screen, and in the side bar, in this order. What is not named is hidden.
     blocks: String = "landed,downloads,clear,shots".into(), parts: String = "colls,pins,recent,bin,drives".into(), folded: String = "recent".into(),
-    sums: bool = false, counts: bool = false, bars: bool = false, git: bool = false, binzip: bool = false,
-    /// Tell when a drive has less than so many GB left; 0 is never. And the drives it was told about.
-    full: f32 = 0.0, warned: String = String::new(),
+    sums: bool = false, git: bool = false,
     /// Large old files: from so many MB, and so many months old.
     large: f32 = 1000.0, months: f32 = 12.0,
-    loud: f32 = 60.0, secs: f32 = 4.0, linux: String = "mnt".into(), lang: String = "auto".into(), rules: bool = false, plain: bool = false, toured: bool = false,
+    loud: f32 = 60.0, linux: String = "mnt".into(), lang: String = "auto".into(), plain: bool = false, toured: bool = false,
     wcame: f32 = 150.0, wend: f32 = 70.0, wtags: f32 = 120.0, wplace: f32 = 180.0,
 }
 pub const BLOCKS: [(&str, &str); 6] = [("landed", "Just landed"), ("downloads", "Downloads"), ("clear", "To clear out"), ("shots", "Screenshots"), ("agents", "Made by agents today"), ("starred", "Starred")];
@@ -144,14 +141,14 @@ pub fn flip(list: &str, w: &str) -> String { let v: Vec<&str> = list.split(',').
 pub fn raise(list: &str, w: &str) -> String { let mut v: Vec<&str> = list.split(',').collect(); if let Some(i) = v.iter().position(|x| *x == w).filter(|i| *i > 0) { v.swap(i, i - 1); } v.join(",") }
 impl Opts {
     fn tame(&mut self) {
-        for (v, lo, hi) in [(&mut self.glass, 0.0, 100.0), (&mut self.round, 0.0, 180.0), (&mut self.gap, 0.0, 220.0), (&mut self.zoom, 70.0, 200.0), (&mut self.rows, 24.0, 64.0), (&mut self.thumb, 45.0, 320.0), (&mut self.print, 70.0, 260.0), (&mut self.side, 150.0, 460.0), (&mut self.prev, 0.12, 0.85), (&mut self.col, 130.0, 460.0), (&mut self.split, 0.18, 0.82), (&mut self.wsize, 62.0, 200.0), (&mut self.wdate, 84.0, 320.0), (&mut self.wkind, 60.0, 280.0), (&mut self.wcame, 84.0, 320.0), (&mut self.wend, 46.0, 160.0), (&mut self.wtags, 60.0, 320.0), (&mut self.wplace, 80.0, 420.0), (&mut self.full, 0.0, 500.0), (&mut self.large, 50.0, 20_000.0), (&mut self.months, 1.0, 60.0), (&mut self.loud, 0.0, 100.0), (&mut self.secs, 1.0, 30.0)] { *v = v.clamp(lo, hi); }
+        for (v, lo, hi) in [(&mut self.glass, 0.0, 100.0), (&mut self.round, 0.0, 180.0), (&mut self.gap, 0.0, 220.0), (&mut self.zoom, 70.0, 200.0), (&mut self.rows, 24.0, 64.0), (&mut self.thumb, 45.0, 320.0), (&mut self.print, 70.0, 260.0), (&mut self.side, 150.0, 460.0), (&mut self.prev, 0.12, 0.85), (&mut self.col, 130.0, 460.0), (&mut self.split, 0.18, 0.82), (&mut self.wsize, 62.0, 200.0), (&mut self.wdate, 84.0, 320.0), (&mut self.wkind, 60.0, 280.0), (&mut self.wcame, 84.0, 320.0), (&mut self.wend, 46.0, 160.0), (&mut self.wtags, 60.0, 320.0), (&mut self.wplace, 80.0, 420.0), (&mut self.large, 50.0, 20_000.0), (&mut self.months, 1.0, 60.0), (&mut self.loud, 0.0, 100.0)] { *v = v.clamp(lo, hi); }
         // A word nobody knows gives what is normal.
         let looks: Vec<&str> = LOOKS.iter().map(|l| l.0).collect();
         for (v, known) in [(&mut self.look, looks.as_slice()), (&mut self.feel, &["heavy", "springy", "relaxed", "quick", "snap", "none"]), (&mut self.dates, &["ago", "date"]), (&mut self.start, &["home", "last", "all"]), (&mut self.linux, &["mnt", "short"]), (&mut self.hotkey, &["off", "alt", "ctrl", "ctrlalt"])] { if !known.contains(&v.as_str()) { *v = known[0].into(); } }
         for (v, d) in [(&mut self.day, "paper"), (&mut self.night, "tint")] { if !looks.contains(&v.as_str()) { *v = d.into(); } }
         for (v, known) in [(&mut self.blocks, BLOCKS.map(|b| b.0).as_slice()), (&mut self.parts, PARTS.map(|b| b.0).as_slice())] { let mut had = vec![]; for w in v.split(',') { if known.contains(&w) && !had.contains(&w) { had.push(w) } } *v = had.join(","); }
         if self.lang != "auto" && !crate::lang::LANGS.iter().any(|l| l.0 == self.lang) { self.lang = "auto".into(); }
-        for v in [&mut self.font, &mut self.own, &mut self.folded, &mut self.warned] { v.retain(|c| !c.is_control()); if v.chars().count() > 600 { v.clear(); } }
+        for v in [&mut self.font, &mut self.own, &mut self.folded] { v.retain(|c| !c.is_control()); if v.chars().count() > 600 { v.clear(); } }
     }
     /// What only a new person gets: nothing that keeps running, listens for keys or reads along unless asked for.
     fn newcomer() -> Opts {
@@ -202,8 +199,8 @@ pub struct Shown { pub at: [i32; 4], pub view: View, pub max: bool, pub path: St
 #[derive(Clone, Default)]
 pub struct Prefs { pub o: Opts, pub pins: Vec<PathBuf>, pub recent: Vec<PathBuf>, pub window: Option<[i32; 4]>, pub fresh: bool, pub shape: View, pub second: Option<PathBuf>, pub kept: Vec<Kept>, pub colls: Vec<Coll>,
     /// Folders no search looks into, and what was searched for lately.
-    pub skip: Vec<PathBuf>, pub asked: Vec<String>, /// Another name for a pinned folder in the side bar, and the group it stands in.
-    pub label: HashMap<PathBuf, String>, pub group: HashMap<PathBuf, String>, pub moves: Vec<Rule>, /// Commands with a key of a person's own choice. An empty key: none.
+    pub skip: Vec<PathBuf>, pub asked: Vec<String>, /// Another name for a pinned folder in the side bar.
+    pub label: HashMap<PathBuf, String>, /// Commands with a key of a person's own choice. An empty key: none.
     pub binds: Vec<(String, String)>, pub shown: Vec<Shown>, /// Looks somebody made, by name.
     pub looks: Vec<(String, String)> }
 impl std::ops::Deref for Prefs { type Target = Opts; fn deref(&self) -> &Opts { &self.o } }
@@ -218,9 +215,6 @@ static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(10
 pub fn zoom() -> f32 { ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0 }
 /// The settings could not be read this time, so they are not written either.
 static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-use tide_core::kind::Kind;
-/// The kinds a rule can be about.
-pub const KINDS: [(Kind, &str); 13] = [(Kind::Picture, "picture"), (Kind::Video, "video"), (Kind::Audio, "audio"), (Kind::Pdf, "pdf"), (Kind::Document, "document"), (Kind::Sheet, "sheet"), (Kind::Slides, "slides"), (Kind::Page, "page"), (Kind::Archive, "archive"), (Kind::Program, "program"), (Kind::Model, "model"), (Kind::Code, "code"), (Kind::Data, "data")];
 impl Kept { /// Rather than one of Tide's own places.
     pub fn is_folder(&self) -> bool { self.place.contains('\\') } }
 /// A line of its own in the file. Other systems allow line breaks in names; those are not remembered.
@@ -262,10 +256,9 @@ impl Prefs {
                 "theme" if p.looks.len() < 40 => if let Some((n, o)) = v2.split_once('|') { p.looks.push((n.into(), Own::read(o).word())); },
                 "skip" if p.skip.len() < 200 => p.skip.push(v2.into()),
                 "asked" if p.asked.len() < 20 => p.asked.push(v2.into()),
-                "label" | "group" => if let Some((n, path)) = v2.split_once('|') { let m = if k == "label" { &mut p.label } else { &mut p.group }; if m.len() < 500 { m.insert(path.into(), n.into()); } },
+                "label" => if let Some((n, path)) = v2.split_once('|') { if p.label.len() < 500 { p.label.insert(path.into(), n.into()); } },
                 "bind" if p.binds.len() < 200 => if let Some((c, key)) = v2.split_once('|') { p.binds.push((c.into(), key.into())); },
                 "shown" if p.shown.len() < 30 => { let f: Vec<&str> = v2.splitn(3, '|').collect(); if let [at, v, path] = f[..] { let n: Vec<i32> = at.split(',').filter_map(|x| x.parse().ok()).collect(); if let Ok(at) = n.try_into() { p.shown.push(Shown { at, view: View::read(v.trim_end_matches('+')).unwrap_or_default(), max: v.ends_with('+'), path: path.into() }) } } }
-                "rule" if p.moves.len() < 60 => { let f: Vec<&str> = v2.splitn(7, '|').collect(); if let [on, kind, more, less, name, folder, to] = f[..] { p.moves.push(Rule { on: on == "yes", kind: KINDS.iter().find(|k| k.1 == kind).map(|k| k.0), bigger: more.parse().ok(), smaller: less.parse().ok(), name: name.into(), folder: folder.into(), to: to.into() }) } }
                 "keptmore" => { let f: Vec<&str> = v2.splitn(4, '|').collect(); if let [turn, by, cols, place] = f[..] {
                     let i = p.kept.iter().position(|k| k.place == place).unwrap_or_else(|| { p.kept.push(Kept { place: place.into(), ..Default::default() }); p.kept.len() - 1 });
                     if i < 400 { let k = &mut p.kept[i]; k.turn = turn == "yes"; k.by = BYS.iter().find(|b| b.1 == by).map(|b| b.0); if cols != "-" { let mut v: Vec<Field> = vec![]; for c in cols.split(',') { if let Some(f) = Field::ALL.into_iter().find(|f| f.word() == c) { if !v.contains(&f) { v.push(f) } } } k.cols = Some(v); } }
@@ -311,11 +304,11 @@ impl Prefs {
             if k.turn || k.by.is_some() || k.cols.is_some() { s += &line("keptmore", &format!("{}|{}|{}|{}", Val::word(&k.turn), BYS.iter().find(|b| Some(b.0) == k.by).map_or("", |b| b.1), k.cols.as_ref().map_or("-".into(), |c| c.iter().map(|f| f.word()).collect::<Vec<_>>().join(",")), k.place)); } }
         for p in &self.skip { s += &line("skip", &place(p)); }
         if self.remember { for q in &self.asked { s += &line("asked", q); } for w in &self.shown { s += &line("shown", &format!("{},{},{},{}|{}{}|{}", w.at[0], w.at[1], w.at[2], w.at[3], w.view.word(), if w.max { "+" } else { "" }, w.path)); } }
-        for (k, m) in [("label", &self.label), ("group", &self.group)] { let mut v: Vec<_> = m.iter().filter(|x| self.pins.contains(x.0)).collect(); v.sort(); for (p, n) in v { s += &line(k, &format!("{}|{}", n.replace('|', " "), place(p))); } }
+        let mut v: Vec<_> = self.label.iter().filter(|x| self.pins.contains(x.0)).collect();
+        v.sort();
+        for (p, n) in v { s += &line("label", &format!("{}|{}", n.replace('|', " "), place(p))); }
         for (n, o) in &self.looks { s += &line("theme", &format!("{}|{o}", n.replace('|', " "))); }
         for (c, k) in &self.binds { s += &line("bind", &format!("{c}|{k}")); }
-        let n = |x: Option<u64>| x.map_or(String::new(), |x| x.to_string());
-        for r in &self.moves { s += &line("rule", &format!("{}|{}|{}|{}|{}|{}|{}", Val::word(&r.on), KINDS.iter().find(|k| Some(k.0) == r.kind).map_or("", |k| k.1), n(r.bigger), n(r.smaller), r.name.replace('|', " "), place(&r.folder), place(&r.to))); }
         s
     }
     pub fn save(&self) {
@@ -382,14 +375,12 @@ mod tests {
         p.colls = vec![c, Coll::new("empty".into(), "", 0)];
         let q = Prefs::read(&p.write());
         assert_eq!((q.o.clone(), &q.pins, &q.colls), (p.o.clone(), &p.pins, &p.colls));
-        let r = Rule { on: true, folder: r"C:\in".into(), name: "*.pdf;a".into(), kind: Some(Kind::Pdf), bigger: Some(7), smaller: None, to: r"D:\out".into() };
-        let mut p = Prefs { skip: vec![r"C:\cache".into()], asked: vec!["over 1 GB = big".into()], moves: vec![r], binds: vec![("undo".into(), "Ctrl+U".into())], pins: vec![r"C:\a".into()], shown: vec![Shown { at: [-5, 1, 900, 700], view: View::Wall, max: true, path: r"C:\a|b".into() }], ..Default::default() };
+        let mut p = Prefs { skip: vec![r"C:\cache".into()], asked: vec!["over 1 GB = big".into()], binds: vec![("undo".into(), "Ctrl+U".into())], pins: vec![r"C:\a".into()], shown: vec![Shown { at: [-5, 1, 900, 700], view: View::Wall, max: true, path: r"C:\a|b".into() }], ..Default::default() };
         p.colls = vec![Coll { ask: "pdf last week".into(), ..Coll::new("own2".into(), "Found", 1) }];
         p.label.insert(r"C:\a".into(), "Mine".into());
-        p.group.insert(r"C:\a".into(), "Work".into());
         p.kept = vec![Kept { place: r"c:\a".into(), turn: true, by: Some(By::Size), cols: Some(vec![Field::Tags, Field::Size]), ..Default::default() }];
         let q = Prefs::read(&p.write());
-        assert!(q.skip == p.skip && q.asked == p.asked && q.moves == p.moves && q.binds == p.binds && q.colls == p.colls && q.label == p.label && q.group == p.group && q.shown == p.shown && q.kept == p.kept);
+        assert!(q.skip == p.skip && q.asked == p.asked && q.binds == p.binds && q.colls == p.colls && q.label == p.label && q.shown == p.shown && q.kept == p.kept);
         p.o.set("remember", "no");
         let q = Prefs::read(&p.write());
         assert!(q.asked.is_empty() && q.shown.is_empty(), "nothing of what was done is kept");

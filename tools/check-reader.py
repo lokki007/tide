@@ -140,7 +140,7 @@ if e:
 s = until(lambda: find("Settings", B)); press(s)
 until(lambda: find("Close the settings", B))
 # The way through the settings is a row of buttons. The one that is open has none.
-for name in ("Sizes", "First screen", "Files", "Search", "Collections", "Rules", "Windows", "Privacy", "Shortcuts", "About", "Look"):
+for name in ("Sizes", "First screen", "Files", "Search", "Collections", "Windows", "Privacy", "Shortcuts", "About", "Look"):
     b = until(lambda: find(name, B), 2)
     if not b: ok(f"the settings for {name}", False, "no way there"); continue
     press(b); until(lambda: not find(name, B), 2); time.sleep(.25)
@@ -167,12 +167,10 @@ def key(h, vk, *mods):
     for m in mods: held[m] = 0x80
     u.AttachThreadInput(me, him, True); u.SetKeyboardState(held); u.SendMessageW(h, 0x100, vk, 0); u.SetKeyboardState(none); u.AttachThreadInput(me, him, False)
 CTRL, SHIFT = 0x11, 0x10
-top = lambda: bool(u.GetWindowLongW(win[0], -20) & 8)
 r = find("Maximize", B).CurrentBoundingRectangle
 ok("resting on the button for a large window offers the layouts of Windows", u.SendMessageW(win[0], 0x84, 0, ((r.top + r.bottom) // 2) << 16 | (r.left + r.right) // 2) == 9)
 r = find("Minimize", B).CurrentBoundingRectangle
 ok("the button beside it does not", u.SendMessageW(win[0], 0x84, 0, ((r.top + r.bottom) // 2) << 16 | (r.left + r.right) // 2) != 9)
-key(win[0], ord("O"), CTRL, SHIFT); ok("a window stays on top", until(top)); key(win[0], ord("O"), CTRL, SHIFT); ok("and is among the others again", until(lambda: not top()))
 t = time.time(); [things() for _ in range(5)]; print(f"     {(time.time() - t) * 200:.0f} ms to ask for everything on screen")
 ok("Tide is still there", tide.poll() is None, tide.poll())
 

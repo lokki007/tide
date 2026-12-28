@@ -70,8 +70,6 @@ thread_local! {
     static DIRTY: RefCell<std::collections::HashSet<isize>> = Default::default();
     /// Never seen: owns the icon by the clock and the key, and takes folders from other programs.
     static HOST: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
-    /// Where the windows were that fill the whole screen for a slideshow.
-    static FULL: RefCell<std::collections::HashMap<isize, [i32; 4]>> = Default::default();
     /// The mouse went down on the button that makes the window large.
     static ON_MAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tide is on its way out: which windows were open is written down already.
@@ -204,33 +202,13 @@ fn remember(but: Option<HWND>) {
         // Those numbers leave out a taskbar at the top or the left; the ones of a plain window are exact.
         let mut r2 = r;
         if !IsZoomed(h).as_bool() && !IsIconic(h).as_bool() { GetWindowRect(h, &mut r2).ok()?; }
-        let old = FULL.with(|f| f.borrow().get(&(h.0 as isize)).copied());
-        with(h, |a| prefs::Shown { at: a.full.or(old).unwrap_or([r2.left, r2.top, r2.right - r2.left, r2.bottom - r2.top]), view: a.view(), max: IsZoomed(h).as_bool(), path: a.place.word() })
+        with(h, |a| prefs::Shown { at: a.full.unwrap_or([r2.left, r2.top, r2.right - r2.left, r2.bottom - r2.top]), view: a.view(), max: IsZoomed(h).as_bool(), path: a.place.word() })
     } };
     let open: Vec<HWND> = windows().into_iter().filter(|&h| seen(h) && !with(h, |a| a.dropped).unwrap_or(false)).collect();
     let mut v: Vec<prefs::Shown> = open.iter().filter(|&&h| Some(h) != but).filter_map(|&h| one(h)).collect();
     // When Tide ends with its last window, that window is what was open.
     if v.is_empty() && !stay { v = open.into_iter().filter_map(one).collect(); ENDING.set(true); }
     if let Some(&h) = windows().first() { with(h, |a| if a.prefs.shown != v { a.prefs.shown = v; a.prefs.save(); }); }
-}
-/// Fills the whole screen, or gives the window its place back.
-fn whole(hwnd: HWND, on: bool) {
-    unsafe {
-        let had = FULL.with(|f| f.borrow_mut().remove(&(hwnd.0 as isize)));
-        if !on { if let Some(p) = had { let _ = SetWindowPos(hwnd, None, p[0], p[1], p[2], p[3], SWP_NOZORDER | SWP_NOACTIVATE); } return; }
-        let mut r = RECT::default();
-        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if GetWindowRect(hwnd, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return; }
-        FULL.with(|f| f.borrow_mut().insert(hwnd.0 as isize, had.unwrap_or([r.left, r.top, r.right - r.left, r.bottom - r.top])));
-        let m = mi.rcMonitor;
-        let _ = SetWindowPos(hwnd, None, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-}
-fn filling(h: HWND) -> bool { FULL.with(|f| f.borrow().contains_key(&(h.0 as isize))) }
-/// Keeps a window above those of other programs, or lets it go back among them.
-fn on_top(hwnd: HWND, on: bool) {
-    with(hwnd, |a| a.on_top = on);
-    unsafe { let _ = SetWindowPos(hwnd, Some(if on { HWND_TOPMOST } else { HWND_NOTOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
 }
 /// Listens for the key that was chosen, and for no other.
 fn hotkey(host: HWND) {
@@ -289,7 +267,6 @@ fn fresh(from: Option<HWND>, set: impl FnOnce(&mut App)) -> Option<HWND> {
         let first = !windows().into_iter().any(|h| seen(h) && !with(h, |a| a.dropped).unwrap_or(false));
         let p = spot(from);
         let hwnd = spare().or_else(|| create(p).ok())?;
-        if with(hwnd, |a| a.on_top).unwrap_or(false) { on_top(hwnd, false); }
         with(hwnd, |a| { a.open = Spring::at(0.0); a.leaving = false; a.renew(first); a.full = None; set(a); if NEW.take() { a.tour(); } })?;
         // A window that was put away while it filled the screen still does.
         if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() { frame(hwnd); let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = ShowWindow(hwnd, SW_HIDE); }
@@ -377,7 +354,6 @@ fn busy_now() -> bool {
 }
 /// Shrinks the window to the bar and what was found, and gives it its old place back afterwards.
 fn shape(hwnd: HWND) {
-    if filling(hwnd) { return; }
     unsafe {
         let s = scale(hwnd);
         let Some((bar, full)) = with(hwnd, |a| { a.news(); ((a.shape == prefs::View::Pill).then(|| view::bar_height(a)), a.full) }) else { return };
@@ -458,8 +434,6 @@ fn after(hwnd: HWND, x: After) {
             After::Again => match CLOSED.with(|c| c.borrow_mut().pop()) { Some(p) => { fresh(Some(hwnd), |a| { a.go(p, None); a.back.clear(); }); } None => { with(hwnd, |a| a.say("No closed window to bring back", false)); } },
             After::Folders(id, new) => { frame(hwnd); let mut v = vec![]; modal(&mut || v = shell::choose(hwnd)); with(hwnd, |a| a.add_folders(&id, std::mem::take(&mut v), new)); }
             After::Clip(v, cut) => match shell::copy(&v, cut, hwnd) { Ok(()) => if cut { shell::cut_these(v) }, Err(e) => { with(hwnd, |a| a.say(&e.message(), false)); } },
-            After::Top => { let on = !with(hwnd, |a| a.on_top).unwrap_or(false); on_top(hwnd, on); with(hwnd, |a| a.say(if on { "This window stays on top" } else { "This window is among the others again" }, false)); }
-            After::Full(on) => whole(hwnd, on),
             After::SaveSettings | After::SaveLook => {
                 let set = x == After::SaveSettings;
                 let Some((name, text)) = with(hwnd, |a| if set { ("Tide settings".to_string(), keep::backup(&a.prefs)) } else { let n = a.look_name().unwrap_or("My look".into()); let t = keep::look_file(&n, &a.prefs.own); (n.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect(), t) }) else { return };
@@ -542,7 +516,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 let (x, y) = dip((p.x, p.y));
                 let (cw, ch) = dip((r.right, r.bottom));
                 let e = 8.0;
-                if filling(hwnd) { return LRESULT(HTCLIENT as isize); }
                 if !IsZoomed(hwnd).as_bool() {
                     let (lf, rt, tp, bt) = (x < e, x > cw - e, y < e, y > ch - e);
                     let h = match (lf, rt, tp, bt) { (true, _, true, _) => HTTOPLEFT, (_, true, true, _) => HTTOPRIGHT, (true, _, _, true) => HTBOTTOMLEFT, (_, true, _, true) => HTBOTTOMRIGHT, (true, ..) => HTLEFT, (_, true, ..) => HTRIGHT, (_, _, true, _) => HTTOP, (_, _, _, true) => HTBOTTOM, _ => 0 };
@@ -613,7 +586,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_SYSCHAR if w.0 != 0x20 => return LRESULT(0),
             WM_CHAR => { if !down(VK_CONTROL) || down(VK_MENU) { if let Some(c) = with(hwnd, |a| a.surrogate(w.0 as u16)).flatten() { with(hwnd, |a| a.char(c)); } } return LRESULT(0); }
             WM_CLOSE => {
-                if filling(hwnd) { with(hwnd, |a| a.shut()); whole(hwnd, false); }
                 keep(hwnd);
                 remember(Some(hwnd));
                 if let Some(p) = with(hwnd, |a| a.place.clone()) { if seen(hwnd) { CLOSED.with(|c| { let mut c = c.borrow_mut(); c.push(p); if c.len() > 20 { c.remove(0); } }) } }
@@ -749,7 +721,7 @@ fn keep(hwnd: HWND) {
     unsafe {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         let mut r = RECT::default();
-        if with(hwnd, |a| !a.dropped && !a.leaving && a.full.is_none()).unwrap_or(false) && !filling(hwnd) && IsWindowVisible(hwnd).as_bool() && GetWindowPlacement(hwnd, &mut p).is_ok() && p.showCmd == SW_SHOWNORMAL.0 as u32 && GetWindowRect(hwnd, &mut r).is_ok() { with(hwnd, |a| a.prefs.window = Some([r.left, r.top, r.right - r.left, r.bottom - r.top])); }
+        if with(hwnd, |a| !a.dropped && !a.leaving && a.full.is_none()).unwrap_or(false) && IsWindowVisible(hwnd).as_bool() && GetWindowPlacement(hwnd, &mut p).is_ok() && p.showCmd == SW_SHOWNORMAL.0 as u32 && GetWindowRect(hwnd, &mut r).is_ok() { with(hwnd, |a| a.prefs.window = Some([r.left, r.top, r.right - r.left, r.bottom - r.top])); }
         with(hwnd, |a| { if let Some(work::Place::Dir(d)) = a.other.as_ref().map(|o| o.place.clone()) { a.prefs.second = Some(d); } a.prefs.save() });
     }
 }

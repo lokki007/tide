@@ -17,7 +17,7 @@ pub struct V<'a> { pub g: &'a Gfx, pub t: Col, pub d: Col, pub s: Col, pub acc: 
     pub pressed: Option<()>, /// The pointer is on something that opens like a link.
     pub hand: bool, /// Words that come up when the pointer rests: where, what, and the command whose key belongs to it.
     pub tips: Vec<(Rect, String, String)>, /// What the next controls are about, for those who hear them.
-    pub about: String, /// Some file has a tag, a star, a note or a colour.
+    pub about: String, /// Some file has a tag or a star.
     marks: bool, cut: Vec<PathBuf> }
 impl V<'_> {
     pub fn over(&self, r: Rect) -> bool { r.has(self.mouse.0, self.mouse.1) }
@@ -112,7 +112,7 @@ pub fn says(a: &Act) -> (&'static str, &'static str) {
         Act::Back => ("Back. Hold for the way here", "back"), Act::Forward => ("Forward", "forward"), Act::Up => ("One folder up", "up"),
         Act::Min => ("Minimize", ""), Act::Max => ("Maximize", ""), Act::Close => ("Close", "close"),
         Act::Views => ("Another way to look", ""), Act::NewWindow => ("New window", "new-window"), Act::Setup(_) => ("Settings", "settings"),
-        Act::NewFolder => ("New folder", "new-folder"), Act::Grid => ("Rows or a grid", "grid"), Act::StashClear => ("Empty this stash", ""), Act::StashDrop(_) => ("Take it out of the stash", ""),
+        Act::NewFolder => ("New folder", "new-folder"), Act::Grid => ("Rows or a grid", "grid"), Act::StashClear => ("Empty the stash", ""), Act::StashDrop(_) => ("Take it out of the stash", ""),
         Act::Big => ("Large, and back", "big"), Act::CopyPath => ("Copy the path", "copy-path"), Act::Stash => ("Put in the stash", "stash"), Act::Open => ("Open", ""), Act::Undo => ("Undo", "undo"), Act::Terminal => ("Terminal here", "terminal"),
         Act::Do("this-coll") => ("The folders of this collection", ""), Act::Do("hit-order") => ("The order of what was found", ""), Act::Field => ("Search, or go to a path", "bar"),
         Act::Flow(_, false) => ("Hold it, or go on", ""), Act::Flow(_, true) => ("Stop it", ""), Act::In(w, _) | Act::OpenIn(w) => (w, ""),
@@ -127,7 +127,6 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     g.heard.replace(a.listens.then(Default::default));
     let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: a.mouse, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marks.lock().unwrap().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
-    a.pin_heads.clear();
     let (m, gap) = (8.0, th.gap);
     if th.one {
         let r = rect(m, m, w - 2.0 * m, h - 2.0 * m);
@@ -343,7 +342,6 @@ fn header(a: &mut App, v: &mut V, th: &Theme, r: Rect, two: bool) {
     let sw = if inner.w - sw < 300.0 { 0.0 } else { sw };
     v.g.text(&status, Font::Small, rect(inner.right() - sw, p.y, sw, p.h), Side::Right, v.d);
     let mut field = rect(x, p.y, inner.right() - sw - 14.0 - x, p.h);
-    if a.on_top { let b = rect(field.right() - 30.0, p.y + 8.0, 30.0, 30.0); v.small(b, "\u{E840}", "This window stays on top. Click to end that", Act::Cmd("top"), true); v.g.fill(rect(b.x + 11.0, b.bottom() - 1.0, 8.0, 2.0), 1.0, v.acc); field.w -= 36.0; }
     if let Place::Dir(d) = &a.place { if let (Some((_, Some(b))), false) = (a.gits.get(d), typing) { let t = format!("\u{E9D5}"); let w = v.g.width(b, Font::Small).min(150.0); if field.w > 460.0 { let r = rect(field.right() - w - 26.0, p.y + 9.0, w + 26.0, p.h - 18.0); v.g.text(&t, Font::Glyph, rect(r.x, r.y, 18.0, r.h), Side::Left, v.d.a(0.8)); v.g.text(b, Font::Small, rect(r.x + 21.0, r.y, w, r.h), Side::Left, v.d); v.tips.push((r, format!("{} {b}", tr("Git branch")), String::new())); field.w -= w + 36.0; } } }
     a.field_at = field;
     if typing {
@@ -390,10 +388,10 @@ fn header(a: &mut App, v: &mut V, th: &Theme, r: Rect, two: bool) {
 const TOOLS: f32 = 126.0;
 /// Collections have names of their own: ask the `App` for those.
 pub fn title(p: &Place) -> String {
-    match p { Place::Clear(n) => ["Old installers", "Exact copies", "Leftover logs", "Large old files", "Empty folders", "Pictures that look alike"][(*n).min(5) as usize].into(), Place::Bin => "Recycle Bin".into(), Place::Starred => "Starred".into(), Place::Tag(t) => t.clone(), Place::Agents => "Made by agents today".into(), Place::Home => "Home".into(), Place::Dir(d) | Place::Copies(d) => d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| d.to_string_lossy().trim_end_matches('\\').into()), Place::Coll(_) => "Collection".into(), Place::Projects => "Projects".into(), Place::Landed => "Just landed".into() }
+    match p { Place::Clear(n) => ["Old installers", "Exact copies", "Leftover logs", "Large old files"][(*n).min(3) as usize].into(), Place::Bin => "Recycle Bin".into(), Place::Starred => "Starred".into(), Place::Tag(t) => t.clone(), Place::Agents => "Made by agents today".into(), Place::Home => "Home".into(), Place::Dir(d) | Place::Copies(d) => d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| d.to_string_lossy().trim_end_matches('\\').into()), Place::Coll(_) => "Collection".into(), Place::Projects => "Projects".into(), Place::Landed => "Just landed".into() }
 }
 /// One line of the side bar below the fixed ones.
-enum Line { Row { glyph: String, name: String, own: bool, act: Act, here: bool, colour: Option<Col>, pin: Option<PathBuf>, tip: String }, Head(String, String, bool, Option<String>), Drive(tide_core::walk::Drive), Twig { name: String, path: PathBuf, deep: usize, open: bool, here: bool } }
+enum Line { Row { glyph: String, name: String, own: bool, act: Act, here: bool, colour: Option<Col>, pin: Option<PathBuf>, tip: String }, Head(String, String, bool), Drive(tide_core::walk::Drive), Twig { name: String, path: PathBuf, deep: usize, open: bool, here: bool } }
 impl Line { fn high(&self) -> f32 { match self { Line::Head(..) => 32.0, Line::Drive(_) => 44.0, Line::Twig { .. } => 28.0, _ => 34.0 } } }
 fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     v.island(th, r);
@@ -407,7 +405,6 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let place = a.place.clone();
     let here = |p: &Place| free && place == *p;
     let folded = |a: &App, k: &str| has(&a.prefs.folded, k);
-    let paint = |a: &App, p: &Path| if v.marks { a.mark(p).map(|m| (m.colour.map(|c| Col(c, 1.0)), m.glyph)).unwrap_or_default() } else { (None, None) };
     let mut lines: Vec<Line> = vec![];
     let mut drives: Vec<tide_core::walk::Drive> = vec![];
     let parts: Vec<String> = a.prefs.parts.split(',').map(String::from).collect();
@@ -418,31 +415,27 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
             let v = a.recent_now(5);
             if !v.is_empty() {
                 let shut = folded(a, "recent");
-                lines.push(Line::Head("Recent".into(), "recent".into(), shut, None));
-                if !shut { for p in v { let (colour, g) = paint(a, &p); let pl = Place::Dir(p.clone()); lines.push(Line::Row { glyph: g.map_or("\u{E8B7}".into(), String::from), name: title(&pl), own: true, here: false, act: Act::Go(pl), colour, pin: None, tip: p.to_string_lossy().into_owned() }) } }
+                lines.push(Line::Head("Recent".into(), "recent".into(), shut));
+                if !shut { for p in v { let pl = Place::Dir(p.clone()); lines.push(Line::Row { glyph: "\u{E8B7}".into(), name: title(&pl), own: true, here: false, act: Act::Go(pl), colour: None, pin: None, tip: p.to_string_lossy().into_owned() }) } }
             }
         }
         "pins" => {
             let names: Vec<String> = a.prefs.pins.iter().map(|p| title(&Place::Dir(p.clone()))).collect();
-            for (g, v) in a.pin_groups() {
-                if v.is_empty() { continue; }
-                let k = format!("pins:{}", g.replace(',', " "));
-                let shut = folded(a, &k);
-                lines.push(Line::Head(if g.is_empty() { "Pinned".into() } else { g.clone() }, k, shut, Some(g)));
-                if shut { continue; }
-                for p in v {
+            if !a.prefs.pins.is_empty() {
+                let shut = folded(a, "pins:");
+                lines.push(Line::Head("Pinned".into(), "pins:".into(), shut));
+                for p in a.prefs.pins.iter().filter(|_| !shut) {
                     let pl = Place::Dir(p.clone());
                     let n = title(&pl);
                     // Two folders called the same are told apart by where they are.
-                    let n = if let Some(c) = a.prefs.called(&p) { c.clone() } else if names.iter().filter(|x| **x == n).count() > 1 { format!("{n}, {}", p.parent().map(|u| title(&Place::Dir(u.to_path_buf()))).unwrap_or_default()) } else { n };
-                    let (colour, g) = paint(a, &p);
-                    lines.push(Line::Row { glyph: g.map_or("\u{E8B7}".into(), String::from), name: n, own: true, here: here(&pl), act: Act::Go(pl), colour, tip: p.to_string_lossy().into_owned(), pin: Some(p) });
+                    let n = if let Some(c) = a.prefs.called(p) { c.clone() } else if names.iter().filter(|x| **x == n).count() > 1 { format!("{n}, {}", p.parent().map(|u| title(&Place::Dir(u.to_path_buf()))).unwrap_or_default()) } else { n };
+                    lines.push(Line::Row { glyph: "\u{E8B7}".into(), name: n, own: true, here: here(&pl), act: Act::Go(pl), colour: None, tip: p.to_string_lossy().into_owned(), pin: Some(p.clone()) });
                 }
             }
         }
         "tree" => {
             let shut = folded(a, "tree");
-            lines.push(Line::Head("Folders".into(), "tree".into(), shut, None));
+            lines.push(Line::Head("Folders".into(), "tree".into(), shut));
             if !shut {
                 fn grow(a: &App, at: &Path, deep: usize, free: bool, out: &mut Vec<Line>) {
                     if out.len() > 3000 { return; }
@@ -459,7 +452,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     } }
     if !tags.is_empty() {
         let shut = folded(a, "tags");
-        lines.push(Line::Head("Tags".into(), "tags".into(), shut, None));
+        lines.push(Line::Head("Tags".into(), "tags".into(), shut));
         if !shut { for t in tags.into_iter().take(40) { let p = Place::Tag(t.name.clone()); lines.push(Line::Row { glyph: String::new(), name: t.name, own: true, here: here(&p), act: Act::Go(p), colour: Some(Col(t.colour, 1.0)), pin: None, tip: String::new() }) } }
     }
     let below = drives.len() as f32 * 44.0;
@@ -491,7 +484,6 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                 y += h;
                 let seen = b.bottom() >= area.y && b.y <= area.bottom();
                 if let Line::Row { pin: Some(p), .. } = l { if seen { a.pin_spots.push((rect(b.x, b.y, b.w, h).clip(&area), p.clone())) } }
-                if let Line::Head(_, _, _, Some(g)) = l { if seen { a.pin_heads.push((rect(b.x, b.y, b.w, h).clip(&area), g.clone())) } }
                 if !seen { continue; }
                 match l {
                     Line::Row { glyph, name, act, here, colour, pin, tip, own, .. } => {
@@ -501,10 +493,9 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                         if let Some(c) = colour { if glyph.is_empty() { g.fill(rect(b.x + 14.0, b.y + 11.0, 11.0, 11.0), 5.5, *c) } else { g.text(glyph, Font::Glyph, rect(b.x + 11.0, b.y, 18.0, b.h), Side::Left, *c); } }
                         if !tip.is_empty() { v.tips.push((b, tip.clone(), String::new())); }
                     }
-                    Line::Head(t, key, shut, group) => {
+                    Line::Head(t, key, shut) => {
                         let over = v.over(b);
-                        let own = group.as_ref().is_some_and(|g| !g.is_empty());
-                        let t = if own { t.clone() } else { tr(t).into_owned() };
+                        let t = tr(t).into_owned();
                         let w = g.text(&t, Font::Small, rect(r.x + 21.0, b.y + 8.0, r.w - 60.0, 22.0), Side::Left, if over { v.t } else { v.d });
                         if over || *shut { g.text(if *shut { "\u{E76C}" } else { "\u{E70D}" }, Font::Glyph, rect(r.x + 28.0 + w, b.y + 8.0, 14.0, 22.0), Side::Left, v.d.a(0.8)); }
                         v.role(b, Act::FoldPart(key.clone()), &t, Role::Switch(!shut));
@@ -561,17 +552,16 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
     let sel = a.sel.contains(&i);
     let lone = a.sel.len() == 1 && a.cur == Some(i);
     let m = look_of(a, v, it);
-    if a.prefs.bars && full.is_some() | wide && a.widths.big > 0 { let b = bytes_of(a, it); if b > 0 { let k = (b as f64 / a.widths.big as f64).sqrt() as f32; v.g.fill(rect(r.x + 2.0, r.y + 2.0, (r.w - 4.0) * k.min(1.0), r.h - 4.0), 8.0, v.acc.a(0.10)); } }
     if sel && !lone { v.g.fill(r, 10.0, v.s.a(1.1)); } else if !sel && v.over(r) && a.press.is_none() { v.g.fill(r, 10.0, v.s.a(0.55)); }
     // Taller lines leave room for a larger picture.
     let e = (r.h * 0.65).clamp(17.0, 40.0).round();
     let ic = rect(r.x + 9.0, r.y + (r.h - e) / 2.0, e, e);
     if let Some(c) = a.tint(i, it) { v.g.fill(rect(r.x + 2.0, r.y + r.h * 0.24, 3.0, r.h * 0.52), 1.5, c); }
     let faint = m.faint * if it.hidden { 0.5 } else { 1.0 };
-    if m.colour.is_some() || m.glyph.is_some() { sign(v, ic, &m, it.dir) } else { match a.icon(it, 48, true) {
+    match a.icon(it, 48, true) {
         Some(b) => { let thumb = matches!(it.kind, Kind::Picture | Kind::Video); v.g.picture(&b, ic, if thumb { 4.0 } else { 0.0 }, true, thumb, faint); }
         None => v.g.fill(ic.pad(2.0, 2.0), 4.0, v.s),
-    } }
+    }
     let mut right = r.right() - 11.0;
     let x = ic.right() + 10.0;
     // Something that came in within the last minutes says so, once it is noticed it fades.
@@ -593,7 +583,7 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
         }
     } else if wide {
         let sz = size_of(a, it);
-        let w = if a.prefs.counts { 112.0 } else { 72.0 };
+        let w = 72.0;
         v.g.text(&sz, Font::Small, rect(right - w, r.y, w, r.h), Side::Right, v.d);
         right -= w + 12.0;
     }
@@ -601,7 +591,6 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
     v.g.text(&ago, Font::Small, rect(right - 84.0, r.y, 84.0, r.h), Side::Right, v.d);
     right -= if ago.is_empty() { 0.0 } else { 94.0 };
     if let Some((g, t, c)) = m.git { let b = rect(right - 16.0, r.y, 16.0, r.h); v.g.text(g, Font::Small, b, Side::Mid, Col(c, 1.0)); v.tip(b, t, ""); right -= 22.0; }
-    if m.note { let b = rect(right - 18.0, r.y, 18.0, r.h); v.g.text("\u{E70B}", Font::Glyph, b, Side::Mid, v.d); if let Some(n) = a.mark(&it.path).map(|m| m.note) { v.tips.push((b, n, String::new())); } right -= 24.0; }
     if m.star { v.g.text("\u{E735}", Font::Glyph, rect(right - 18.0, r.y, 18.0, r.h), Side::Mid, Col(0xe8c04f, 1.0)); right -= 24.0; }
     for (t, c) in m.tags.iter().take(3) { let b = rect(right - 14.0, r.y, 14.0, r.h); v.g.fill(rect(b.x + 2.0, r.y + r.h / 2.0 - 5.0, 10.0, 10.0), 5.0, Col(*c, 1.0)); v.tips.push((b, t.clone(), String::new())); right -= 16.0; }
     if let Some((p, e)) = &a.rename { if p == &it.path { let f = rect(x - 6.0, r.y + 3.0, right - x, r.h - 6.0); v.g.fill(f, 7.0, v.well); v.g.line(f, 7.0, v.acc); v.edit(e, f.pad(6.0, 0.0), Font::Text); v.on(r, Act::Drag); return; } }
@@ -624,34 +613,23 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
 }
 /// What Tide itself knows about a file and shows on it.
 #[derive(Default)]
-struct Marked { faint: f32, colour: Option<Col>, glyph: Option<char>, star: bool, note: bool, tags: Vec<(String, u32)>, git: Option<(&'static str, &'static str, u32)> }
+struct Marked { faint: f32, star: bool, tags: Vec<(String, u32)>, git: Option<(&'static str, &'static str, u32)> }
 fn look_of(a: &App, v: &V, it: &Item) -> Marked {
     use tide_core::git::Mark as G;
     let mut m = Marked { faint: if v.cut.contains(&it.path) { 0.45 } else { 1.0 }, ..Default::default() };
     if v.marks {
         let all = a.work.marks.lock().unwrap();
-        if let Some(k) = all.get(&it.path) { m.colour = k.colour.map(|c| Col(c, 1.0)); m.glyph = k.glyph; m.star = k.star; m.note = !k.note.is_empty(); m.tags = k.tags.iter().map(|t| (t.clone(), all.tags().iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour))).collect(); }
+        if let Some(k) = all.get(&it.path) { m.star = k.star; m.tags = k.tags.iter().map(|t| (t.clone(), all.tags().iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour))).collect(); }
     }
     if a.prefs.git && !a.gits.is_empty() { if let Some(g) = it.path.parent().and_then(|d| a.gits.get(d)) { match tide_core::git::of(&g.0, &it.path) { Some(G::New) => m.git = Some(("N", "New, not in Git yet", 0x86c06c)), Some(G::Changed) => m.git = Some(("M", "Changed since the last commit", 0xe0a458)), Some(G::Staged) => m.git = Some(("S", "Staged for the next commit", 0x6fa8dc)), Some(G::Conflict) => m.git = Some(("!", "Two versions that don't fit together", 0xe06c60)), Some(G::Ignored) => m.faint *= 0.62, None => {} } } }
     m
 }
-/// A colour or a sign a person gave it, instead of its usual picture.
-fn sign(v: &V, r: Rect, m: &Marked, dir: bool) {
-    let g = m.glyph.map(String::from).unwrap_or(if dir { "\u{E8B7}".into() } else { "\u{E8A5}".to_string() });
-    let c = m.colour.unwrap_or(v.t).a(m.faint);
-    let k = (r.h / 17.0).max(1.0);
-    v.g.scaled(&g, Font::Glyph, rect(r.x + (r.w - 17.0 * k) / 2.0, r.y, r.w, r.h), k, c);
-}
-fn bytes_of(a: &App, it: &Item) -> u64 { if it.dir { a.sums.get(&it.path).and_then(|s| s.0).map_or(0, |t| t.bytes) } else { it.size } }
 /// How large it is. For a folder that is what lies in it, when that is wanted.
 fn size_of(a: &mut App, it: &Item) -> String {
     if !it.dir { return size_words(it.size); }
-    if !(a.prefs.sums || a.prefs.counts || a.prefs.bars) || cmds::unreal(&it.path) || a.in_bin() { return String::new(); }
-    let Some((s, n)) = a.sums.get(&it.path).copied() else { a.sum_asks.push(it.path.clone()); return String::new() };
-    let mut t = vec![];
-    if let Some(n) = n.filter(|_| a.prefs.counts) { t.push(tr(&if n == 1 { "1 item".to_string() } else { format!("{} items", thousands(n as u64)) }).into_owned()) }
-    if let Some(s) = s.filter(|_| a.prefs.sums) { t.push(format!("{}{}", if s.part { "> " } else { "" }, size_words(s.bytes))) }
-    t.join(", ")
+    if !a.prefs.sums || cmds::unreal(&it.path) || a.in_bin() { return String::new(); }
+    let Some(s) = a.sums.get(&it.path).copied() else { a.sum_asks.push(it.path.clone()); return String::new() };
+    s.map_or(String::new(), |s| format!("{}{}", if s.part { "> " } else { "" }, size_words(s.bytes)))
 }
 
 pub fn when(t: u32, midnight: u32) -> &'static str {
@@ -723,7 +701,7 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     // How large the pictures are, right where they are.
     if matches!(sheet, Sheet::Grid | Sheet::Wall) && r.w > 720.0 { v.slider(rect(left - 106.0, head.y + 2.0, 90.0, 30.0), "thumb", 45.0, 320.0, a.prefs.thumb); left -= 124.0; }
     let tw = v.g.text(&name, Font::Title, rect(head.x, head.y, (left - head.x - 52.0).max(60.0), head.h), Side::Left, v.t);
-    let words = if a.sel.len() > 1 { let s: u64 = a.sel.iter().filter_map(|&i| rows.get(i)).map(|i| bytes_of(a, i)).sum(); tr(&format!("{} selected, {}", a.sel.len(), size_words(s))).into_owned() } else if searching && !a.said.is_empty() { format!("{}   {}", thousands(rows.len() as u64), a.said) } else if rows.is_empty() { String::new() } else if !searching && a.brimful() { tr(&format!("the newest {}", thousands(rows.len() as u64))).into_owned() } else { thousands(rows.len() as u64) };
+    let words = if a.sel.len() > 1 { let s: u64 = a.sel.iter().filter_map(|&i| rows.get(i)).map(|i| if i.dir { a.sums.get(&i.path).copied().flatten().map_or(0, |t| t.bytes) } else { i.size }).sum(); tr(&format!("{} selected, {}", a.sel.len(), size_words(s))).into_owned() } else if searching && !a.said.is_empty() { format!("{}   {}", thousands(rows.len() as u64), a.said) } else if rows.is_empty() { String::new() } else if !searching && a.brimful() { tr(&format!("the newest {}", thousands(rows.len() as u64))).into_owned() } else { thousands(rows.len() as u64) };
     v.g.text(&words, Font::Small, rect(head.x + tw + 12.0, head.y + 2.0, (left - head.x - tw - 20.0).max(0.0), head.h), Side::Left, v.d);
 
     let mut from_top = 52.0;
@@ -732,7 +710,6 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     if detail { columns(a, v, rect(r.x + 8.0, r.y + from_top - 4.0, r.w - 16.0, 28.0), o); from_top += 28.0; }
     let area = rect(r.x + 8.0, r.y + from_top, r.w - 16.0, (r.h - from_top - 8.0).max(0.0));
     a.page = area.h;
-    if a.prefs.bars { a.widths.big = rows.iter().map(|i| bytes_of(a, i)).max().unwrap_or(0); }
     a.spots.clear();
     if rows.is_empty() {
         a.room = 0.0;
@@ -892,7 +869,7 @@ fn columns(a: &App, v: &mut V, r: Rect, o: Sort) {
     v.g.text(&t, Font::Small, b, Side::Left, if o == Sort::Name || v.over(b) { v.t } else { v.d });
     v.named(b, Act::Order(Sort::Name), &t);
 }
-/// Star, tags and note in the corner of a picture.
+/// Star and tags in the corner of a picture.
 fn corner(a: &App, v: &mut V, it: &Item, r: Rect) {
     let m = look_of(a, v, it);
     let mut x = r.x + 8.0;
@@ -1222,7 +1199,6 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     // What fits this very thing comes first, and only where it does.
     if a.in_bin() { tools = vec![("\u{E7A7}", "Put back", Act::Cmd("put-back")), ("\u{E74D}", "Delete for good", Act::Cmd("delete"))]; }
     else {
-        if a.sel.len() == 2 { tools.insert(0, ("\u{E8F1}", "Compare", Act::Cmd("compare"))); }
         if !it.dir && tide_core::pack::opens(&it.name) { tools.insert(0, ("\u{E8B7}", "Unpack here", Act::Cmd("unpack"))); }
         if it.kind == Kind::Picture { tools.extend([("\u{E8B9}", "", Act::Cmd("copy-picture")), ("\u{E8D2}", "", Act::Cmd("picture-words")), ("\u{E7AD}", "", Act::Cmd("turn-right"))]); }
     }
@@ -1232,8 +1208,7 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     let (mut lines, mut x) = (1.0, r.x + pad - 6.0);
     for (_, t, _) in &tools { let w = wide(t); if x + w > r.right() - 6.0 { lines += 1.0; x = r.x + pad - 6.0; } x += w + 2.0; }
     let mark = a.mark(&it.path);
-    let note = mark.as_ref().map(|m| m.note.clone()).unwrap_or_default();
-    let foot = 90.0 + lines * 36.0 + if note.is_empty() { 0.0 } else { 22.0 };
+    let foot = 90.0 + lines * 36.0;
     let area = rect(r.x + pad, r.y + pad, r.w - 2.0 * pad, r.h - foot - pad);
     a.look_at = area;
     let g = v.g;
@@ -1257,9 +1232,8 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     v.g.text(&facts.join(", "), Font::Small, rect(r.x + pad + 4.0, y + 24.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
     let place = if a.in_bin() { it.note.clone() } else { it.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() };
     v.g.text(&place, Font::Small, rect(r.x + pad + 4.0, y + 44.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
-    if !note.is_empty() { let b = rect(r.x + pad + 4.0, y + 66.0, r.w - 2.0 * pad - 8.0, 22.0); v.g.text("\u{E70B}", Font::Glyph, rect(b.x, b.y, 18.0, b.h), Side::Left, v.acc); v.g.text(&note, Font::Small, rect(b.x + 22.0, b.y, b.w - 22.0, b.h), Side::Left, v.t); if v.g.width(&note, Font::Small) > b.w - 22.0 { v.tips.push((b, note.clone(), String::new())); } v.named(b, Act::Cmd("note"), &note); }
     if let Some(m) = &mark { let mut x = r.right() - pad - 4.0; if m.star { v.g.text("\u{E735}", Font::Glyph, rect(x - 18.0, y, 18.0, 26.0), Side::Right, Col(0xe8c04f, 1.0)); x -= 24.0; } let all = a.work.marks.lock().unwrap().tags().to_vec(); for t in m.tags.iter().take(4) { let c = all.iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour); let w = v.g.width(t, Font::Small) + 26.0; let b = rect(x - w, y + 2.0, w, 22.0); v.g.fill(b, 11.0, Col(c, 0.22)); v.g.fill(rect(b.x + 8.0, b.y + 7.0, 8.0, 8.0), 4.0, Col(c, 1.0)); v.g.text(t, Font::Small, rect(b.x + 20.0, b.y, w - 22.0, b.h), Side::Left, v.t); v.named(b, Act::Go(Place::Tag(t.clone())), t); x -= w + 4.0; } }
-    let (mut x, mut by) = (r.x + pad - 6.0, y + 74.0 + if note.is_empty() { 0.0 } else { 22.0 });
+    let (mut x, mut by) = (r.x + pad - 6.0, y + 74.0);
     for (gl, t, act) in tools {
         let w = if t.is_empty() { 36.0 } else { v.g.width(&tr(t), Font::Text) + 44.0 };
         if x + w > r.right() - 6.0 { x = r.x + pad - 6.0; by += 36.0; }
@@ -1273,14 +1247,12 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     // What the message offers to do: take it back, or go and look.
     let toast = a.toast.as_ref().map(|t| (tr(&t.0).into_owned(), if a.offers().is_some() { Some(("\u{E7A7}", undo, Act::Undo)) } else { a.offer.clone().map(|(t, act)| ("\u{E8A7}", tr(&t).into_owned(), act)) }));
     let stash = a.stash.borrow().clone();
-    let (piles, name) = { let p = a.piles.borrow(); (p.all.len(), p.all[p.now].0.clone()) };
     let words = tr(&stash_words(stash.len())).into_owned();
-    let words = if name.is_empty() { words } else { format!("{name}: {words}") };
     let here = a.here().is_some();
     let room = r.w - toast.as_ref().map_or(0.0, |t| (v.g.width(&t.0, Font::Text) + 150.0).min(r.w * 0.4)) - 220.0;
     let n = stash.len().min(10).min((room / 46.0).max(1.0) as usize);
     let ww = v.g.width(&words, Font::Text).min(320.0);
-    let sw = if stash.is_empty() { 0.0 } else { (20.0 + n as f32 * 46.0 + ww + 24.0 + if here { 144.0 } else { 72.0 }).min(r.w) };
+    let sw = if stash.is_empty() { 0.0 } else { (20.0 + n as f32 * 46.0 + ww + 24.0 + if here { 108.0 } else { 36.0 }).min(r.w) };
     let tw = toast.as_ref().map_or(0.0, |t| (v.g.width(&t.0, Font::Text) + 40.0 + t.1.as_ref().map_or(0.0, |u| v.g.width(&u.1, Font::Text) + 58.0)).min(r.w - sw - 20.0));
     let mut x = r.x + (r.w - sw - tw - if sw > 0.0 && tw > 0.0 { 10.0 } else { 0.0 }) / 2.0;
     if sw > 0.0 {
@@ -1310,8 +1282,7 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
         }
         let mut right = b.right() - 10.0;
         let mut one = |v: &mut V, g: &str, t: &str, act: Act| { right -= 34.0; v.small(rect(right, b.y + 12.0, 34.0, 34.0), g, t, act, true); right -= 2.0; };
-        one(v, "\u{E711}", "Empty this stash", Act::StashClear);
-        one(v, if piles > 1 { "\u{E8F1}" } else { "\u{E712}" }, "Other stashes, and names for them", Act::Cmd("stashes"));
+        one(v, "\u{E711}", "Empty the stash", Act::StashClear);
         if here { one(v, "\u{E8DE}", "Move all of it here", Act::StashHere(true)); one(v, "\u{E8C8}", "Copy all of it here", Act::StashHere(false)); }
         let tx = b.x + 20.0 + n as f32 * 46.0;
         v.g.text(&words, Font::Text, rect(tx, b.y, right - tx - 6.0, b.h), Side::Left, v.d);

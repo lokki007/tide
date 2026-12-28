@@ -119,19 +119,10 @@ fn patterns_take_no_time() {
     assert!(t.elapsed().as_millis() < 3000, "{:?}", t.elapsed());
 }
 #[test]
-fn pictures_marks_and_inside() {
-    let a = ask("wallpaper wider than 1920 taller than 1000px");
-    assert_eq!((a.words.join(" "), a.said()), ("wallpaper".into(), vec!["wider than 1920".into(), "taller than 1000".into()]));
-    assert!(a.dims_ok(2560, 1440) && !a.dims_ok(1920, 1080) && !a.dims_ok(2560, 1000) && !a.dims_ok(1440, 2560));
-    let a = ask("4k wallpaper");
-    assert!(a.dims_ok(3840, 2160) && a.dims_ok(2160, 3840) && !a.dims_ok(3840, 1000) && !a.dims_ok(1920, 1080));
-    assert_eq!((a.words.join(" "), a.also[0].words.join(" "), a.also[0].dims), ("wallpaper".into(), "4k wallpaper".into(), None), "it may be the name as well");
-    for q in ["1920x1080", "1920 x 1080", "1920X1080px"] { let a = ask(q); assert!(a.dims_ok(1920, 1080) && !a.dims_ok(1921, 1080) && a.words.is_empty(), "{q}"); }
-    for q in ["4x4", "10x15", "0x1f", "x", "1x", "wider than", "wider than 99999999999"] { assert_eq!(ask(q).dims, None, "{q}"); }
-    assert!(ask("x").dims_ok(1, 1));
-    let a = ask("tag:red #Blue starred note:\"call back\" bill");
-    assert_eq!(a.marks, [Mark::Tag("red".into()), Mark::Note("call back".into()), Mark::Tag("Blue".into()), Mark::Star]);
-    assert_eq!((a.words.join(" "), a.said()), ("bill".into(), ["tagged red", "tagged Blue", "starred", "note: call back"].map(String::from).to_vec()));
+fn marks_and_inside() {
+    let a = ask("tag:red #Blue starred bill");
+    assert_eq!(a.marks, [Mark::Tag("red".into()), Mark::Tag("Blue".into()), Mark::Star]);
+    assert_eq!((a.words.join(" "), a.said()), ("bill".into(), ["tagged red", "tagged Blue", "starred"].map(String::from).to_vec()));
     assert_eq!(a.also[0].words.join(" "), "#Blue starred bill");
     assert!(ask("C# #").marks.is_empty() && ask("tag:").marks.is_empty());
     let i = |q: &str| ask(q).inside;
@@ -144,11 +135,6 @@ fn pictures_marks_and_inside() {
     assert_eq!((a.kind, a.inside.as_deref(), a.min, a.not.len(), a.since, a.words.len()), (Some(Kind::Pdf), Some("iban number"), MB + 1, 1, MID - 13 * DAY, 0));
     let a = ask("inside:\"over 1 GB\" notes");
     assert_eq!((a.inside.as_deref(), a.words.join(" "), a.min), (Some("\"over 1 GB\""), "notes".into(), 0));
-    let mut v = Made::new();
-    for n in ["Wall.jpg", "wall.txt", "wall.mp4", "4k wall.txt"] { v.file(NONE, n, 1, 1000); }
-    v.dir(NONE, "Wall");
-    assert_eq!(v.all("4k wall"), ["4k wall.txt", "Wall.jpg", "wall.mp4"]);
-    assert_eq!(v.all("wall wider than 5"), ["Wall.jpg", "wall.mp4"]);
 }
 /// What was understood before is understood the same way.
 #[test]
@@ -164,7 +150,7 @@ fn plain_speech_stays() {
     v.file(NONE, "beach video.txt", 1, 1000);
     assert_eq!(v.has(&ask("beach video")), ["beach video.txt", "beach.mp4"], "the name first, then what it may mean");
     // Whatever is typed on the way there, and whatever is pasted, there is an answer.
-    for q in ["over 1 GB march 2025 -draft \"exact phrase\" *.psd wider than 1920 4k inside: a \"b c\" tag:red #x note:y between 10 and 50 mb", "-\"", "\"", "-", "--", ",,,", "tag:\"", "inside:\"\"", "\"\"", "- -", "<", ">=", "?", "*", "İ -İ ẞ* 日本 #日", "1,", "1,2,3 mb", "over .5 mb", "over 5. mb", "in", "from may", ">\u{e4}"] {
+    for q in ["over 1 GB march 2025 -draft \"exact phrase\" *.psd inside: a \"b c\" tag:red #x between 10 and 50 mb", "-\"", "\"", "-", "--", ",,,", "tag:\"", "inside:\"\"", "\"\"", "- -", "<", ">=", "?", "*", "İ -İ ẞ* 日本 #日", "1,", "1,2,3 mb", "over .5 mb", "over 5. mb", "in", "from may", ">\u{e4}"] {
         for n in 0..=q.len() { if q.is_char_boundary(n) { let a = ask(&q[..n]); a.said(); v.has(&a); v.0.near(&a, 5, MID); } }
     }
     let long = ask(&"word ".repeat(9000));
@@ -337,7 +323,6 @@ fn what_can_be_tidied() {
     v.dir(NONE, "PerfLogs");
     assert_eq!(v.0.large_old(GB, MID, 10), [old, older]);
     assert_eq!(v.0.large_old(GB, MID, 1), [old]);
-    assert_eq!(v.0.empty_dirs(10), [bare], "only the topmost, and none that is somebody else's or was not looked into");
 }
 /// The list is only a file. Whatever stands in it, every question has an answer.
 #[test]
@@ -365,7 +350,7 @@ fn a_changed_list_never_breaks_anything() {
             taken += 1;
             find(&[&v], &asks, 5, MID);
             for a in &asks { v.search(a, 3, 0); }
-            for i in v.large_old(0, u32::MAX, 9).into_iter().chain(v.empty_dirs(9)) { v.path(i); }
+            for i in v.large_old(0, u32::MAX, 9) { v.path(i); }
         }
     }
     assert!(taken > 100);
@@ -373,24 +358,6 @@ fn a_changed_list_never_breaks_anything() {
 struct Dir(PathBuf);
 impl Dir { fn new(n: &str) -> Dir { let d = std::env::temp_dir().join(format!("tide-find-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); Dir(d) } }
 impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
-#[test]
-fn empty_is_asked_of_the_disk() {
-    let d = Dir::new("empty");
-    for p in ["bare/one/two", "link", "full/deep", "real"] { std::fs::create_dir_all(d.0.join(p)).unwrap(); }
-    std::fs::write(d.0.join("full/deep/x"), "x").unwrap();
-    std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.0.join("link").join("j")).arg(d.0.join("real")).output().unwrap();
-    let r = d.0.to_string_lossy().into_owned();
-    let mut v = tide_core::walk::scan(&r, 2, &Default::default(), &AtomicBool::new(false)).unwrap();
-    let names = |v: &Volume| { let mut n: Vec<String> = v.empty_dirs(9).into_iter().map(|i| v.name(i)).collect(); n.sort(); n };
-    // It lies in a folder that is quiet on a real drive, but here that is the root.
-    assert_eq!(names(&v), ["bare", "real"], "a link is not an empty folder, nor is one that holds a link");
-    std::fs::create_dir_all(d.0.join("later/on")).unwrap();
-    v.refresh("later");
-    assert_eq!(names(&v), ["bare", "later", "real"]);
-    let no = AtomicBool::new(false);
-    for (p, w) in [("bare", true), ("full", false), ("link", false), ("link/j", false), ("not there", false)] { assert_eq!(still_empty(&d.0.join(p), &no), w, "{p}"); }
-    assert!(!still_empty(&d.0.join("bare"), &AtomicBool::new(true)));
-}
 fn look(files: Vec<PathBuf>, words: &str) -> Vec<Hit> {
     let mut v = Vec::new();
     grep(files.into_iter(), words, &AtomicBool::new(false), &mut |h| v.push(h));
@@ -483,5 +450,4 @@ fn five_million_names() {
     for q in ["invioce", "hloiday bugdet", "abcdefgh ijklmnop", "invioce 2024", "letter from grandma about gardenning"] { let a = ask(q); println!("{}  near {q}", ms(&mut || v.near(&a, 200, now).len())); }
     println!("{}  totals", ms(&mut || v.totals().of(NONE).files as usize));
     println!("{}  large and old", ms(&mut || v.large_old(1 << 30, now - 100_000_000, 200).len()));
-    println!("{}  empty", ms(&mut || v.empty_dirs(200).len()));
 }

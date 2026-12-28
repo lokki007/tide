@@ -1,5 +1,5 @@
-//! What comes up over the window for a moment: lists to pick from, one question, and the sheets for comparing,
-//! converting, a slideshow and the tour. All of them work from the keyboard alone.
+//! What comes up over the window for a moment: lists to pick from, one question, and the sheets for a plan,
+//! converting and the tour. All of them work from the keyboard alone.
 use crate::app::*;
 use crate::cmds::{self, unreal};
 use crate::colls::{self, Coll};
@@ -10,15 +10,12 @@ use crate::prefs::{By, Field, FIELDS};
 use crate::shell::{self, Done, Op};
 use crate::view::V;
 use crate::work::{Job, Place};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tide_core::dir::{self, size_words, Item};
-use tide_core::kind::Kind;
-use tide_core::{diff, marks, now, paths, pics, rules};
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+use tide_core::{marks, now, paths, rules};
 
 pub type Hand = Rc<dyn Fn(&mut App) -> After>;
 #[derive(Clone)]
@@ -44,9 +41,6 @@ pub enum Sheet {
     Plan { title: String, help: String, rows: Vec<(String, String)>, go: String, done: Hand, top: usize },
     Locked { files: Vec<PathBuf>, by: Option<Vec<Holder>>, asking: bool },
     Convert { files: Vec<PathBuf>, size: usize, kind: usize, place: bool },
-    Compare { files: [PathBuf; 2], pics: [Option<ID2D1Bitmap1>; 2], facts: [String; 2] },
-    Diff { files: [PathBuf; 2], text: [Vec<String>; 2], rows: Vec<diff::Row>, top: f32, at: usize },
-    Slides { items: Vec<Item>, at: usize, since: Instant, run: bool, pics: HashMap<usize, Option<ID2D1Bitmap1>>, moved: Instant },
     Tour(usize),
 }
 pub enum Panel { List(List), Ask(Ask), Sheet(Sheet) }
@@ -59,7 +53,7 @@ const KINDS: [&str; 3] = ["As it is", "JPG", "PNG"];
 pub const STEPS: usize = 5;
 const TOUR: [(&str, &str); STEPS] = [
     ("Type, and it is found", "Any letter searches every drive at once. Try “pdf last week”, “over 1 GB” or “inside: invoice” to look inside files."),
-    ("Look without opening", "Choose a file and it shows itself on the right: pictures, films, PDFs, tables, code, zips and fonts. Space makes it large."),
+    ("Look without opening", "Choose a file and it shows itself on the right: pictures, films, PDFs, tables, code and zips. Space makes it large."),
     ("Everything has one box", "Ctrl+Shift+P opens a box with everything Tide can do, each with its key. Whatever you forget, it is there."),
     ("Eight ways to look", "The small drawing at the top right changes the view: a list, columns, two folders side by side, a picture wall, a timeline."),
     ("Nothing is lost", "Ctrl+Z takes things back, also many at once, and deleting goes to the Recycle Bin. The wheel at the top has all settings. Windows itself is not changed until you say so there."),
@@ -79,9 +73,6 @@ impl App {
                 Sheet::Plan { title, help, rows, .. } => format!("plan {title:?} {help:?}: {}", rows.iter().map(|r| format!("{} -> {}", r.0, r.1)).collect::<Vec<_>>().join(" | ")),
                 Sheet::Locked { by, .. } => format!("locked {:?}", by.as_ref().map(|b| b.len())),
                 Sheet::Convert { files, size, kind, place } => format!("convert {} {size} {kind} {place}", files.len()),
-                Sheet::Compare { facts, .. } => format!("compare {facts:?}"),
-                Sheet::Diff { rows, at, .. } => format!("diff {} rows, {} changes, at {at}", rows.len(), changes(rows).len()),
-                Sheet::Slides { items, at, run, .. } => format!("slides {} of {} {run}", at + 1, items.len()),
                 Sheet::Tour(n) => format!("tour {n}"),
             },
         }
@@ -116,12 +107,9 @@ impl App {
     }
     pub fn plan(&mut self, title: &str, help: &str, rows: Vec<(String, String)>, go: &str, done: impl Fn(&mut App) -> After + 'static) { self.panel = Some(Panel::Sheet(Sheet::Plan { title: title.into(), help: help.into(), rows, go: go.into(), done: Rc::new(done), top: 0 })); }
     pub fn shut(&mut self) -> After {
-        let full = matches!(self.panel, Some(Panel::Sheet(Sheet::Slides { .. })));
-        if matches!(self.panel, Some(Panel::Sheet(Sheet::Compare { .. }))) { self.near = (1.0, 0.5, 0.5) }
-        if let Some(Panel::Sheet(Sheet::Slides { items, at, .. })) = &self.panel { let p = items[*at].path.clone(); if let Some(i) = self.rows().iter().position(|r| r.path == p) { self.pick(i, false, false) } }
         if matches!(self.panel, Some(Panel::Sheet(Sheet::Tour(_)))) && !self.prefs.toured { self.set("toured", "yes", true) }
         self.panel = None;
-        if full { After::Full(false) } else { After::None }
+        After::None
     }
     fn run_line(&mut self, i: usize) -> After {
         let Some(Panel::List(l)) = &mut self.panel else { return After::None };
@@ -150,9 +138,6 @@ impl App {
             (On::Pick(1, i), Some(Panel::Sheet(Sheet::Convert { kind, .. }))) => *kind = i,
             (On::Pick(2, _), Some(Panel::Sheet(Sheet::Convert { place, .. }))) => *place = !*place,
             (On::Go, Some(Panel::Sheet(Sheet::Convert { files, size, kind, place }))) => { let x = (files.clone(), SIZES[*size].1, *kind, *place); self.panel = None; self.converted(x.0, x.1, x.2, x.3) }
-            (On::Go, Some(Panel::Sheet(Sheet::Slides { run, since, .. }))) => { *run = !*run; *since = Instant::now() }
-            (On::Step(d), Some(Panel::Sheet(Sheet::Slides { items, at, since, moved, .. }))) => { *at = (*at as i64 + d as i64).rem_euclid(items.len() as i64) as usize; (*since, *moved) = (Instant::now(), Instant::now()) }
-            (On::Step(d), Some(Panel::Sheet(Sheet::Diff { rows, at, top, .. }))) => { let v = changes(rows); if !v.is_empty() { *at = (*at as i64 + d as i64).rem_euclid(v.len() as i64) as usize; *top = (v[*at] as f32 - 4.0).max(0.0) } }
             (On::Go | On::Step(1), Some(Panel::Sheet(Sheet::Tour(n)))) => if *n + 1 < STEPS { *n += 1 } else { return self.shut() },
             (On::Step(_), Some(Panel::Sheet(Sheet::Tour(n)))) => *n = n.saturating_sub(1),
             _ => {}
@@ -178,12 +163,9 @@ impl App {
             Panel::Ask(q) => match k { 0x1B => return Some(self.shut()), 0x0D => return Some(self.panel_do(On::Go)), 0x56 if ctrl => { if let (Some(t), Some(e)) = (shell::clip_text(None), &mut q.edit) { e.put(&t.lines().collect::<Vec<_>>().join(" ")) } } _ => { if let Some(e) = &mut q.edit { e.key(k, ctrl, shift); } } },
             Panel::Sheet(s) => match (k, s) {
                 (0x1B, _) => return Some(self.shut()),
-                (0x0D, Sheet::Diff { .. }) => return Some(self.panel_do(On::Step(if shift { -1 } else { 1 }))),
-                (0x0D, Sheet::Compare { .. }) => return Some(self.shut()),
-                (0x0D | 0x20, Sheet::Slides { .. }) | (0x0D, _) => return Some(self.panel_do(On::Go)),
-                (0x25 | 0x26, Sheet::Slides { .. } | Sheet::Tour(_)) => return Some(self.panel_do(On::Step(-1))),
-                (0x27 | 0x28, Sheet::Slides { .. } | Sheet::Tour(_)) => return Some(self.panel_do(On::Step(1))),
-                (0x26 | 0x28 | 0x21 | 0x22, Sheet::Diff { rows, top, .. }) => { let d = match k { 0x26 => -1.0, 0x28 => 1.0, 0x21 => -20.0, _ => 20.0 }; *top = (*top + d).clamp(0.0, rows.len().saturating_sub(4) as f32) }
+                (0x0D, _) => return Some(self.panel_do(On::Go)),
+                (0x25 | 0x26, Sheet::Tour(_)) => return Some(self.panel_do(On::Step(-1))),
+                (0x27 | 0x28, Sheet::Tour(_)) => return Some(self.panel_do(On::Step(1))),
                 (0x26 | 0x28 | 0x21 | 0x22, Sheet::Plan { rows, top, .. }) => { let d = match k { 0x26 => -1i64, 0x28 => 1, 0x21 => -10, _ => 10 }; *top = (*top as i64 + d).clamp(0, rows.len().saturating_sub(4) as i64) as usize }
                 _ => {}
             },
@@ -203,18 +185,7 @@ impl App {
         match &mut self.panel {
             None => return false,
             Some(Panel::List(l)) => { let n = l.lines.len() + l.extra.len(); l.top = (l.top as f32 - d * 3.0).clamp(0.0, n.saturating_sub(l.fits) as f32) as usize; l.at = l.at.clamp(l.top, (l.top + l.fits).saturating_sub(1)).min(n.saturating_sub(1)) }
-            Some(Panel::Sheet(Sheet::Diff { rows, top, .. })) => *top = (*top - d * 3.0).clamp(0.0, rows.len().saturating_sub(4) as f32),
             Some(Panel::Sheet(Sheet::Plan { rows, top, .. })) => *top = (*top as f32 - d * 3.0).clamp(0.0, rows.len().saturating_sub(4) as f32) as usize,
-            Some(Panel::Sheet(Sheet::Slides { .. })) => { self.panel_do(On::Step(if d > 0.0 { -1 } else { 1 })); }
-            Some(Panel::Sheet(Sheet::Compare { .. })) => {
-                let ((x, y), r, k) = (self.mouse, self.look_at, self.near.0);
-                let n = (k * 1.25f32.powf(d)).clamp(1.0, 24.0);
-                // Both halves are the same size, so a point in one is the same point in the other.
-                let x = if x > r.right() + 6.0 { x - r.w - 12.0 } else { x };
-                let (px, py) = ((x - r.x) / r.w.max(1.0) - 0.5, (y - r.y) / r.h.max(1.0) - 0.5);
-                let hold = |c: f32, p: f32| (c + p / k - p / n).clamp(0.0, 1.0);
-                self.near = if n <= 1.001 { (1.0, 0.5, 0.5) } else { (n, hold(self.near.1, px), hold(self.near.2, py)) }
-            }
             _ => {}
         }
         true
@@ -335,33 +306,6 @@ impl App {
             v
         })
     }
-    pub fn note(&mut self, p: PathBuf) { let old = self.mark(&p).map(|m| m.note).unwrap_or_default(); self.ask(&format!("Note on {}", file_name(&p)), "Kept by Tide, beside the file. A search finds it.", Some(&old), "Keep", move |a, t| { let (p, t) = (p.clone(), t.to_string()); a.work.mark(|m| { m.note(&p, &t); }); After::None }) }
-    /// A colour or a sign for a folder, in Tide only.
-    pub fn paint_folder(&mut self, d: PathBuf) {
-        self.list("colour", &format!("Colour or sign for {}", file_name(&d)), "", None, move |a, _| {
-            let m = a.mark(&d).unwrap_or_default();
-            let mut v = vec![];
-            let set = |d: &PathBuf, f: fn(&mut marks::Mark, u32, char), c: u32, g: char| { let d = d.clone(); move |a: &mut App| { let d = d.clone(); a.work.mark(|m| { m.set(&d, |m| f(m, c, g)); }); After::None } };
-            for c in colls::COLOURS { v.push(Line::new("\u{E8B7}", "This colour", set(&d, |m, c, _| m.colour = if m.colour == Some(c) { None } else { Some(c) }, c, ' ')).dot(c).on(m.colour == Some(c))) }
-            for g in ["\u{E734}", "\u{E8D6}", "\u{E91B}", "\u{E714}", "\u{E8A5}", "\u{E943}", "\u{E821}", "\u{E7FC}", "\u{E8EC}", "\u{E715}", "\u{E8C7}", "\u{EB52}"] { let c = g.chars().next().unwrap(); v.push(Line::new(g, "This sign", set(&d, |m, _, g| m.glyph = if m.glyph == Some(g) { None } else { Some(g) }, 0, c)).on(m.glyph == Some(c))) }
-            if m.colour.is_some() || m.glyph.is_some() { v.push(Line::new("\u{E711}", "Like any other folder", set(&d, |m, _, _| { m.colour = None; m.glyph = None }, 0, ' '))) }
-            v
-        })
-    }
-    pub fn piles_menu(&mut self) {
-        self.list("piles", "Stashes", "Find one, or write a new name", None, |a, t| {
-            let all: Vec<(usize, String, usize)> = { let p = a.piles.borrow(); p.all.iter().enumerate().map(|(i, x)| (i, x.0.clone(), if i == p.now { a.stash.borrow().len() } else { x.1.len() })).collect() };
-            let now = a.piles.borrow().now;
-            let mut v: Vec<Line> = all.iter().map(|(i, n, c)| { let i = *i; let mut l = Line::new("\u{E7B8}", if n.is_empty() { tr("Stash").into_owned() } else { n.clone() }, move |a| { a.pile(i); After::None }).own().note(c.to_string()); l.on = (i == now).then_some(true); l }).collect();
-            let n = t.trim().to_string();
-            v.push(Line::new("\u{E710}", if n.is_empty() { "New stash".to_string() } else { format!("New stash {n}") }, move |a| { if n.is_empty() { a.ask("A name for the new stash", "", Some(""), "Make it", |a, t| { a.new_pile(t); After::None }) } else { a.new_pile(&n) } After::None }).note(t));
-            if t.is_empty() {
-                v.push(Line::new("\u{E70F}", "Rename this stash", |a| { let old = { let p = a.piles.borrow(); p.all[p.now].0.clone() }; a.ask("Another name for this stash", "", Some(&old), "Rename", |a, t| { { let mut p = a.piles.borrow_mut(); let n = p.now; p.all[n].0 = t.into(); } After::None }); After::None }));
-                if all.len() > 1 { v.push(Line::new("\u{E74D}", "Remove this stash", |a| { a.drop_pile(); After::None }).note("The files stay where they are")) }
-            }
-            v
-        })
-    }
     pub fn groups_menu(&mut self) {
         self.list("groups", "Gather under", "", None, |a, _| [(By::Nothing, "Nothing"), (By::Date, "The date"), (By::Kind, "The kind"), (By::Size, "The size")].into_iter().map(|(b, n)| { let mut l = Line::new("", n, move |a| { let t = a.tag(); a.prefs.keep(&t, |k| k.by = Some(b)); a.shut_groups.clear(); a.arrange(); a.reveal = true; After::None }); l.on = Some(a.by() == b); l }).collect())
     }
@@ -387,17 +331,10 @@ impl App {
     pub fn pin_menu(&mut self, p: PathBuf) {
         let from = Some((self.mouse.0, self.mouse.1));
         self.list("pin", &file_name(&p), "", from, move |a, _| {
-            let (p1, p2, p3, p4) = (p.clone(), p.clone(), p.clone(), p.clone());
+            let (p1, p2, p4) = (p.clone(), p.clone(), p.clone());
             let named = a.prefs.called(&p).is_some();
             let mut v = vec![Line::new("\u{E70F}", "Another name here", move |a| { let old = a.prefs.called(&p1).cloned().unwrap_or_else(|| file_name(&p1)); let p = p1.clone(); a.ask("What to call it here", "Only in the side bar. The folder keeps its name. Leave it empty for the real one.", Some(&old), "Keep", move |a, t| { if t.is_empty() || t == file_name(&p) { a.prefs.label.remove(&p); } else { a.prefs.label.insert(p.clone(), t.into()); } a.prefs.save(); After::None }); After::None })];
             if named { v.push(Line::new("\u{E777}", "Its real name", move |a| { a.prefs.label.remove(&p2); a.prefs.save(); After::None })) }
-            let mut g: Vec<String> = a.prefs.pins.iter().filter_map(|p| a.prefs.group.get(p)).cloned().collect();
-            g.sort();
-            g.dedup();
-            let now = a.prefs.group.get(&p).cloned().unwrap_or_default();
-            for g in g { if g != now { let (p, g2) = (p.clone(), g.clone()); v.push(Line::new("\u{E8F1}", format!("Under {g}"), move |a| { a.prefs.group.insert(p.clone(), g2.clone()); a.prefs.save(); After::None })) } }
-            v.push(Line::new("\u{E710}", "Under a new heading", move |a| { let p = p3.clone(); a.ask("A name for the heading", "Drag other pinned folders under it, too.", Some(""), "Make it", move |a, t| { if !t.is_empty() { a.prefs.group.insert(p.clone(), t.into()); a.prefs.save() } After::None }); After::None }));
-            if !now.is_empty() { let p = p.clone(); v.push(Line::new("\u{E8F1}", "Under Pinned", move |a| { a.prefs.group.remove(&p); a.prefs.save(); After::None })) }
             v.push(Line::new("\u{E77A}", "Unpin", move |a| { a.pin(p4.clone()); After::None }));
             let p = p.clone();
             v.push(Line::new("\u{E712}", "More", move |_| After::Menu(vec![p.clone()], None)));
@@ -452,11 +389,6 @@ impl App {
         let v: Vec<(PathBuf, PathBuf)> = p.into_iter().map(|p| (p.0, p.1)).collect();
         self.plan(title, &format!("{} files move. It can be undone in one go.", v.len()), rows, "Move them", move |a| { a.work.push(Job::Op(Op::Sort(v.clone()))); After::None })
     }
-    /// Runs the rules once by hand, and shows what they would do.
-    pub fn try_rules(&mut self) {
-        let r = self.prefs.moves.clone();
-        self.work.later(move |_| { let mut d: Vec<PathBuf> = r.iter().filter(|r| r.on).map(|r| r.folder.clone()).collect(); d.sort(); d.dedup(); let v: Vec<Item> = d.iter().flat_map(|d| dir::list(d).unwrap_or_default()).filter(|i| !i.dir && !i.hidden).collect(); rules::plan(&r, &v) }, |a, p| if p.is_empty() { a.say("No file there now fits a rule", false) } else { a.show_plan("What the rules would do now", p) });
-    }
     pub fn empty_bin(&mut self) {
         self.work.later(|_| crate::bin::size(), |a, (bytes, n)| {
             if n == 0 { return a.say("The Recycle Bin is empty", false); }
@@ -495,41 +427,6 @@ impl App {
             (out, bad)
         }, |a, (v, bad)| { if let Some(e) = bad { a.say(&e, false) } if !v.is_empty() { a.swap = Some(a.chosen()); a.work.push(Job::Op(Op::Made(v))) } });
     }
-    pub fn compare(&mut self) {
-        let v: Vec<Item> = self.picked().into_iter().filter(|i| !i.dir).collect();
-        if v.len() != 2 { return self.say("Select two files to compare them", false); }
-        let files = [v[0].path.clone(), v[1].path.clone()];
-        if v.iter().all(|i| i.kind == Kind::Picture) {
-            self.near = (1.0, 0.5, 0.5);
-            self.panel = Some(Panel::Sheet(Sheet::Compare { files: files.clone(), pics: [None, None], facts: Default::default() }));
-            for (n, i) in v.iter().enumerate() {
-                let (p, q, size) = (i.path.clone(), i.path.clone(), i.size);
-                self.work.later(move |_| (shell::picture(&p, 4200, true), pics::facts(&p)), move |a, (px, f)| {
-                    let b = px.and_then(|p| a.g.as_ref()?.bitmap(&p).ok());
-                    if let Some(Panel::Sheet(Sheet::Compare { files, pics, facts })) = &mut a.panel { if files[n] == q { pics[n] = b; facts[n] = f.map(|f| format!("{} \u{d7} {}, ", f.w, f.h)).unwrap_or_default() + &size_words(size); } }
-                });
-            }
-            return;
-        }
-        self.work.later(move |_| {
-            let read = |p: &Path| -> Result<Vec<String>, String> {
-                if dir::online(p) { return Err(format!("{} is not on this PC", file_name(p))); }
-                // Looked at before it is read: how large it is, and that no link in the way leads to another computer.
-                let Some(t) = tide_core::tree::whole(p, 8 << 20) else { return Err(format!("{} is not a text file, or it is too large", file_name(p))) };
-                Ok(t.trim_start_matches('\u{feff}').lines().map(|l| l.replace('\t', "    ")).collect())
-            };
-            let (a, b) = (read(&files[0])?, read(&files[1])?);
-            let rows = diff::diff(&a, &b);
-            Ok::<_, String>((files, [a, b], rows))
-        }, |a, r| match r { Ok((files, text, rows)) => { let top = changes(&rows).first().map_or(0.0, |&n| (n as f32 - 4.0).max(0.0)); if changes(&rows).is_empty() { a.say("Both say the same", false) } a.panel = Some(Panel::Sheet(Sheet::Diff { files, text, rows, top, at: 0 })) } Err(e) => a.say(&e, false) });
-    }
-    pub fn slides(&mut self) -> After {
-        let items: Vec<Item> = if self.sel.len() > 1 { self.picked() } else { self.rows().to_vec() }.into_iter().filter(|i| i.kind == Kind::Picture).collect();
-        if items.is_empty() { self.say("There are no pictures in this list", false); return After::None; }
-        let at = self.cur.and_then(|c| self.rows().get(c)).and_then(|c| items.iter().position(|i| i.path == c.path)).unwrap_or(0);
-        self.panel = Some(Panel::Sheet(Sheet::Slides { items, at, since: Instant::now(), run: true, pics: HashMap::new(), moved: Instant::now() }));
-        After::Full(true)
-    }
     pub fn tour(&mut self) { self.setting = None; self.panel = Some(Panel::Sheet(Sheet::Tour(0))) }
     /// The search that is on screen, as a collection that is asked again each time.
     pub fn keep_search(&mut self) {
@@ -562,8 +459,6 @@ impl App {
     }
     pub fn next_undo(&mut self) { if let Some(d) = self.queue.pop() { if let Done::Coll(..) = d { self.uncoll(d); self.next_undo() } else { self.work.push(Job::Op(Op::Undo(d))) } } }
 }
-/// Where each stretch of changed lines begins.
-fn changes(rows: &[diff::Row]) -> Vec<usize> { (0..rows.len()).filter(|&i| !rows[i].same && (i == 0 || rows[i - 1].same)).collect() }
 
 fn shade(v: &mut V, w: f32, h: f32, k: f32) { v.g.fill(rect(0.0, 0.0, w, h), 0.0, Col(0, k)); v.on(rect(0.0, 0.0, w, h), Act::Panel(On::Shade)); }
 fn sheet(v: &mut V, a: &App, r: Rect) {
@@ -707,91 +602,6 @@ fn sheets(a: &mut App, v: &mut V, s: &mut Sheet, w: f32, h: f32) {
             v.button(b, if *place { "\u{E73A}" } else { "\u{E739}" }, &tr("Keep where the picture was taken"), Act::Panel(On::Pick(2, 0)), false, true);
             v.put("Always as new files beside the old ones. Smaller ones are never made larger.", Font::Small, rect(r.x + 22.0, r.y + 242.0, r.w - 44.0, 24.0), Side::Left, v.d);
             foot(v, r, "Make them", *size > 0 || *kind > 0);
-        }
-        Sheet::Compare { files, pics, facts } => {
-            let r = rect(8.0, 8.0, w - 16.0, h - 16.0);
-            shade(v, w, h, 0.35);
-            sheet(v, a, r);
-            let half = (r.w - 28.0 - 12.0) / 2.0;
-            for n in 0..2 {
-                let c = rect(r.x + 14.0 + n as f32 * (half + 12.0), r.y + 56.0, half, r.h - 70.0);
-                g.text(&file_name(&files[n]), Font::Strong, rect(c.x + 2.0, r.y + 10.0, half - if n == 1 { 60.0 } else { 0.0 }, 24.0), Side::Left, v.t);
-                g.text(&facts[n], Font::Small, rect(c.x + 2.0, r.y + 32.0, half - 60.0, 20.0), Side::Left, v.d);
-                g.fill(c, 10.0, v.well);
-                if n == 0 { a.look_at = c; }
-                let k = a.near;
-                g.clip(c, || if let Some(b) = &pics[n] { let (iw, ih) = (c.w * k.0, c.h * k.0); g.picture(b, rect(c.x + c.w / 2.0 - iw * k.1, c.y + c.h / 2.0 - ih * k.2, iw, ih), 0.0, true, false, 1.0); });
-                v.on(c, if k.0 > 1.0 { Act::Pan } else { Act::Panel(On::Body) });
-            }
-            v.small(rect(r.right() - 46.0, r.y + 10.0, 34.0, 34.0), "\u{E8BB}", "Close", Act::Panel(On::No), true);
-        }
-        Sheet::Diff { files, text, rows, top, at } => {
-            let r = rect(8.0, 8.0, w - 16.0, h - 16.0);
-            shade(v, w, h, 0.35);
-            sheet(v, a, r);
-            let k = a.prefs.print / 100.0;
-            let lh = 20.0 * k;
-            let half = (r.w - 28.0 - 10.0) / 2.0;
-            let body = rect(r.x + 14.0, r.y + 58.0, r.w - 28.0, r.h - 72.0);
-            let v2 = changes(rows);
-            v.small(rect(r.right() - 46.0, r.y + 10.0, 34.0, 34.0), "\u{E8BB}", "Close", Act::Panel(On::No), true);
-            v.small(rect(r.right() - 86.0, r.y + 10.0, 34.0, 34.0), "\u{E70D}", "The next change", Act::Panel(On::Step(1)), !v2.is_empty());
-            v.small(rect(r.right() - 122.0, r.y + 10.0, 34.0, 34.0), "\u{E70E}", "The change before", Act::Panel(On::Step(-1)), !v2.is_empty());
-            let say = if v2.is_empty() { tr("Both say the same").into_owned() } else { tr(&format!("Change {} of {}", *at + 1, v2.len())).into_owned() };
-            let sw = g.text(&say, Font::Small, rect(r.right() - 330.0, r.y + 10.0, 200.0, 34.0), Side::Right, v.d);
-            for n in 0..2 { let x = body.x + n as f32 * (half + 10.0); g.text(&file_name(&files[n]), Font::Strong, rect(x + 2.0, r.y + 8.0, half - if n == 1 { 140.0 + sw } else { 10.0 }, 24.0), Side::Left, v.t); g.text(&files[n].parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), Font::Small, rect(x + 2.0, r.y + 30.0, half - if n == 1 { 140.0 + sw } else { 10.0 }, 20.0), Side::Left, v.d); g.fill(rect(x, body.y, half, body.h), 10.0, v.well); }
-            let (red, green) = if a.theme.light { (Col(0xc0392b, 0.16), Col(0x2e8b57, 0.18)) } else { (Col(0xe06c60, 0.2), Col(0x8cbf5f, 0.18)) };
-            let mono = g.width("0", Font::Mono) * k;
-            let nums = (text[0].len().max(text[1].len()).to_string().len() as f32 + 2.0) * mono;
-            g.clip(body, || for (i, row) in rows.iter().enumerate().skip(*top as usize) {
-                let y = body.y + 6.0 + (i as f32 - top.floor()) * lh;
-                if y > body.bottom() { break; }
-                let both = match (row.left, row.right) { (Some(a), Some(b)) if !row.same => Some(diff::words(&text[0][a], &text[1][b])), _ => None };
-                for (n, at) in [row.left, row.right].into_iter().enumerate() {
-                    let c = rect(body.x + n as f32 * (half + 10.0), y, half, lh);
-                    let hue = if n == 0 { red } else { green };
-                    let Some(at) = at else { if !row.same { g.fill(c, 0.0, v.t.a(0.04)); } continue };
-                    if !row.same { g.fill(c, 0.0, hue); }
-                    let t = &text[n][at];
-                    g.clip(c, || {
-                        if let Some(b) = &both { for q in if n == 0 { &b.0 } else { &b.1 } { let (x0, x1) = (t[..q.start].chars().count() as f32 * mono, t[..q.end].chars().count() as f32 * mono); g.fill(rect(c.x + nums + x0, y, x1 - x0, lh), 3.0, hue.a(1.8)); } }
-                        g.scaled(&(at + 1).to_string(), Font::Mono, rect(c.x + 6.0, y, nums, lh), k, v.d.a(0.6));
-                        g.scaled(t, Font::Mono, rect(c.x + nums, y, 20_000.0, lh), k, v.t.a(0.9));
-                    });
-                }
-            });
-        }
-        Sheet::Slides { items, at, since, run, pics, moved } => {
-            v.on(rect(0.0, 0.0, w, h), Act::Panel(On::Step(1)));
-            g.fill(rect(0.0, 0.0, w, h), 0.0, Col(0, 1.0));
-            let n = items.len();
-            for k in [*at, (*at + 1) % n] { if !pics.contains_key(&k) { pics.insert(k, None); let p = items[k].path.clone(); let q = p.clone(); a.work.later(move |_| shell::picture(&p, 4200, true), move |a, px| { let b = px.and_then(|p| a.g.as_ref()?.bitmap(&p).ok()); if let Some(Panel::Sheet(Sheet::Slides { items, pics, at, .. })) = &mut a.panel { if items.get(k).is_some_and(|i| i.path == q) { let now = *at; if pics.len() > 6 { let n = items.len(); pics.retain(|i, _| (*i + n - now) % n < 3 || *i == k); } pics.insert(k, b); } } }); } }
-            if let Some(Some(b)) = pics.get(at) { let k = if a.prefs.feel == "none" { 1.0 } else { (moved.elapsed().as_secs_f32() / 0.35).min(1.0) }; g.picture(b, rect(0.0, 0.0, w, h), 0.0, true, false, k); if k < 1.0 { a.soon(10) } }
-            let secs = a.prefs.secs;
-            if *run { if since.elapsed().as_secs_f32() >= secs && n > 1 { *at = (*at + 1) % n; (*since, *moved) = (Instant::now(), Instant::now()); } a.soon(200); }
-            // The buttons come when the mouse moves, and go again.
-            if a.idle.elapsed().as_secs_f32() < 2.5 {
-                a.soon(300);
-                let b = rect(w / 2.0 - 250.0, h - 78.0, 500.0, 54.0);
-                g.fill(b, 16.0, Col(0x0a0c0d, 0.85));
-                v.on(b, Act::Panel(On::Body));
-                let on = Col(0xf0eee8, 1.0);
-                let mut x = b.x + 10.0;
-                for (gl, t, act) in [("\u{E76B}", "The one before", On::Step(-1)), (if *run { "\u{E769}" } else { "\u{E768}" }, if *run { "Pause" } else { "Go on" }, On::Go), ("\u{E76C}", "The next one", On::Step(1))] { let c = rect(x, b.y + 9.0, 38.0, 36.0); if v.over(c) { g.fill(c, 10.0, Col(0xffffff, 0.16)); } g.text(gl, Font::Glyph, c, Side::Mid, on); v.on(c, Act::Panel(act)); v.tip(c, t, ""); x += 42.0; }
-                g.text(&format!("{} / {n}", *at + 1), Font::Small, rect(x + 6.0, b.y, 80.0, b.h), Side::Left, on);
-                let c = rect(b.right() - 46.0, b.y + 9.0, 36.0, 36.0);
-                if v.over(c) { g.fill(c, 10.0, Col(0xffffff, 0.16)); }
-                g.text("\u{E711}", Font::Glyph, c, Side::Mid, on);
-                v.on(c, Act::Panel(On::No));
-                v.tip(c, "Close", "Esc");
-                let s = tr(&format!("{secs:.0} s each")).into_owned();
-                g.text(&s, Font::Small, rect(c.x - 80.0, b.y, 70.0, b.h), Side::Right, on);
-                let bar = rect(c.x - 180.0, b.y + 12.0, 92.0, 30.0);
-                let k = (secs - 1.0) / 29.0;
-                g.fill(rect(bar.x, bar.y + 13.0, bar.w, 4.0), 2.0, Col(0xffffff, 0.28));
-                g.fill(rect(bar.x + bar.w * k - 6.0, bar.y + 9.0, 12.0, 12.0), 6.0, on);
-                v.on(bar.pad(-6.0, 0.0), Act::Slide("secs", 1.0, 30.0, bar.x, bar.w));
-            }
         }
         Sheet::Tour(n) => {
             shade(v, w, h, 0.3);

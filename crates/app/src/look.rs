@@ -1,6 +1,5 @@
 //! The inside of a file, beside the list: what is read for it, how it is shown, and what can be done there.
 use crate::app::*;
-use crate::faces::Face;
 use crate::gfx::*;
 use crate::lang::tr;
 use crate::pdf::Pdf;
@@ -22,7 +21,6 @@ use tide_core::pack::{self, Entry, Pack};
 use tide_core::pics::{self, Facts};
 use tide_core::table::{self, Table};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::DirectWrite::IDWriteTextLayout;
 
 /// The words of a file, as a worker read them.
 #[derive(Default)]
@@ -30,9 +28,9 @@ pub struct Page { pub lines: Vec<String>, /// For each line, how many bytes are 
     pub inks: Vec<Vec<(usize, code::Ink)>>, /// Only for notes.
     pub blocks: Vec<Block>, /// Only for tables.
     pub table: Option<Table> }
-pub enum Look { Picture(Pixels, Option<Facts>), Moving(Vec<(Pixels, u32)>, Option<Facts>), Text(Page), Folder(Vec<Item>, usize), Pack(Vec<Entry>), Pdf(Arc<Pdf>), Fonts(Vec<Face>), Media(Option<Pixels>), /// It could not be read, and why.
+pub enum Look { Picture(Pixels, Option<Facts>), Moving(Vec<(Pixels, u32)>, Option<Facts>), Text(Page), Folder(Vec<Item>, usize), Pack(Vec<Entry>), Pdf(Arc<Pdf>), Media(Option<Pixels>), /// It could not be read, and why.
     Sorry(String, Option<Pixels>), Nothing }
-pub enum Seen { Wait, Picture(ID2D1Bitmap1), Moving(Vec<(ID2D1Bitmap1, u32)>, Instant), Text(Page), Folder(Vec<Item>, usize), Pack(Vec<Entry>), Pdf(Arc<Pdf>), Fonts(Vec<Face>), Media(Option<ID2D1Bitmap1>, Option<Player>), Sorry(String, Option<ID2D1Bitmap1>), Nothing }
+pub enum Seen { Wait, Picture(ID2D1Bitmap1), Moving(Vec<(ID2D1Bitmap1, u32)>, Instant), Text(Page), Folder(Vec<Item>, usize), Pack(Vec<Entry>), Pdf(Arc<Pdf>), Media(Option<ID2D1Bitmap1>, Option<Player>), Sorry(String, Option<ID2D1Bitmap1>), Nothing }
 
 const LINES: usize = 20_000;
 static NEVER: AtomicBool = AtomicBool::new(false);
@@ -57,7 +55,6 @@ pub fn fetch(p: &Path, k: Kind, px: i32) -> Look {
     match e.as_str() {
         "xlsx" | "xlsm" | "ods" => return match tide_core::sheet::read(p, 0) { Ok(g) => Look::Text(Page { table: Some(Table { rows: g.rows, cut: g.cut, sheet: g.sheet, sheets: g.sheets }), ..Default::default() }), Err(t) => sorry(t) },
         "pdf" => return match Pdf::open(p) { Ok(d) => Look::Pdf(Arc::new(d)), Err(t) => sorry(t) },
-        "ttf" | "otf" | "ttc" | "woff" | "woff2" => return match crate::faces::sample(p) { Ok(v) if !v.is_empty() => Look::Fonts(v), Ok(_) => Look::Nothing, Err(t) => sorry(t) },
         n if pack::opens(&format!("x.{n}")) => return match Pack::open(p) { Ok(z) => Look::Pack(z.entries().to_vec()), Err(t) => sorry(t) },
         _ => {}
     }
@@ -108,7 +105,6 @@ pub struct Read {
     /// The folder inside an archive, and what is chosen there.
     pub inner: String, pub picked: BTreeSet<usize>,
     pub page: u32, pages: HashMap<u32, (u32, ID2D1Bitmap1)>, asks: Option<(u32, u32)>, turn: f32,
-    fonts: (u32, Vec<(IDWriteTextLayout, f32, bool)>),
     /// A place in the film the slider was put on, until the film is there.
     pub facts: Option<Facts>,
 }
@@ -309,7 +305,6 @@ impl App {
             Look::Folder(v, n) => Seen::Folder(v, n),
             Look::Pack(v) => Seen::Pack(v),
             Look::Pdf(d) => Seen::Pdf(d),
-            Look::Fonts(v) => Seen::Fonts(v),
             // A film that plays goes on when only its picture is fetched again.
             Look::Media(x) => { let was = match self.look.take() { Some((_, Seen::Media(_, p))) => p, _ => None }; Seen::Media(x.and_then(pic), was) }
             Look::Sorry(t, x) => Seen::Sorry(t, x.and_then(pic)),
@@ -374,7 +369,7 @@ impl App {
                 Seen::Moving(v, _) => format!("moving {}{f}", v.len()),
                 Seen::Text(p) => format!("text {} lines, {} coloured, {} blocks, table {:?}, found {} at {}, chosen {:?}", p.lines.len(), p.inks.iter().filter(|i| !i.is_empty()).count(), p.blocks.len(), p.table.as_ref().map(|t| (t.rows.len(), t.sheet.clone(), t.sheets.clone())), self.read.found.len(), self.read.at, self.read.chosen()),
                 Seen::Folder(v, n) => format!("folder {} of {n}", v.len()), Seen::Pack(v) => format!("pack {:?}", v.iter().map(|e| e.name.clone()).collect::<Vec<_>>()),
-                Seen::Pdf(d) => format!("pdf page {} of {}", self.read.page + 1, d.pages()), Seen::Fonts(v) => format!("fonts {:?}", v.iter().map(|f| f.family.clone()).collect::<Vec<_>>()),
+                Seen::Pdf(d) => format!("pdf page {} of {}", self.read.page + 1, d.pages()),
                 Seen::Media(_, p) => format!("media {:?}", p.as_ref().map(|p| { let s = p.state(); (s.ready, s.playing, (s.at * 10.0) as i64, (s.long * 10.0) as i64) })),
             },
         }
@@ -428,7 +423,7 @@ impl App {
                 true
             }
             (Some((_, Seen::Text(_))), 0x41) if ctrl && self.peeking => { self.read.all(); true }
-            (Some((_, Seen::Text(_) | Seen::Fonts(_))), 0x26 | 0x28 | 0x21 | 0x22 | 0x24 | 0x23) if self.peeking && !ctrl => { let d = match k { 0x26 => -57.0, 0x28 => 57.0, 0x21 => -high * 0.9, 0x22 => high * 0.9, 0x24 => -1e9, _ => 1e9 }; self.read.y.to = (self.read.y.to + d).clamp(0.0, self.read.room); true }
+            (Some((_, Seen::Text(_))), 0x26 | 0x28 | 0x21 | 0x22 | 0x24 | 0x23) if self.peeking && !ctrl => { let d = match k { 0x26 => -57.0, 0x28 => 57.0, 0x21 => -high * 0.9, 0x22 => high * 0.9, 0x24 => -1e9, _ => 1e9 }; self.read.y.to = (self.read.y.to + d).clamp(0.0, self.read.room); true }
             (Some((_, Seen::Pdf(_))), 0x25 | 0x27 | 0x21 | 0x22 | 0x24 | 0x23) if !ctrl => { self.leaf(match k { 0x25 | 0x21 => -1, 0x27 | 0x22 => 1, 0x24 => -1_000_000, _ => 1_000_000 }); true }
             (Some((_, Seen::Media(_, Some(p)))), 0x25 | 0x27) if !ctrl => { let s = p.state(); p.seek((s.at + if k == 0x25 { -5.0 } else { 5.0 }).clamp(0.0, s.long.max(0.0))); true }
             _ => false,
@@ -448,7 +443,7 @@ impl App {
         match &self.look {
             Some((_, Seen::Text(_))) if ctrl => { let v = self.prefs.print * 1.1f32.powf(d); self.set("print", &v.to_string(), true) }
             Some((_, Seen::Text(p))) if shift && p.table.is_some() => self.read.x = (self.read.x - d * 90.0).clamp(0.0, (self.read.wide - self.look_at.w).max(0.0)),
-            Some((_, Seen::Text(_) | Seen::Fonts(_) | Seen::Pack(_))) => self.read.y.to = (self.read.y.to - d * 66.0).clamp(0.0, self.read.room),
+            Some((_, Seen::Text(_) | Seen::Pack(_))) => self.read.y.to = (self.read.y.to - d * 66.0).clamp(0.0, self.read.room),
             Some((_, Seen::Picture(_) | Seen::Moving(..))) => zoom(self),
             Some((_, Seen::Pdf(_))) if ctrl => zoom(self),
             Some((_, Seen::Pdf(_))) => {
@@ -526,7 +521,6 @@ pub fn draw(a: &mut App, v: &mut V, area: Rect, it: &Item) {
         }
         Seen::Pack(e) => packed(a, v, e, area),
         Seen::Pdf(d) => book(a, v, d, area),
-        Seen::Fonts(f) => fonts(a, v, f, area),
         Seen::Media(b, p) => film(a, v, b.as_ref(), p.as_ref(), area, it),
         Seen::Sorry(t, b) => { if let Some(b) = b { g.picture(b, rect(area.x, area.y, area.w, area.h - 40.0), 10.0, false, false, 1.0); } v.put(t, Font::Small, rect(area.x, area.bottom() - 36.0, area.w, 30.0), Side::Mid, v.d); }
         Seen::Nothing => if let Some(b) = a.icon(it, 256, false) { g.picture(&b, rect(area.x, area.y + area.h * 0.2, area.w, (area.h * 0.5).min(150.0)), 0.0, true, false, 1.0); },
@@ -742,29 +736,6 @@ fn book(a: &mut App, v: &mut V, d: &Arc<Pdf>, area: Rect) {
         g.text(&t, Font::Small, rect(b.x + 40.0, b.y, tw, b.h), Side::Mid, ON_DARK);
         dark(v, rect(b.right() - 38.0, b.y + 3.0, 34.0, 32.0), "\u{E76C}", "The next page", Act::Cmd("page-next"), page + 1 < n);
     }
-}
-fn fonts(a: &mut App, v: &mut V, f: &[Face], area: Rect) {
-    let g = v.g;
-    g.fill(area, 12.0, v.well);
-    if a.read.fonts.0 != area.w as u32 || a.read.fonts.1.is_empty() {
-        let mut out = vec![];
-        let mut y = 0.0;
-        for f in f.iter().take(24) {
-            let mut put = |t: String, size: f32, small: bool| if let Ok(l) = f.layout(&t, size, area.w - 36.0) { let mut m = Default::default(); if unsafe { l.GetMetrics(&mut m) }.is_ok() { out.push((l, y, small)); y += m.height + 12.0; } };
-            let line = f.line();
-            put(format!("{} {}", f.family, f.style), 34.0, false);
-            for s in [14.0, 20.0, 30.0, 46.0] { put(line.clone(), s, false) }
-            if !f.symbols { put("ABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789  .,:;!?&@#%()".into(), 22.0, false) }
-            y += 22.0;
-        }
-        a.read.fonts = (area.w as u32, out);
-        a.read.tall = y;
-    }
-    a.read.room = (a.read.tall + 24.0 - area.h).max(0.0);
-    a.read.y.to = a.read.y.to.clamp(0.0, a.read.room);
-    let s = a.read.y.x.clamp(0.0, a.read.room);
-    v.on(area, Act::Peek(Peek::Side));
-    for (l, y, _) in &a.read.fonts.1 { let y = area.y + 14.0 + y - s; if y < area.bottom() && y > area.y - 900.0 { g.layout_at(l, area.x + 18.0, y, v.t); } }
 }
 fn film(a: &mut App, v: &mut V, thumb: Option<&ID2D1Bitmap1>, p: Option<&Player>, area: Rect, it: &Item) {
     let g = v.g;

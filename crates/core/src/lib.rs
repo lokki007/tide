@@ -2,7 +2,6 @@
 pub mod ask;
 pub mod clear;
 pub mod code;
-pub mod diff;
 pub mod dir;
 pub mod git;
 pub mod grep;

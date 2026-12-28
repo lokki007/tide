@@ -145,7 +145,6 @@ impl App {
         if let Some(m) = self.mark(&it.path) {
             if m.star { v.push(tr("Starred").into_owned()) }
             v.extend(m.tags.iter().cloned());
-            if !m.note.is_empty() { v.push(m.note.clone()) }
         }
         v.join(", ")
     }
