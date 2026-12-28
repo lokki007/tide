@@ -188,6 +188,11 @@ fn marks_go_along() {
     m.moved(&[(p(r"new\f"), Some(bin("4"))), (bin("3"), Some(p(r"new\f")))], 100);
     assert_eq!(said(&m, r"new\f\one"), "other");
     m.moved(&[(p(r"new\f"), Some(bin("3"))), (bin("4"), Some(p(r"new\f")))], 100);
+    // Replaced: the old one's marks are out of the way for good, and only those of the new one count, if it has any.
+    note(&mut m, &p("fresh"), "fresh"); note(&mut m, &p("over"), "over"); note(&mut m, &p("over2"), "over2");
+    m.moved(&[(p("over"), Some(PathBuf::from(r"C:\$Recycle.Bin\gone-1"))), (p("over2"), Some(PathBuf::from(r"C:\$Recycle.Bin\gone-2"))), (p("fresh"), Some(p("over"))), (p("plain"), Some(p("over2")))], 100);
+    assert_eq!((said(&m, "over"), said(&m, "over2")), ("fresh".into(), String::new()));
+    m.moved(&[(p("over"), Some(PathBuf::from(r"C:\$Recycle.Bin\gone-3")))], 100);
     // Another file with the name of a deleted one starts with nothing.
     m.moved(&[(p("d2"), None)], 100);
     m.star(&p("d2"), true);

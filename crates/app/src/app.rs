@@ -1002,7 +1002,10 @@ impl App {
                 let can = d.is_some();
                 // Something new was done, so what was undone before can't be done again on top of it.
                 if can && !back { self.redo.borrow_mut().clear(); }
-                if let Some(d) = &d { self.rejoin(&d.went()); }
+                if let Some(d) = &d {
+                    self.rejoin(&d.went());
+                    if !d.over().is_empty() { for x in self.undo.borrow_mut().iter_mut().map(|x| &mut x.1).chain(self.redo.borrow_mut().iter_mut()) { x.retire(d.over()) } }
+                }
                 if self.swap.take().is_some_and(|v| d.is_some() && v == self.chosen()) { self.sel.clear(); self.cur = None; }
                 match d.as_ref().map(Done::bare) {
                     Some(Done::Binned(v)) => { self.beat(Beat::Bin); let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { Rc::make_mut(h).retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
@@ -1348,7 +1351,7 @@ impl App {
         no.is_none()
     }
     /// Something Windows did without telling: undo must not reach past it.
-    pub fn outside(&mut self) { if !self.undo.borrow().is_empty() { self.can_undo(Done::Fixed("Windows did the last thing itself, so it can't be undone here. Press again for the one before".into(), vec![])); } }
+    pub fn outside(&mut self) { if !self.undo.borrow().is_empty() { self.can_undo(Done::Fixed("Windows did the last thing itself, so it can't be undone here. Press again for the one before".into(), vec![], vec![])); } }
     pub fn act(&mut self, a: Act, ctrl: bool, shift: bool) -> After {
         let one = self.cur.and_then(|c| self.rows().get(c)).cloned();
         match a {

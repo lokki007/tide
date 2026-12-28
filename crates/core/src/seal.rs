@@ -3,7 +3,7 @@ use crate::dir;
 use crate::marks::{look, number, Id};
 use std::os::windows::fs::MetadataExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
@@ -45,8 +45,8 @@ impl State {
     }
     fn settled(self) -> State { State { touched: NAMED.lock().unwrap_or_else(|e| e.into_inner()).get(&(self.size, self.written, self.touched)).copied().unwrap_or(self.touched), ..self } }
 }
-/// `None` when it can't be read, or not until then. A thousand folders take a few milliseconds. `see` hears of every file.
-fn print(p: &Path, until: Instant, mut see: impl FnMut(&Path, std::ffi::OsString, State)) -> Option<Print> {
+/// `None` when it can't be read, or not until then. A thousand folders take a few milliseconds. `see` hears of all of it, and of what each file is like.
+fn print(p: &Path, until: Instant, mut see: impl FnMut(&Path, &std::ffi::OsStr, Option<State>)) -> Option<Print> {
     use std::hash::{Hash, Hasher};
     let of = |x: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| { let mut h = std::collections::hash_map::DefaultHasher::new(); x(&mut h); h.finish() };
     let mut sum = (0u64, 0u64);
@@ -57,7 +57,8 @@ fn print(p: &Path, until: Instant, mut see: impl FnMut(&Path, std::ffi::OsString
             let folder = attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0;
             let n = of(&|h| (over, name, folder).hash(h));
             let name = <std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(name);
-            if folder { todo.push((d.join(name), n)); } else { see(&d, name, s); }
+            see(&d, &name, (!folder).then_some(s));
+            if folder { todo.push((d.join(name), n)); }
             // In no particular order, so they are added up. The days of a folder only say that its own name was changed.
             let s = if folder { State { size: 0, written: 0, touched: 0 } } else { s.settled() };
             sum = (sum.0.wrapping_add(of(&|h| (n, s.size, s.written).hash(h))), sum.1.wrapping_add(of(&|h| (n, s).hash(h))));
@@ -68,7 +69,7 @@ fn print(p: &Path, until: Instant, mut see: impl FnMut(&Path, std::ffi::OsString
 impl Seal {
     /// A worker's job. `None` when it is not there. How much time there is for looking into a folder, `until` says.
     pub fn of(p: &Path, until: Instant) -> Option<Seal> { Seal::with(p, until, |_, _, _| ()) }
-    fn with(p: &Path, until: Instant, see: impl FnMut(&Path, std::ffi::OsString, State)) -> Option<Seal> {
+    fn with(p: &Path, until: Instant, see: impl FnMut(&Path, &std::ffi::OsStr, Option<State>)) -> Option<Seal> {
         let f = look(p)?;
         let m = f.metadata().ok()?;
         Some(Seal { id: number(&f), made: m.creation_time(), state: State::of(&f)?, inside: if m.is_dir() && !m.file_type().is_symlink() { print(p, until, see) } else { None } })
@@ -99,42 +100,54 @@ impl Seal {
         };
         if was == now { Since::Nothing } else if was.0 != now.0 { Since::Something } else { Since::Perhaps }
     }
+    /// Something else was put in its place: whatever is there is not that one, though Windows may give it the same number and day.
+    pub fn retire(&mut self) { (self.id, self.made) = (None, 0); }
     fn dated(&self, f: &std::fs::File) -> bool { f.metadata().is_ok_and(|m| m.creation_time() == self.made) }
     /// Still that one, with nothing written in it since.
     pub fn untouched(&self, p: &Path) -> bool { look(p).and_then(|f| State::of(&f)).is_some_and(|s| (s.size, s.written) == (self.state.size, self.state.written)) && self.same(p) }
 }
-pub const LOOK: Duration = Duration::from_secs(2);
-/// What each thing was the moment it arrived. Copying a lot takes long, and a question of Windows can stand there for an
-/// hour: somebody works on with what is there already. A copied folder arrives empty, and then what is in it.
-pub struct Arrivals { seals: HashMap<PathBuf, Seal>, inner: HashMap<String, (u64, u64)>, open: Option<PathBuf>, /// The time for looking, all in all.
-    left: Duration }
-impl Default for Arrivals { fn default() -> Self { Arrivals { seals: HashMap::new(), inner: HashMap::new(), open: None, left: LOOK } } }
+/// What each thing was the moment it arrived. Copying a lot takes long, and can be held, and a question of Windows can
+/// stand there for an hour: somebody works on with what is there already. A copied folder arrives empty, and then what is in it.
+pub struct Arrivals { seals: HashMap<PathBuf, Seal>, /// All that came into the folders, a folder without what it is like.
+    inner: HashMap<String, Option<State>>, /// These were empty when they came, so nothing is in them that did not come later.
+    bare: HashSet<PathBuf>, open: Option<PathBuf>, /// Not all of it could be looked at in time.
+    blind: bool, began: Instant, used: Duration }
+impl Default for Arrivals { fn default() -> Self { Arrivals { seals: HashMap::new(), inner: HashMap::new(), bare: HashSet::new(), open: None, blind: false, began: Instant::now(), used: Duration::ZERO } } }
 impl Arrivals {
+    /// The time for looking: a tenth of what all of it takes, and never less than two seconds.
+    fn left(&self) -> Duration { (Duration::from_secs(2) + self.began.elapsed() / 10).saturating_sub(self.used) }
     /// `known`: whether anybody will ask for it by its own name.
     pub fn came(&mut self, p: &Path, known: bool) {
         self.next(p);
         if self.open.is_none() { self.open = p.ancestors().skip(1).find(|d| self.seals.contains_key(*d)).map(Path::to_path_buf); }
         let t = Instant::now();
+        let folder = |p: &Path| dir::itself(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
         if self.open.is_some() || !known {
-            if !self.left.is_zero() { if let Some(m) = dir::itself(p).ok().filter(|m| !m.is_dir()) { self.inner.insert(low(p), (m.file_size(), m.last_write_time())); } }
-        } else if dir::itself(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) && std::fs::read_dir(dir::exact(p)).is_ok_and(|mut d| d.next().is_none()) {
+            if self.left().is_zero() { self.blind = true } else if let Some(s) = look(p).and_then(|f| State::of(&f)) { self.inner.insert(low(p), (!folder(p)).then_some(s)); }
+        } else if folder(p) && !std::fs::read_dir(dir::exact(p)).is_ok_and(|mut d| d.next().is_some()) {
+            self.bare.insert(p.into());
             self.open = Some(p.into());
         } else { self.seal(p.into()); }
-        self.left = self.left.saturating_sub(t.elapsed());
+        self.used += t.elapsed();
     }
     /// Said before something goes to `p`. When that is somewhere else, the folder before it is complete.
     pub fn next(&mut self, p: &Path) {
-        if self.open.as_ref().is_some_and(|o| !dir::inside(p, o)) { let t = Instant::now(); if let Some(o) = self.open.take() { self.seal(o) } self.left = self.left.saturating_sub(t.elapsed()); }
+        if self.open.as_ref().is_some_and(|o| !dir::inside(p, o)) { let t = Instant::now(); if let Some(o) = self.open.take() { self.seal(o) } self.used += t.elapsed(); }
     }
     fn seal(&mut self, p: PathBuf) {
-        // A file in it that is not what it was when it came: from now on that counts as something that happened since.
-        let (mut other, inner) = (false, &self.inner);
-        let Some(mut s) = Seal::with(&p, Instant::now() + self.left, |d, name, s| other |= !inner.is_empty() && inner.get(&low(&d.join(name))).is_some_and(|x| *x != (s.size, s.written))) else { return };
-        if other { s.inside = s.inside.map(|x| (!x.0, x.1)); }
+        let bare = self.bare.contains(&p);
+        // What is in it and did not come, or is not what it was when it came: from now on that counts as something that happened since.
+        let (mut other, mut touched) = (false, false);
+        let Some(mut s) = Seal::with(&p, Instant::now() + self.left(), |d, name, s| if !self.inner.is_empty() || bare { match (self.inner.get(&low(&d.join(name))), s) {
+            (None, _) => other |= bare,
+            (Some(Some(a)), Some(b)) => { let a = a.settled(); other |= (a.size, a.written) != (b.size, b.written); touched |= a.touched != b.touched }
+            (Some(a), b) => other |= a.is_some() != b.is_some(),
+        } }) else { return };
+        s.inside = if bare && self.blind { None } else { s.inside.map(|x| (if other { !x.0 } else { x.0 }, if touched { !x.1 } else { x.1 })) };
         self.seals.insert(p, s);
     }
     /// All of it, and the time that is left.
-    pub fn done(&mut self) -> (HashMap<PathBuf, Seal>, Duration) { if let Some(o) = self.open.take() { self.seal(o) } let a = std::mem::take(self); (a.seals, a.left) }
+    pub fn done(&mut self) -> (HashMap<PathBuf, Seal>, Duration) { if let Some(o) = self.open.take() { self.seal(o) } let a = std::mem::take(self); let left = a.left(); (a.seals, left) }
 }
 fn low(p: &Path) -> String { p.to_string_lossy().to_lowercase() }
 /// What lies in a folder: each name, its attributes, and what its file is like.

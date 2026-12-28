@@ -132,8 +132,8 @@ pub fn run(args: &[String]) -> Result<()> {
 fn finish(a: &mut App, r: After) {
     match r {
         After::None => {}
-        After::Clip(v, cut) => match crate::shell::copy(&v, cut, Default::default()) { Ok(()) => if cut { crate::shell::cut_these(v) }, Err(e) => println!("copy: {}", e.message()) },
-        After::Paste(d) => { let (v, cut) = crate::shell::clip_files(); if cut { crate::shell::clip_clear(); } a.work.push(work::Job::Op(crate::shell::Op::Put(v, d, cut))); }
+        After::Clip(v, cut) => match crate::shell::copy(&v, cut) { Ok(()) => if cut { crate::shell::cut_these(v) }, Err(e) => println!("copy: {}", e.message()) },
+        After::Paste(d) => { let (v, cut) = crate::shell::clip_files(); if v.is_empty() { return println!("nothing to paste"); } if cut { crate::shell::clip_clear(); } a.work.push(work::Job::Op(crate::shell::Op::Put(v, d, cut))); }
         r => println!("after {r:?}"),
     }
 }

@@ -126,7 +126,7 @@ class T:
     def has(s, what, o, *w): s.ok(what, all(x in o for x in w), f"wanted {[x for x in w if x not in o]}\n{o}")
     def no(s, what, o, *w): s.ok(what, not any(x in o for x in w), f"did not want {[x for x in w if x in o]}\n{o}")
 LIST = {}
-def f(n): return lambda g: LIST.__setitem__(n, g)
+def f(n): assert n not in LIST, f"two checks are called {n}"; return lambda g: LIST.__setitem__(n, g)
 KEY = lambda *a: " ".join(a)
 def names(o, last=True):
     v = re.findall(r"^names \[(.*)\]\r?$", o, re.M); return re.findall(r'"((?:[^"\\]|\\.)*)"', v[-1 if last else 0]) if v else ["no names: " + o]
@@ -574,6 +574,16 @@ def _(t):
     def pics(env, *first): p = t.at("m.bmp"); o = t.run(*first, "set glow no", f"go {t.at('a')}", "wait 700", "wait 1", f"shot {p}", env=env); return open(p, "rb").read(), o
     pics({}); calm, _ = pics({"TIDE_CALM": "1"}); none, _ = pics({}, "set feel none"); t.ok("without movement everything is where it ends", calm == none)
     o = t.run("set feel heavy", f"go {t.at('a')}", "wait 300", "pick one.txt", "key 2E", "done", "wait 300", "undo", "say x", env={"TIDE_CALM": "1"}); t.has("and works the same", o, "undo [")
+@f(129)
+def _(t):
+    for n in ("a/Box/in.txt", "b/x", "c/x"): t.put(n)
+    # Two programs, one after the other, on one clipboard.
+    with CLIP:
+        t.run(f"go {t.at('a')}", "wait 300", "pick Box", "key ctrl+43", "wait 200"); o = t.run(f"go {t.at('b')}", "wait 300", "key ctrl+56", "done", "say x"); t.ok("what was copied can be pasted when Tide has ended", t.there() == ["a/Box/in.txt", "b/Box/in.txt", "b/x", "c/x"], (o, t.there()))
+        t.run(f"go {t.at('b')}", "wait 300", "pick Box", "key ctrl+58", "wait 200"); o = t.run(f"go {t.at('c')}", "wait 300", "key ctrl+56", "done", "say x"); t.ok("and what was cut is moved", t.there() == ["a/Box/in.txt", "b/x", "c/Box/in.txt", "c/x"], (o, t.there()))
+    os.makedirs(t.at("fonts")); w = os.path.join(os.environ["SystemRoot"], "Fonts"); o = t.run(f"go {t.at('fonts')}", "wait 200", f"put {w}\\arial.ttf|{t.at('fonts')}", "done", "say x"); t.ok("a font is a file like any other", os.path.exists(t.at("fonts/arial.ttf")), o)
+    for n in range(1500): t.put(f"many/{n}.txt")
+    o = t.run(f"go {t.at('many')}", "wait 900", "key ctrl+41", "say x", "key ctrl+43", "say x", "clip", clip=True); t.ok("a long list is copied", o.count("many\\\\") == 1500, o[-300:])
 def one(n):
     t = T(n)
     try: LIST[n](t)

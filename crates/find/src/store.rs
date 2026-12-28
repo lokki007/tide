@@ -158,8 +158,8 @@ mod tests {
         rest();
         drop(held);
         assert_eq!(read(&f, 9).unwrap(), b"three");
-        again();
-        rest();
+        // Now and then something that looks for viruses has it for a moment, so more than once, as in the program itself.
+        for _ in 0..40 { again(); rest(); if read(&f, 9).unwrap() == b"four" { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
         assert_eq!(read(&f, 9).unwrap(), b"four");
         assert!(ours("stash.txt.kept") && ours("stash.txt.kept3") && ours("stash.txt.kept.1-2.new") && !ours("Report.txt.kept") && !ours("stash.txt.kept.kept"));
         std::fs::remove_dir_all(&d).unwrap();

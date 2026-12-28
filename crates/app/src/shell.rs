@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -47,13 +49,45 @@ pub fn item(p: &Path) -> Result<IShellItem> {
     if slips(p) { return Err(E_INVALIDARG.into()); }
     // Windows itself accepts either slash, its shell only this one.
     let w = wide(Path::new(&p.to_string_lossy().replace('/', "\\")));
-    unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }
+    unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None).or_else(|e| told(p, &w).ok_or(e)) }
 }
+/// Some folders show something else than what is in them: the one with the fonts has "Arial" and knows of no "arial.ttf".
+/// Told that there is a file, and what kind, Windows doesn't ask the folder.
+fn told(p: &Path, w: &[u16]) -> Option<IShellItem> {
+    use std::os::windows::fs::MetadataExt;
+    let m = tide_core::dir::itself(p).ok()?;
+    let is = WIN32_FIND_DATAW { dwFileAttributes: m.file_attributes(), nFileSizeHigh: (m.len() >> 32) as u32, nFileSizeLow: m.len() as u32, ..Default::default() };
+    unsafe {
+        let c = CreateBindCtx(0).ok()?;
+        c.RegisterObjectParam(w!("File System Bind Data"), &IFileSystemBindData::from(Told(is.into()))).ok()?;
+        SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), &c).ok()
+    }
+}
+#[implement(IFileSystemBindData)]
+struct Told(std::cell::Cell<WIN32_FIND_DATAW>);
+impl IFileSystemBindData_Impl for Told_Impl {
+    fn SetFindData(&self, p: *const WIN32_FIND_DATAW) -> Result<()> { unsafe { self.0.set(p.read()) }; Ok(()) }
+    fn GetFindData(&self, p: *mut WIN32_FIND_DATAW) -> Result<()> { unsafe { p.write(self.0.get()) }; Ok(()) }
+}
+/// The shell's own name for a thing, given back when nobody needs it.
+struct PIDL(*mut ITEMIDLIST);
+impl Drop for PIDL { fn drop(&mut self) { unsafe { CoTaskMemFree(Some(self.0 as _)) } } }
 /// Files from any mix of folders, as one thing Windows can act on.
 pub fn many(paths: &[PathBuf]) -> Result<IShellItemArray> {
     unsafe {
         let mut ids: Vec<*const ITEMIDLIST> = Vec::new();
-        for p in paths { if let Some(i) = item(p).ok().and_then(|i| SHGetIDListFromObject(&i).ok()) { ids.push(i); } }
+        // The folder knows its files fifty times faster than Windows finds each of them by its whole path.
+        let mut at: Option<(&Path, IShellFolder, PIDL)> = None;
+        for p in paths {
+            if let (Some(d), Some(n), false) = (p.parent(), p.file_name(), slips(p)) {
+                if at.as_ref().is_none_or(|a| a.0 != d) { at = item(d).ok().and_then(|i| Some((d, i.BindToHandler(None, &BHID_SFObject).ok()?, PIDL(SHGetIDListFromObject(&i).ok()?)))); }
+                if let Some((_, f, up)) = &at {
+                    let mut id = PIDL(std::ptr::null_mut());
+                    if f.ParseDisplayName(HWND::default(), None, PCWSTR(wide(Path::new(n)).as_ptr()), None, &mut id.0, std::ptr::null_mut()).is_ok() { ids.push(ILCombine(Some(up.0), Some(id.0))); continue; }
+                }
+            }
+            if let Some(i) = item(p).ok().and_then(|i| SHGetIDListFromObject(&i).ok()) { ids.push(i); }
+        }
         let r = if ids.is_empty() { Err(E_INVALIDARG.into()) } else { SHCreateShellItemArrayFromIDLists(&ids) };
         for i in ids { CoTaskMemFree(Some(i as _)); }
         r
@@ -631,6 +665,26 @@ pub mod tests {
         // Whoever follows the one that is there still finds it, and nobody follows the one that is not.
         let (u, _) = run_op(0, Op::Put([two("d.txt"), vec![d.put(r"First\e.txt", b"e")]].concat(), p("Out"), true)).unwrap();
         assert_eq!(u.unwrap().went(), [(p(r"First\d.txt"), None), (p(r"Second\d.txt"), Some(p(r"Out\d.txt"))), (p(r"First\e.txt"), Some(p(r"Out\e.txt")))]);
+        // What was replaced is no more, and nobody takes the new one for it, whether it was moved or copied there.
+        for moving in [false, true] {
+            let (u, w) = run_op(0, Op::Put(vec![d.put(r"New\e.txt", b"new"), d.put(r"New\f.txt", b"f")], p("Out"), moving)).unwrap();
+            let u = u.unwrap();
+            assert!(w.ends_with("can't be undone") && std::fs::read(p(r"Out\e.txt")).unwrap() == b"new", "{w}");
+            assert_eq!((u.over(), u.went()[0].clone()), (&[p(r"Out\e.txt")][..], (p(r"Out\e.txt"), None)));
+            assert!(u.trail()[0].1.as_ref().is_some_and(|b| b.starts_with(r"C:\$Recycle.Bin")) && u.trail().len() == if moving { 3 } else { 1 });
+            std::fs::remove_file(p(r"Out\f.txt")).unwrap();
+        }
+        // And what was done before with the old one is not taken back with the new one, which can have the same number.
+        for moving in [false, true] {
+            let (u, _) = run_op(0, Op::Put(vec![d.put(r"Old\g.txt", b"old")], p("Out"), true)).unwrap();
+            let mut u = u.unwrap();
+            let (o, _) = run_op(0, Op::Put(vec![d.put(r"New\g.txt", b"new")], p("Out"), moving)).unwrap();
+            u.retire(o.unwrap().over());
+            assert!(u.grown().is_empty());
+            let e = run_op(0, Op::Undo(u)).unwrap_err();
+            assert!(e.contains("may be another file now") && !p(r"Old\g.txt").exists() && std::fs::read(p(r"Out\g.txt")).unwrap() == b"new", "{e}");
+            std::fs::remove_file(p(r"Out\g.txt")).unwrap();
+        }
         // Of two copies the first is only another copy: both files stay where they were, and one thing is taken back.
         let (u, w) = run_op(0, Op::Put(two("b.txt"), p("Out"), false)).unwrap();
         assert_eq!(w, "b.txt copied to Out");
@@ -660,6 +714,7 @@ pub mod tests {
             let (u, w) = run_op(0, op).unwrap();
             let Some(u) = u else { panic!("{w}") };
             assert!(w.starts_with("Stopped") && u.said().starts_with("Copied a part of Book"), "{w} {}", u.said());
+            assert_eq!(u.grown(), []);
             let (r, _) = run_op(0, Op::Undo(u)).unwrap();
             let (_, w) = run_op(0, Op::Undo(r.unwrap())).unwrap();
             assert!(w.starts_with("Copied a part of Book"), "{w}");
@@ -748,6 +803,36 @@ pub mod tests {
             assert_eq!(p(r"In\a.txt").exists(), !moving);
             assert!(!r.unwrap().paths().contains(&a));
             std::fs::remove_file(&a).unwrap();
+        }
+    }
+    #[test]
+    fn what_is_put_into_a_half_copied_folder_is_asked_about() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("filling");
+        let p = |n: &str| d.0.join(n);
+        for i in 0..30 { d.put(&format!(r"In\Box\{i:02}.txt"), b"mine"); d.put(&format!(r"In\Box\Sub\{i:02}.txt"), b"mine"); }
+        type Do = Box<dyn Fn(&Path)>;
+        let what: [(&str, Do); 6] = [
+            ("nothing", Box::new(|_| ())),
+            ("a file", Box::new(|b| std::fs::write(b.join("mine.txt"), "new").unwrap())),
+            ("a file deeper", Box::new(|b| std::fs::write(b.join(r"Sub\mine.txt"), "new").unwrap())),
+            ("an empty folder", Box::new(|b| std::fs::create_dir(b.join("Mine")).unwrap())),
+            ("a folder with a file", Box::new(|b| { std::fs::create_dir(b.join("Mine")).unwrap(); std::fs::write(b.join(r"Mine\mine.txt"), "new").unwrap() })),
+            ("other words, as long and as old", Box::new(|b| { let f = std::fs::File::options().write(true).open(b.join(r"Sub\03.txt")).unwrap(); let t = f.metadata().unwrap().modified().unwrap(); std::io::Write::write_all(&mut &f, b"your").unwrap(); f.set_modified(t).unwrap(); })),
+        ];
+        for (i, (said, f)) in what.into_iter().enumerate() {
+            let out = p(&format!("Out {i}"));
+            std::fs::create_dir(&out).unwrap();
+            let to = out.join("Box");
+            let (b, n) = (to.clone(), std::rc::Rc::new(std::cell::Cell::new(0)));
+            let all = n.clone();
+            // In the middle of it: the files deeper come first or last, so both have begun by then.
+            BETWEEN.set(Some(Box::new(move |_| { n.set(n.get() + 1); if n.get() == 45 { f(&b) } })));
+            let (u, w) = run_op(0, Op::Put(vec![p(r"In\Box")], out, false)).unwrap();
+            BETWEEN.set(None);
+            let g = u.unwrap().grown();
+            assert_eq!(g.iter().map(|g| (g.at.clone(), g.sure)).collect::<Vec<_>>(), if said == "nothing" { vec![] } else { vec![(to.clone(), !said.starts_with("other"))] }, "{said}: {w}, {} came, {:?}", all.get(), std::fs::read_dir(&to).map(|d| d.count()));
         }
     }
     #[test]
@@ -855,6 +940,26 @@ pub mod tests {
         let (u, w) = run_op(0, Op::Undo(r.unwrap())).unwrap();
         assert_eq!((w.as_str(), u.unwrap().paths()), ("2 of 3 done again. Something else has the other names now", ["x.txt", "z.txt"].map(|n| p("Out").join(n)).to_vec()));
         assert_eq!(std::fs::read(p(r"Out\y.txt")).unwrap(), b"other");
+    }
+    #[test]
+    fn a_long_list_names_the_same_things_as_one_by_one() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("list");
+        let long = format!("{0}/{0}/{0}", "long".repeat(24));
+        let mut v: Vec<PathBuf> = ["a/one.txt", "a/Two [2] & 'three'.txt", "b/\u{e4}\u{4e2d}\u{1f600}.txt", "b/.hidden", "a/README", "a/four.txt"].iter().map(|n| d.put(n, b"x")).collect();
+        v.push(d.put(&format!("{long}/deep.txt"), b"x"));
+        v.push(d.0.join("a"));
+        v.extend(["notepad.exe", r"Fonts\arial.ttf", "System32", r"System32\drivers\etc\hosts"].map(|n| Path::new(r"C:\Windows").join(n)));
+        // One that is not there, and one that Windows would mix up with "one.txt", are left out.
+        let mut asked = v.clone();
+        asked.insert(1, d.0.join("a/gone.txt"));
+        asked.insert(3, d.0.join("a/one.txt."));
+        let v: Vec<PathBuf> = v.iter().map(|p| clean(p)).collect();
+        let m = many(&asked).unwrap();
+        let got: Vec<_> = unsafe { (0..m.GetCount().unwrap()).map(|i| m.GetItemAt(i).unwrap()).collect() };
+        assert_eq!(got.len(), v.len());
+        for (g, p) in got.iter().zip(&v) { assert!(on_disk(g).is_some_and(|g| alike(&g, p)), "{:?} {p:?}", on_disk(g)); assert_eq!(unsafe { g.Compare(&item(p).unwrap(), SICHINT_CANONICAL.0 as u32) }, Ok(0), "{p:?}"); }
     }
     #[test]
     fn many_deletions_at_once_all_reach_the_bin() {
@@ -1068,7 +1173,8 @@ pub enum Done { Renamed(PathBuf, PathBuf), /// A new empty folder or file.
     /// Something that happened but can't be taken back exactly. It stands in line so that undo never
     /// skips past it to an older action nobody is thinking of.
     /// Second: what went where all the same, for those who follow a file.
-    Fixed(String, Vec<(PathBuf, Option<PathBuf>)>),
+    Fixed(String, Vec<(PathBuf, Option<PathBuf>)>, /// What was replaced on the way.
+        Vec<PathBuf>),
     /// Many names at once.
     Renames(Vec<(PathBuf, PathBuf)>),
     /// The same taken back: this is still the list of the way there, because the order of the steps depends on it.
@@ -1091,10 +1197,12 @@ type Seals = std::collections::HashMap<PathBuf, Seal>;
 /// Something that was changed since, with where it would go, or `None` for the bin. `sure`: it was, and not only maybe.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Grown { pub at: PathBuf, pub to: Option<PathBuf>, pub sure: bool }
-fn away(p: PathBuf, folder: bool) -> Done {
+fn away(p: PathBuf, folder: bool) -> Done { Done::Gone(p, folder, nowhere()) }
+/// A place in the bin that nothing has, for the marks of what is no more.
+fn nowhere() -> PathBuf {
     static NO: AtomicU64 = AtomicU64::new(0);
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros();
-    Done::Gone(p, folder, format!(r"C:\$Recycle.Bin\gone-{t}-{}", NO.fetch_add(1, Relaxed)).into())
+    format!(r"C:\$Recycle.Bin\gone-{t}-{}", NO.fetch_add(1, Relaxed)).into()
 }
 thread_local! { static ARRIVED: std::cell::RefCell<Arrivals> = std::cell::RefCell::default(); }
 fn arrived(p: &Path, known: bool) {
@@ -1153,6 +1261,10 @@ impl Done {
         let s = self.stands().into_iter().filter_map(|p| { let s = had.remove(&p).or_else(|| Seal::of(&p, until))?; Some((p, s)) }).collect();
         Done::Sealed(Box::new(self), s)
     }
+    /// These were replaced, so what was done with the ones before is not done with those that are there now.
+    pub fn retire(&mut self, over: &[PathBuf]) {
+        match self { Done::Sealed(d, s) => { for (_, s) in s.iter_mut().filter(|x| over.iter().any(|p| alike(p, x.0))) { s.retire() } d.retire(over) } Done::Undone(a, b) => { a.retire(over); b.retire(over) } _ => {} }
+    }
     /// The thing itself, without what the files were.
     pub fn bare(&self) -> &Done { match self { Done::Sealed(d, _) => d.bare(), d => d } }
     /// What taking this back brings back: from its place in the bin, and to.
@@ -1161,14 +1273,19 @@ impl Done {
     }
     /// The same as `went`, but what was deleted went to its place in the bin. For the marks, which wait there.
     pub fn trail(&self) -> Vec<(PathBuf, Option<PathBuf>)> {
-        match self { Done::Binned(v) => v.clone(), Done::Gone(p, _, b) => vec![(p.clone(), Some(b.clone()))], Done::Steps { steps, .. } => steps.iter().flat_map(Done::trail).collect(), Done::Undone(_, d) | Done::Sealed(d, _) => d.trail(), d => d.went() }
+        match self { Done::Binned(v) => v.clone(), Done::Gone(p, _, b) => vec![(p.clone(), Some(b.clone()))], Done::Steps { steps, .. } => steps.iter().flat_map(Done::trail).collect(), Done::Undone(_, d) | Done::Sealed(d, _) => d.trail(),
+            // Replaced, or deleted for good: whatever has that name now is another one.
+            Done::Fixed(..) => self.went().into_iter().map(|(a, b)| (a, Some(b.unwrap_or_else(nowhere)))).collect(), d => d.went() }
+    }
+    /// What was replaced. Something is there still, but another one.
+    pub fn over(&self) -> &[PathBuf] { if let Done::Fixed(_, _, v) = self.bare() { v } else { &[] }
     }
     /// Where everything went: from, and to, when it is still somewhere.
     pub fn went(&self) -> Vec<(PathBuf, Option<PathBuf>)> {
         match self {
             Done::Renamed(a, b) => vec![(a.clone(), Some(b.clone()))], Done::Renames(v) => settled(v).into_iter().map(|(a, b)| (a, Some(b))).collect(),
             Done::Unnamed(v) => settled(v).into_iter().map(|(a, b)| (b, Some(a))).collect(), Done::Gone(p, ..) => vec![(p.clone(), None)],
-            Done::Fixed(_, v) => v.clone(), Done::Steps { steps, .. } => steps.iter().flat_map(Done::went).collect(), Done::Undone(_, d) | Done::Sealed(d, _) => d.went(),
+            Done::Fixed(_, v, over) => over.iter().map(|p| (p.clone(), None)).chain(v.iter().cloned()).collect(), Done::Steps { steps, .. } => steps.iter().flat_map(Done::went).collect(), Done::Undone(_, d) | Done::Sealed(d, _) => d.went(),
             Done::Binned(v) => v.iter().map(|x| (x.0.clone(), None)).collect(), Done::Put(v) => v.iter().filter_map(|(a, b)| Some((a.clone()?, Some(b.clone())))).collect(), _ => vec![],
         }
     }
@@ -1177,7 +1294,7 @@ impl Done {
         match self {
             Done::Renamed(a, b) => vec![a.clone(), b.clone()], Done::Made(p) | Done::Gone(p, ..) | Done::Turned(p, _) => vec![p.clone()], Done::Binned(v) => v.iter().map(|x| x.0.clone()).collect(),
             Done::Steps { steps, .. } => steps.iter().flat_map(Done::paths).collect(), Done::Undone(_, d) | Done::Sealed(d, _) => d.paths(),
-            Done::Put(v) => v.iter().flat_map(|(a, b)| a.iter().chain([b]).cloned()).collect(), Done::Renames(v) | Done::Unnamed(v) => settled(v).into_iter().flat_map(|(a, b)| [a, b]).collect(), Done::Fixed(_, v) => v.iter().flat_map(|(a, b)| [Some(a.clone()), b.clone()]).flatten().collect(), Done::Coll(..) => vec![],
+            Done::Put(v) => v.iter().flat_map(|(a, b)| a.iter().chain([b]).cloned()).collect(), Done::Renames(v) | Done::Unnamed(v) => settled(v).into_iter().flat_map(|(a, b)| [a, b]).collect(), Done::Fixed(_, v, over) => over.iter().cloned().chain(v.iter().flat_map(|(a, b)| [Some(a.clone()), b.clone()]).flatten()).collect(), Done::Coll(..) => vec![],
         }
     }
     /// What was done, in words for "Undo: ..." and "Redo: ...". Fast, no disk is asked.
@@ -1196,7 +1313,7 @@ impl Done {
                 format!("{how} {}{}", so_many(all.iter().copied()), one.map(|d| format!(" to {}", place(d))).unwrap_or_default())
             }
             Done::Turned(p, right) => format!("Turned {} to the {}", file_name(p), if *right { "right" } else { "left" }),
-            Done::Steps { said, .. } => said.clone(), Done::Undone(d, _) | Done::Sealed(d, _) => d.said(), Done::Fixed(t, _) => t.clone(),
+            Done::Steps { said, .. } => said.clone(), Done::Undone(d, _) | Done::Sealed(d, _) => d.said(), Done::Fixed(t, ..) => t.clone(),
             Done::Coll(_, c, _) => format!("Changed the collection {}", c.name),
         }
     }
@@ -1284,7 +1401,8 @@ pub struct Live { id: u64, owner: isize, what: String, since: Instant, can_stop:
 static FLOWS: Mutex<Vec<Arc<Live>>> = Mutex::new(vec![]);
 /// Ends the program when what is to be written is written. Not the gentle way, where every part of Windows that was used is asked
 /// to clean up after itself: one of them may wait for a thread that is no more, and then the program never ends.
-pub fn leave(code: i32) -> ! { tide_core::store::rest(); unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), code as u32); } std::process::exit(code) }
+/// Files that were copied can still be pasted afterwards, so Windows gets them now instead of when somebody asks.
+pub fn leave(code: i32) -> ! { tide_core::store::rest(); unsafe { let _ = OleFlushClipboard(); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), code as u32); } std::process::exit(code) }
 /// A few at a time. A hundred pictures turned at once would each want their own memory and their own piece of the disk.
 struct Turnstile;
 static IN: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
@@ -1522,7 +1640,7 @@ fn bin(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     let (gone, left) = went(paths, &log, &lost, ran.wrong.is_none());
     if gone.is_empty() {
         // Folders that were being deleted for good and are not empty yet.
-        if !lost.is_empty() { let t = format!("Stopped. {} {} already deleted for good", lost.len(), if lost.len() == 1 { "file was" } else { "files were" }); return Ok((Some(Done::Fixed(t.clone(), ran.lost.into_iter().map(|p| (p, None)).collect())), t)); }
+        if !lost.is_empty() { let t = format!("Stopped. {} {} already deleted for good", lost.len(), if lost.len() == 1 { "file was" } else { "files were" }); return Ok((Some(Done::Fixed(t.clone(), ran.lost.into_iter().map(|p| (p, None)).collect(), vec![])), t)); }
         return Err(ran.wrong.filter(|e| !called_off(e)).map(plain).unwrap_or_else(|| if left == 0 { "It is not there any more" } else { "Nothing was deleted" }.into()));
     }
     let words = if gone.len() < n { format!("{} of {n} moved to the Recycle Bin, {}", gone.len(), if l.stopped() { "then stopped" } else if left == 0 { "the rest are not there any more" } else { "the rest are in use" }) } else if n == 1 { format!("{} moved to the Recycle Bin", file_name(&gone[0].0)) } else { format!("{n} items moved to the Recycle Bin") };
@@ -1650,7 +1768,7 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
         went.reverse();
         // And the folders that are no more, or whoever follows one of them would take a new one of that name for it.
         went.extend(swept.into_iter().map(|d| (d, None)));
-        return Ok((Some(Done::Fixed(words.clone(), went)), words)); }
+        return Ok((Some(Done::Fixed(words.clone(), went, top.iter().filter(|x| there.contains(&low(&x.1))).map(|x| x.1.clone()).collect())), words)); }
     let new = made.iter().cloned().map(Done::Made);
     let done = if !moving {
         let d = Done::Put(top.into_iter().cloned().collect());
@@ -1796,7 +1914,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
     let sure = |p: &Path| if ours(p) || !here(p) { Ok(()) } else { Err(format!("{} may be another file now, so it was left alone", file_name(p))) };
     match d {
         Done::Sealed(d, s) => undo(owner, *d, &s),
-        Done::Fixed(t, _) => Err(t),
+        Done::Fixed(t, ..) => Err(t),
         Done::Coll(..) => Ok((None, String::new())),
         Done::Undone(_, by) => undo(owner, *by, seals),
         Done::Put(v) => {
@@ -1809,7 +1927,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
                     Some(f) if !here(&f) && here(&to) => {
                         // The folder it came from may be gone as well.
                         if let Some(Err(w)) = f.parent().map(|d| make_way(d, &mut vec![])) { no = Some(w); continue; }
-                        if move_exact(&to, &f).is_ok() || move_far(owner, &l, &to, &f) { put.push((Some(to), f)) }
+                        if move_exact(&to, &f).is_ok() || move_far(owner, &l, &to, &f) { arrived(&f, true); put.push((Some(to), f)) }
                     }
                     Some(_) => if here(&to) { taken += 1 } else { no = Some("It is not there any more".into()) },
                     // A copy goes to the bin, never straight away: it may have been changed since.
@@ -1851,6 +1969,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
                     Some(id) if move_exact(b, p).is_ok() => {
                         // The bin keeps a small note beside each thing it holds; without the thing it means nothing.
                         let _ = std::fs::remove_file(b.with_file_name(format!("$I{id}")));
+                        arrived(p, true);
                         back.push(p.clone());
                     }
                     _ => left.push((p.clone(), b.clone())),
@@ -2037,15 +2156,16 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PauseTimer(&self) -> Result<()> { Ok(()) }
     fn ResumeTimer(&self) -> Result<()> { Ok(()) }
 }
+/// Where a list of files says whether they are to be moved.
+fn effect() -> FORMATETC { FORMATETC { cfFormat: unsafe { windows::Win32::System::DataExchange::RegisterClipboardFormatW(w!("Preferred DropEffect")) } as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 } }
 /// Files on the clipboard, and whether they were cut.
 pub fn clip_files() -> (Vec<PathBuf>, bool) {
     unsafe {
         let Ok(d) = OleGetClipboard() else { return (vec![], false) };
-        let f = FORMATETC { cfFormat: windows::Win32::System::DataExchange::RegisterClipboardFormatW(w!("Preferred DropEffect")) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
         let mut cut = false;
-        if let Ok(mut m) = d.GetData(&f) {
-            let p = if m.tymed == TYMED_HGLOBAL.0 as u32 { windows::Win32::System::Memory::GlobalLock(m.u.hGlobal) as *const u32 } else { std::ptr::null() };
-            if !p.is_null() { cut = windows::Win32::System::Memory::GlobalSize(m.u.hGlobal) >= 4 && p.read_unaligned() & DROPEFFECT_MOVE.0 != 0; let _ = windows::Win32::System::Memory::GlobalUnlock(m.u.hGlobal); }
+        if let Ok(mut m) = d.GetData(&effect()) {
+            let p = if m.tymed == TYMED_HGLOBAL.0 as u32 { GlobalLock(m.u.hGlobal) as *const u32 } else { std::ptr::null() };
+            if !p.is_null() { cut = GlobalSize(m.u.hGlobal) >= 4 && p.read_unaligned() & DROPEFFECT_MOVE.0 != 0; let _ = GlobalUnlock(m.u.hGlobal); }
             ReleaseStgMedium(&mut m);
         }
         (dropped(&d), cut)
@@ -2078,25 +2198,33 @@ fn restore(want: &[(PathBuf, PathBuf)]) -> Result<()> {
             if list.Next(&mut one, Some(&mut n)).is_err() || n == 0 { return Ok(()); }
             let Some(it) = one[0].take() else { return Ok(()) };
             let Some(name) = called(&it) else { continue };
-            if want.iter().any(|(p, b)| alike(b, &name) && !tide_core::dir::here(p)) { let m: IContextMenu = it.BindToHandler(None, &BHID_SFUIObject)?; let _ = verb(&m, s!("undelete"), HWND::default()); }
+            if want.iter().any(|(p, b)| alike(b, &name) && !tide_core::dir::here(p)) { let m: IContextMenu = it.BindToHandler(None, &BHID_SFUIObject)?; let _ = verb(&m, s!("undelete")); }
         }
     }
 }
-fn verb(m: &IContextMenu, v: PCSTR, hwnd: HWND) -> Result<()> {
+fn verb(m: &IContextMenu, v: PCSTR) -> Result<()> {
     unsafe {
         let h = CreatePopupMenu()?;
         let _ = m.QueryContextMenu(h, 0, 1, 0x6fff, CMF_NORMAL);
-        let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, fMask: 0x0000_0400 | 0x0000_0100, hwnd, lpVerb: v, nShow: SW_SHOWNORMAL.0, ..Default::default() };
+        let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, fMask: 0x0000_0400 | 0x0000_0100, lpVerb: v, nShow: SW_SHOWNORMAL.0, ..Default::default() };
         let r = m.InvokeCommand(&i);
         let _ = DestroyMenu(h);
         r
     }
 }
 /// Same clipboard Explorer uses, so files can be pasted there and the other way round.
-pub fn copy(paths: &[PathBuf], cut: bool, hwnd: HWND) -> Result<()> {
+pub fn copy(paths: &[PathBuf], cut: bool) -> Result<()> {
     unsafe {
-        let m: IContextMenu = many(paths)?.BindToHandler(None, &BHID_SFUIObject)?;
-        verb(&m, if cut { s!("cut") } else { s!("copy") }, hwnd)
+        // Not by way of the menu: it would ask every program that has something to say about files first.
+        let d: IDataObject = many(paths)?.BindToHandler(None, &BHID_DataObject)?;
+        let g = GlobalAlloc(GMEM_MOVEABLE, 4)?;
+        let to = GlobalLock(g) as *mut u32;
+        if !to.is_null() { to.write_unaligned(if cut { DROPEFFECT_MOVE } else { DROPEFFECT_COPY | DROPEFFECT_LINK }.0); let _ = GlobalUnlock(g); }
+        let m = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: g }, pUnkForRelease: Default::default() };
+        if let Err(e) = d.SetData(&effect(), &m, true) { let _ = GlobalFree(Some(g)); return Err(e); }
+        // Somebody else may be looking at it just now.
+        for _ in 0..20 { if OleSetClipboard(&d).is_ok() { return Ok(()); } std::thread::sleep(Duration::from_millis(10)); }
+        OleSetClipboard(&d)
     }
 }
 pub fn drag(paths: &[PathBuf], hwnd: HWND) -> Result<()> {

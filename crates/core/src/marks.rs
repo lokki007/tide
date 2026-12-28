@@ -35,6 +35,7 @@ struct Entry { path: PathBuf, mark: Mark, id: Option<Id>, /// When it was delete
 /// Whether this is a place in the bin. What was deleted keeps its marks under the place it has there, so that nothing else
 /// that gets its old name can have them. The path of what is gone altogether is made up, and looks like such a place.
 fn in_bin(p: &Path) -> bool { low(&p.to_string_lossy()).get(3..).is_some_and(|r| r.starts_with("$recycle.bin\\")) }
+fn made_up(p: &Path) -> bool { in_bin(p) && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("gone-")) }
 /// All marks. One of these is shared by all windows, as a `Mutex<Marks>`; `get` is quick enough for the drawing thread.
 #[derive(Default)]
 pub struct Marks { file: PathBuf, all: BTreeMap<String, Entry>, tags: Vec<Tag>, version: u32, more: Vec<String>, changed: bool, /// The file was there but could not be made sense of: it is kept beside the new one.
@@ -225,6 +226,8 @@ impl Marks {
                         if self.all[&i].gone > 0 && !in_bin(from) { continue; }
                         let Some(mut e) = self.all.remove(&i) else { continue };
                         e.gone = if in_bin(to) { now.max(1) } else { 0 };
+                        // What took its place can have got its number.
+                        if made_up(to) { e.id = None }
                         let p = under(from, to, &e.path);
                         on.push((p, e))
                     }

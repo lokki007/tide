@@ -357,12 +357,14 @@ impl Work {
                         let r = shell::run_op(id, o);
                         for g in w.glances.hold().values_mut() { g.at = None; }
                         // Known by name at once, not a second later: the list is read again right after this.
-                        let (moved, paths, trail) = match &r { Ok((Some(d), _)) => (d.went(), d.paths(), d.trail()), _ => Default::default() };
+                        let (mut moved, paths, trail) = match &r { Ok((Some(d), _)) => (d.went(), d.paths(), d.trail()), _ => Default::default() };
                         w.notice(&paths);
                         if !moved.is_empty() || !paths.is_empty() {
                             // Only what really came back: something else may have that name now.
                             w.carry(&trail, returned.into_iter().filter(|x| paths.contains(&x.1)).collect());
                         }
+                        // Where a copy replaced something, a list still has a file of that name.
+                        if let Ok((Some(d), _)) = &r { let over = d.over(); let to: Vec<PathBuf> = moved.iter().filter_map(|m| m.1.clone()).collect(); moved.retain(|m| m.1.is_some() || !over.contains(&m.0) || to.contains(&m.0)); }
                         if !moved.is_empty() { w.all(|| News::Moved(moved.clone())); }
                         if let (Err(_), Some(d)) = (&r, again) { w.tell(id, News::Kept(d)) } w.tell(id, News::Did(r, back)); }
                     Job::Open(p) => if !shell::open(&p) { w.tell(id, News::Say("Nothing on this PC opens that kind of file".into())) },

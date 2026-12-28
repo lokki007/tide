@@ -291,23 +291,28 @@ impl Gfx {
     }
     /// The name of a file. What is too long for its place keeps its ending in sight when opening it would start something.
     pub fn name(&self, s: &str, f: Font, r: Rect, side: Side, c: Col) -> f32 {
-        if r.w > 60.0 && self.width(s, f) > r.w && tide_core::kind::starts(s) {
-            let all: Vec<char> = s.chars().collect();
-            let end: String = all[all.len().saturating_sub(12)..].iter().collect();
-            let room = r.w - self.width(&end, f) - self.width("…", f);
-            let (mut a, mut b) = (0, all.len().saturating_sub(12));
-            while a < b { let m = (a + b).div_ceil(2); if self.width(&all[..m].iter().collect::<String>(), f) <= room { a = m } else { b = m - 1 } }
-            let short = all[..a].iter().collect::<String>().trim_end().to_string() + "…" + end.trim_start();
-            return self.text(&short, f, r, side, c);
-        }
-        self.text(s, f, r, side, c)
+        if tide_core::kind::starts(s) { self.ends(s, f, r, side, c) } else { self.text(s, f, r, side, c) }
+    }
+    /// One line whose ending counts: when it is too long, what is left out is in the middle.
+    pub fn ends(&self, s: &str, f: Font, r: Rect, side: Side, c: Col) -> f32 {
+        if r.w <= 60.0 || self.width(s, f) <= r.w { return self.text(s, f, r, side, c); }
+        let all: Vec<char> = s.chars().collect();
+        let end: String = all[all.len().saturating_sub(12)..].iter().collect();
+        let room = r.w - self.width(&end, f) - self.width("…", f);
+        let (mut a, mut b) = (0, all.len().saturating_sub(12));
+        while a < b { let m = (a + b).div_ceil(2); if self.width(&all[..m].iter().collect::<String>(), f) <= room { a = m } else { b = m - 1 } }
+        self.hear(r, s);
+        self.words(&(all[..a].iter().collect::<String>().trim_end().to_string() + "…" + end.trim_start()), f, r, side, c)
     }
     fn hear(&self, r: Rect, s: &str) { if let Some(h) = &mut *self.heard.borrow_mut() { if let Some(r) = h.cut(r) { h.words.push((r, s.into())) } } }
     pub fn width(&self, s: &str, f: Font) -> f32 { self.layout(s, f, 100_000.0).map_or(0.0, |l| l.1) }
     /// One line, centred top to bottom, cut with dots when it does not fit. Returns its width.
     pub fn text(&self, s: &str, f: Font, r: Rect, side: Side, c: Col) -> f32 {
+        if f != Font::Glyph && !s.is_empty() && r.w >= 4.0 { self.hear(r, s) }
+        self.words(s, f, r, side, c)
+    }
+    fn words(&self, s: &str, f: Font, r: Rect, side: Side, c: Col) -> f32 {
         if s.is_empty() || r.w < 4.0 { return 0.0; }
-        if f != Font::Glyph { self.hear(r, s) }
         let Some((l, w)) = self.layout(s, f, r.w) else { return 0.0 };
         let w = w.min(r.w);
         let x = match side { Side::Left => r.x, Side::Mid => r.x + (r.w - w) / 2.0, Side::Right => r.right() - w };

@@ -484,7 +484,7 @@ fn after(hwnd: HWND, x: After) {
             After::New(p, at) => { fresh(Some(hwnd), |a| { if p != a.place || at.is_some() { a.go(p, at); } a.back.clear(); }); }
             After::Again => match CLOSED.with(|c| c.borrow_mut().pop()) { Some(p) => { fresh(Some(hwnd), |a| { a.go(p, None); a.back.clear(); }); } None => { with(hwnd, |a| a.say("No closed window to bring back")); } },
             After::Folders(id, new) => { frame(hwnd); let mut v = vec![]; modal(&mut || v = shell::choose(hwnd)); with(hwnd, |a| a.add_folders(&id, std::mem::take(&mut v), new)); }
-            After::Clip(v, cut) => match shell::copy(&v, cut, hwnd) { Ok(()) => if cut { shell::cut_these(v) }, Err(e) => { with(hwnd, |a| a.say(&e.message())); } },
+            After::Clip(v, cut) => match shell::copy(&v, cut) { Ok(()) => if cut { shell::cut_these(v) }, Err(e) => { with(hwnd, |a| a.say(&e.message())); } },
             After::SaveSettings | After::SaveLook => {
                 let set = x == After::SaveSettings;
                 let Some((name, text)) = with(hwnd, |a| if set { ("Tide settings".to_string(), keep::backup(&a.prefs)) } else { let n = a.look_name().unwrap_or("My look".into()); let t = keep::look_file(&n, &a.prefs.own); (n.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect(), t) }) else { return };

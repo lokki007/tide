@@ -595,9 +595,11 @@ fn sheets(a: &mut App, v: &mut V, s: &mut Sheet, w: f32, h: f32) {
             *top = (*top).min(rows.len().saturating_sub((body.h / 28.0) as usize));
             g.clip(body, || for (k, (x, y)) in rows.iter().skip(*top).take((body.h / 28.0) as usize + 1).enumerate() {
                 let at = body.y + k as f32 * 28.0;
-                g.text(x, Font::Text, rect(body.x, at, half - 34.0, 28.0), Side::Left, v.d);
+                for (s, b, c) in [(x, rect(body.x, at, half - 34.0, 28.0), v.d), (y, rect(body.x + half, at, body.w - half - 12.0, 28.0), v.t)] {
+                    g.ends(s, Font::Text, b, Side::Left, c);
+                    if g.width(s, Font::Text) > b.w { v.tips.push((b.clip(&body), s.clone(), String::new())); }
+                }
                 g.text("\u{E72A}", Font::Glyph, rect(body.x + half - 28.0, at, 20.0, 28.0), Side::Mid, v.d.a(0.6));
-                g.text(y, Font::Text, rect(body.x + half, at, body.w - half - 12.0, 28.0), Side::Left, v.t);
             });
             // How much there is above and below.
             let fits = body.h / 28.0;
