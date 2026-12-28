@@ -491,3 +491,13 @@ fn a_line_alone_is_no_word_and_inside_needs_one() {
     assert_eq!(m.all("\"-\""), ["ann-lee.txt"]);
     for q in ["inside:", "inside:\"\"", "inside: -ann"] { let a = ask(q); assert_eq!((a.inside.as_deref(), a.heard[0].as_str()), (Some(""), "inside: \u{2026}"), "{q}"); }
 }
+/// On the two days a year when the clock changes, midnight is an hour off from where counting back would put it.
+#[test]
+fn yesterday_begins_at_midnight() {
+    // London, on the 1st of April 2025: summer time began on the 30th of March.
+    let mid = 1_743_462_000;
+    let zone = |_: i64, m: u32, d: i64| Some(if m == 4 { mid + (d as u32 - 1) * 86_400 } else { 1_743_292_800 + 86_400 * (d as u32 - 30) - if d > 30 { 3600 } else { 0 } });
+    let a = |q: &str| { let a = Ask::parse_in(q, mid, mid + 3600, &zone); (a.since, a.until) };
+    assert_eq!(a("yesterday"), (mid - 86_400, mid));
+    assert_eq!(a("this week").0, mid - 6 * 86_400 + 3600);
+}
