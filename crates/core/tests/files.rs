@@ -4,7 +4,7 @@ use std::sync::{atomic::AtomicBool, Mutex};
 use tide_core::{dir, marks::*, rename::{dated, free, local, plan_all, Old, Way}, rules::*};
 
 struct Own(PathBuf);
-impl Own { fn new(n: &str) -> Own { let d = std::env::temp_dir().join(format!("tide-files-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); Own(d) } fn put(&self, n: &str) -> PathBuf { let p = self.0.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, n).unwrap(); p } }
+impl Own { fn new(n: &str) -> Own { let d = std::env::temp_dir().join(format!("tide-files-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); let whole = std::fs::canonicalize(&d).unwrap(); Own(whole.to_str().unwrap().trim_start_matches(r"\\?\").into()) } fn put(&self, n: &str) -> PathBuf { let p = self.0.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, n).unwrap(); p } }
 impl Drop for Own { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 fn note(m: &mut Marks, p: &Path, t: &str) -> bool { m.set(p, |m| m.tags = vec![t.into()]) }
 fn old(n: &str) -> Old { Old { folder: r"C:\x".into(), name: n.into(), ..Default::default() } }

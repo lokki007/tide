@@ -159,7 +159,7 @@ pub mod tests {
     use super::*;
     /// A folder of its own for a test, gone afterwards.
     pub struct Own(pub PathBuf);
-    impl Own { pub fn new(n: &str) -> Own { Own::on(&std::env::temp_dir(), n) } pub fn on(at: &Path, n: &str) -> Own { let d = at.join(format!("tide-app-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); Own(d) } pub fn put(&self, n: &str, b: &[u8]) -> PathBuf { let p = self.0.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, b).unwrap(); p } }
+    impl Own { pub fn new(n: &str) -> Own { Own::on(&std::env::temp_dir(), n) } pub fn on(at: &Path, n: &str) -> Own { let d = at.join(format!("tide-app-{n}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&d); std::fs::create_dir_all(&d).unwrap(); Own(unshort(d)) } pub fn put(&self, n: &str, b: &[u8]) -> PathBuf { let p = self.0.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, b).unwrap(); p } }
     impl Drop for Own { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
     /// The desktop nobody sees. Another program that is started for a check finds its name in TIDE_TEST_DESK.
     pub fn desk() -> String { std::env::var("TIDE_TEST_DESK").unwrap_or_else(|_| format!("tide-tests-{}", std::process::id())) }
@@ -941,6 +941,32 @@ pub mod tests {
         assert_eq!((w.as_str(), u.unwrap().paths()), ("2 of 3 done again. Something else has the other names now", ["x.txt", "z.txt"].map(|n| p("Out").join(n)).to_vec()));
         assert_eq!(std::fs::read(p(r"Out\y.txt")).unwrap(), b"other");
     }
+    /// Old programs, and Windows itself for some temporary folders, say "PICTUR~1" for "Pictures of the sea".
+    #[test]
+    fn short_names_are_the_same_things() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("short names");
+        let a = d.put(r"Pictures of the sea\one long name.txt", b"a");
+        let to = d.0.join("Somewhere else entirely");
+        std::fs::create_dir(&to).unwrap();
+        let short = |p: &Path| { let mut b = vec![0u16; 999]; let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(PCWSTR(wide(p).as_ptr()), Some(&mut b)) } as usize; PathBuf::from(String::from_utf16_lossy(&b[..n])) };
+        let (sa, sto) = (short(&a), short(&to));
+        // A drive can be told to make no short names. Then there is nothing to mix up.
+        if alike(&sa, &a) { return; }
+        assert_eq!(spelled(&sa), a);
+        assert_eq!(unshort(sto.join("not~there.txt")), to.join("not~there.txt"), "what is not there yet still has its folder");
+        let there = to.join("one long name.txt");
+        for op in [Op::Put(vec![sa.clone()], sto.clone(), false), Op::Put(vec![sa.clone()], sto.clone(), true), Op::Bin(vec![sa.clone()]), Op::Sort(vec![(sa.clone(), sto.join("one long name.txt"))])] {
+            let (said, moved, came) = (format!("{op:?}"), !matches!(op, Op::Put(_, _, false)), !matches!(op, Op::Bin(_)));
+            let (done, w) = run_op(0, op).unwrap();
+            assert!(a.exists() != moved && there.exists() == came, "{said}: {w}");
+            run_op(0, Op::Undo(done.expect(&said))).unwrap();
+            assert!(a.exists() && !there.exists(), "{said}, undone");
+        }
+        let (r, _) = run_op(0, Op::Rename(sa, "other long name.txt".into())).unwrap();
+        assert_eq!(r.unwrap().paths(), [a.clone(), a.with_file_name("other long name.txt")]);
+    }
     #[test]
     fn a_long_list_names_the_same_things_as_one_by_one() {
         let _alone = quiet();
@@ -1366,6 +1392,30 @@ pub enum Op { Bin(Vec<PathBuf>), Rename(PathBuf, String), Renames(Vec<(PathBuf, 
     Turn(PathBuf, bool),
     /// Files that something else has just made, so that they can be undone.
     Made(Vec<PathBuf>) }
+impl Op {
+    /// With whole names: Windows tells what it did in those, and what is told in other names than were asked is taken for something else.
+    fn whole(self) -> Op {
+        let all = |v: Vec<PathBuf>| v.into_iter().map(unshort).collect::<Vec<_>>();
+        match self {
+            Op::Bin(v) => Op::Bin(all(v)),
+            Op::Rename(p, n) => Op::Rename(unshort(p), n),
+            Op::Renames(v) => Op::Renames(v.into_iter().map(|(p, n)| (unshort(p), n)).collect()),
+            Op::Picture(p, b) => Op::Picture(unshort(p), b),
+            Op::Folder(p) => Op::Folder(unshort(p)),
+            Op::Put(v, to, moving) => Op::Put(all(v), unshort(to), moving),
+            Op::Copy2(v) => Op::Copy2(all(v)),
+            Op::Text(p) => Op::Text(unshort(p)),
+            Op::Gather(v) => Op::Gather(all(v)),
+            Op::Unpack(p) => Op::Unpack(unshort(p)),
+            Op::Pack(v, n) => Op::Pack(all(v), n),
+            Op::Sort(v) => Op::Sort(v.into_iter().map(|(a, b)| (unshort(a), unshort(b))).collect()),
+            Op::Turn(p, right) => Op::Turn(unshort(p), right),
+            Op::Made(v) => Op::Made(all(v)),
+            // These come from what was done before.
+            op @ (Op::Undo(_) | Op::Sure(..)) => op,
+        }
+    }
+}
 
 /// Work that other parts of Tide do. `main` sets them once, before the first window.
 pub struct Makers {
@@ -1524,6 +1574,7 @@ type Out = std::result::Result<(Option<Done>, String), String>;
 /// Taking something back gives `Done::Undone`, and `Op::Undo` of that does it again.
 pub fn run_op(owner: isize, op: Op) -> Out {
     ARRIVED.take();
+    let op = op.whole();
     // What Tide itself has to say about it, once it is known which files came of it.
     act(owner, op).map(|(d, w)| (d.map(|d| match d { Done::Undone(was, by) => Done::Undone(was, Box::new(by.sealed())), d @ (Done::Fixed(..) | Done::Coll(..)) => d, d => d.sealed() }), w))
 }
@@ -2007,9 +2058,9 @@ fn clean(p: &Path) -> PathBuf {
     for c in p.components() { match c { std::path::Component::ParentDir => { if clean.parent().is_some() { clean.pop(); } } std::path::Component::CurDir => {} c => clean.push(c) } }
     clean
 }
-/// The same place, written the way it is on disk.
+/// The same place, written the way it is on disk, and with its whole name where somebody gave the short one of old programs.
 pub fn spelled(p: &Path) -> PathBuf {
-    let p = &clean(p);
+    let p = &unshort(clean(p));
     let n = item(p).ok().and_then(|i| unsafe { let s = i.GetDisplayName(SIGDN_FILESYSPATH).ok()?; let t = s.to_string().ok(); CoTaskMemFree(Some(s.0 as _)); t }).map(PathBuf::from);
     n.filter(|n| alike(n, p)).unwrap_or_else(|| p.to_path_buf())
 }
@@ -2072,7 +2123,8 @@ fn unshort(p: PathBuf) -> PathBuf {
     let w = tide_core::dir::wide(&p, "");
     let mut b = vec![0u16; 33_000];
     let n = unsafe { windows::Win32::Storage::FileSystem::GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut b)) } as usize;
-    if n == 0 || n >= b.len() { return p; }
+    // What is not there any more, or not yet, still lies in a folder that has a name.
+    if n == 0 || n >= b.len() { return match (p.parent(), p.file_name()) { (Some(d), Some(n)) => unshort(d.to_path_buf()).join(n), _ => p }; }
     bare(&String::from_utf16_lossy(&b[..n]))
 }
 /// Hears from Windows what every file ended up being called.
