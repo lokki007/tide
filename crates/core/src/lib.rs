@@ -2,9 +2,11 @@
 pub mod ask;
 pub mod clear;
 pub mod dir;
+pub mod grep;
 pub mod index;
 pub mod kind;
 pub mod landed;
+pub mod near;
 pub mod paths;
 pub mod projects;
 pub mod rename;

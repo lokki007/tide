@@ -2,11 +2,11 @@
 //!
 //! Names are kept in lower case in one long string. One bit per byte remembers which letters were
 //! capitals, so the original comes back without storing it twice.
-use crate::ask::Ask;
+use crate::ask::{like, Ask};
 use crate::kind::{self, Kind};
 use memchr::memmem;
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -40,21 +40,20 @@ fn key(parent: u32, lower: &[u8]) -> u64 {
     for &b in lower { h = (h ^ b as u64).wrapping_mul(0x100000001b3); }
     h ^ (h >> 29)
 }
+/// The small form of a letter, if it takes as many bytes and can be turned back exactly.
+pub(crate) fn small(c: char) -> char {
+    let mut l = c.to_lowercase();
+    match (l.next(), l.next()) { (Some(one), None) if one != c && one.len_utf8() == c.len_utf8() && one.to_uppercase().eq(std::iter::once(c)) => one, _ => c }
+}
 /// Lower-case form plus the positions that were capitals. Letters that change length stay as they are.
-fn fold(name: &str) -> (Vec<u8>, Vec<usize>) {
+pub(crate) fn fold(name: &str) -> (Vec<u8>, Vec<usize>) {
     let mut out = Vec::with_capacity(name.len());
     let mut caps = Vec::new();
     for c in name.chars() {
-        let mut l = c.to_lowercase();
-        let one = l.next().unwrap_or(c);
         let mut b = [0u8; 4];
-        // Only fold letters that can be turned back exactly.
-        if one != c && l.next().is_none() && one.len_utf8() == c.len_utf8() && one.to_uppercase().eq(std::iter::once(c)) {
-            caps.push(out.len());
-            out.extend_from_slice(one.encode_utf8(&mut b).as_bytes());
-        } else {
-            out.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
-        }
+        let one = small(c);
+        if one != c { caps.push(out.len()); }
+        out.extend_from_slice(one.encode_utf8(&mut b).as_bytes());
     }
     (out, caps)
 }
@@ -70,7 +69,7 @@ impl Volume {
     }
     pub fn len(&self) -> usize { self.parent.len() }
     pub fn is_empty(&self) -> bool { self.parent.is_empty() }
-    fn span(&self, i: u32) -> (usize, usize) {
+    pub(crate) fn span(&self, i: u32) -> (usize, usize) {
         let i = i as usize;
         (if i == 0 { 0 } else { self.ends[i - 1] as usize }, self.ends[i] as usize)
     }
@@ -169,6 +168,8 @@ impl Volume {
     fn fill(&mut self, id: u32, p: &Path, depth: u32) {
         if depth > 40 || self.shut(id) { return; }
         let Ok(items) = crate::dir::list(p) else { return };
+        // Looked into, and nothing side by side: a folder that still has 0 here was never read.
+        self.size[id as usize] = self.len() as u64;
         for it in items {
             let child = self.add(id, New { name: &it.name, flags: flags_for(&it.name, it.dir, if it.hidden { 2 } else { 0 }), size: it.size, landed: it.landed });
             if it.dir && child != NONE && !crate::dir::is_link(&it.path) { self.fill(child, &it.path, depth + 1); }
@@ -179,22 +180,71 @@ impl Volume {
         while i != NONE { if self.flags[i as usize] & DEAD != 0 { return false; } i = self.parent[i as usize]; }
         true
     }
-    /// The best `limit` names for these words, as (score, id).
+    /// The best `limit` names for what was asked, as (score, id), best first. Every reading of the words gets its
+    /// share. A few milliseconds, so for a thread of its own. Drives are better asked together: `find`.
     pub fn search(&self, ask: &Ask, limit: usize, now: u32) -> Vec<(i32, u32)> {
-        if self.is_empty() { return vec![]; }
-        let at = match &ask.within { Some(p) => match self.folder(p) { Some(i) => i, None => return vec![] }, None => NONE };
-        if ask.words.is_empty() {
-            // Only a kind or a time was named: the newest of those.
-            let mut v: Vec<(i32, u32)> = (0..self.len() as u32).into_par_iter().filter(|&i| self.flags[i as usize] & (DEAD | QUIET | HIDDEN) == 0 && self.fits(i, ask, at)).map(|i| (self.landed[i as usize] as i32, i)).collect();
-            v.par_sort_unstable_by(|x, y| y.cmp(x));
-            return v.into_iter().filter(|&(_, i)| self.alive(i)).take(limit).collect();
+        let (up, low) = self.tiers(ask, limit, now);
+        share(up, low, limit).into_iter().map(|(s, (i, _))| (s, i)).collect()
+    }
+    /// What the readings find: those that stand above, and those below. With each id the number of its reading.
+    fn tiers(&self, ask: &Ask, limit: usize, now: u32) -> (Tier<(u32, u8)>, Tier<(u32, u8)>) {
+        let (mut up, mut low) = (vec![], vec![]);
+        if self.is_empty() || limit == 0 { return (up, low); }
+        let top = std::iter::once(ask).chain(&ask.also).map(|a| a.rank).max().unwrap_or(0);
+        for (n, a) in std::iter::once(ask).chain(&ask.also).take(u8::MAX as usize).enumerate() {
+            let Some(p) = Plan::new(self, ask, a) else { break };
+            (if a.rank == top { &mut up } else { &mut low }).extend(self.hits(&p, limit, now).into_iter().map(|(s, i)| (s.saturating_add(a.rank), (i, n as u8))));
         }
-        let folded: Vec<Vec<u8>> = ask.words.iter().map(|w| fold(w).0).collect();
-        // Any of the words may be the one in the name while the others name folders above it.
-        let mut hits: Vec<(i32, u32)> = (0..folded.len()).flat_map(|lead| self.pass(&folded, lead, ask, at, limit, now)).collect();
-        hits.par_sort_unstable_by(|x, y| y.cmp(x));
-        let mut seen = std::collections::HashSet::new();
-        hits.into_iter().filter(|&(_, i)| seen.insert(i) && self.alive(i)).take(limit).collect()
+        (up, low)
+    }
+    /// The best of one reading. No order, and a name may come more than once.
+    fn hits(&self, p: &Plan, limit: usize, now: u32) -> Vec<(i32, u32)> {
+        // Every find has to fit the patterns, so the longest piece of one is the quickest way to them.
+        if let Some(l) = &p.piece { return self.pass(l, None, p, limit, now); }
+        if !p.words.is_empty() && p.like.is_empty() {
+            // Any of the words may be the one in the name while the others name folders above it.
+            return (0..p.words.len()).flat_map(|n| self.pass(&p.words[n], Some(n), p, limit, now)).collect();
+        }
+        // Only a kind, a size or a time was named: the newest of those.
+        let bare = p.words.is_empty() && p.like.is_empty();
+        self.chunks(|lo, hi| {
+            let out = (lo as u32..hi as u32).filter(|&i| { let f = self.flags[i as usize]; f & DEAD == 0 && (!bare || f & (QUIET | HIDDEN) == 0) && self.fits(i, p) })
+                .filter_map(|i| if bare { Some(((self.landed[i as usize] / 2) as i32, i)) } else { self.score(i, p, None, now).map(|s| (s, i)) }).collect();
+            self.best(out, limit, p)
+        })
+    }
+    /// The whole list in pieces, on all processors.
+    pub(crate) fn chunks<T: Send>(&self, f: impl Fn(usize, usize) -> Vec<T> + Sync) -> Vec<T> {
+        let n = self.len();
+        let step = 65_536;
+        (0..n.div_ceil(step)).into_par_iter().flat_map_iter(|c| f(c * step, ((c + 1) * step).min(n))).collect()
+    }
+    /// The `want` best of these that are really there and not left out. That takes a walk up the folders, so only
+    /// those that get that far are looked at.
+    pub(crate) fn best(&self, mut v: Vec<(i32, u32)>, want: usize, p: &Plan) -> Vec<(i32, u32)> {
+        let (mut out, mut from, mut n) = (Vec::new(), 0, want);
+        while from < v.len() && out.len() < want {
+            let rest = &mut v[from..];
+            n = n.min(rest.len());
+            if n < rest.len() { rest.select_nth_unstable_by(n - 1, |a, b| b.cmp(a)); }
+            rest[..n].sort_unstable_by(|a, b| b.cmp(a));
+            out.extend(rest[..n].iter().copied().filter(|&(_, i)| self.stays(i, p)));
+            from += n;
+            n = n.saturating_mul(2);
+        }
+        out.truncate(want);
+        out
+    }
+    /// Whether it and all folders above it are there, and nothing among them was left out. Goes up to the folder
+    /// that is searched and no further: that one was chosen on purpose.
+    fn stays(&self, i: u32, p: &Plan) -> bool {
+        if p.not_like.iter().any(|l| like(l, self.lower(i))) { return false; }
+        let mut up = i;
+        while up != NONE && up != p.at {
+            if self.flags[up as usize] & DEAD != 0 || p.skip.contains(&up) || p.not.iter().any(|w| w.find(self.lower(up)).is_some()) { return false; }
+            up = self.parent[up as usize];
+        }
+        true
     }
     /// Whether `i` lies in the folder `at`, however deep.
     fn inside(&self, i: u32, at: u32) -> bool { let mut up = self.parent[i as usize]; while up != NONE { if up == at { return true; } up = self.parent[up as usize]; } at == NONE }
@@ -211,32 +261,39 @@ impl Volume {
         v.truncate(limit);
         v.into_iter().map(|x| x.1).collect()
     }
-    fn fits(&self, i: u32, a: &Ask, at: u32) -> bool {
-        let t = self.landed[i as usize];
+    pub(crate) fn fits(&self, i: u32, p: &Plan) -> bool {
+        let (a, t) = (p.ask, self.landed[i as usize]);
         if t < a.since || t >= a.until { return false; }
-        if at != NONE && !self.inside(i, at) { return false; }
         let d = self.flags[i as usize] & DIR != 0;
-        if a.group != kind::Group::All && !a.group.has(if d { Kind::Folder } else { kind::of(&String::from_utf8_lossy(self.lower(i))) }) { return false; }
-        match a.kind { None => a.since == 0 || !d, Some(Kind::Folder) => d, Some(k) => !d && std::str::from_utf8(self.lower(i)).is_ok_and(|n| kind::of(n) == k) }
+        if a.min > 0 || a.max < u64::MAX {
+            // A folder is as large as what is in it, but only somebody who asks for folders wants to know.
+            let n = if d { match &p.totals { Some(t) => t.of(i).bytes, None => return false } } else { self.size[i as usize] };
+            if n < a.min || n > a.max { return false; }
+        }
+        if d && (a.dims.is_some() || a.inside.is_some()) { return false; }
+        if p.at != NONE && !self.inside(i, p.at) { return false; }
+        let kind = || if d { Kind::Folder } else { std::str::from_utf8(self.lower(i)).map_or(Kind::Other, kind::of) };
+        if p.group != kind::Group::All && !p.group.has(kind()) { return false; }
+        if !match a.kind { None => a.since == 0 || !d || p.group == kind::Group::Folders, Some(Kind::Folder) => d, Some(k) => !d && kind() == k } { return false; }
+        if a.dims.is_some() && !matches!(kind(), Kind::Picture | Kind::Video) { return false; }
+        p.like.iter().all(|l| like(l, self.lower(i)))
     }
-    fn pass(&self, folded: &[Vec<u8>], lead: usize, ask: &Ask, within: u32, limit: usize, now: u32) -> Vec<(i32, u32)> {
-        let finder = memmem::Finder::new(&folded[lead]);
-        let n = self.len();
-        let step = 65_536;
-        (0..n.div_ceil(step)).into_par_iter().flat_map_iter(|c| {
-            let (lo, hi) = (c * step, ((c + 1) * step).min(n));
+    /// Every name with `find` in it. `lead`: which of the words that is, if it is one.
+    fn pass(&self, find: &memmem::Finder, lead: Option<usize>, p: &Plan, limit: usize, now: u32) -> Vec<(i32, u32)> {
+        let long = find.needle().len();
+        self.chunks(|lo, hi| {
             let (a, b) = (self.span(lo as u32).0, self.ends[hi - 1] as usize);
             let hay = &self.names[a..b];
             let mut out = Vec::new();
             let mut at = 0;
             let mut id = lo;
-            while let Some(p) = finder.find(&hay[at..]) {
-                let pos = a + at + p;
+            while let Some(f) = find.find(&hay[at..]) {
+                let pos = a + at + f;
                 id += self.ends[id..hi].partition_point(|&e| e as usize <= pos);
                 let (s, e) = self.span(id as u32);
                 // A match may not run over into the next name.
-                if pos + folded[lead].len() <= e {
-                    if let Some(sc) = self.fits(id as u32, ask, within).then(|| self.score(id as u32, folded, lead, pos - s, now)).flatten() { out.push((sc, id as u32)); }
+                if pos + long <= e {
+                    if let Some(sc) = self.fits(id as u32, p).then(|| self.score(id as u32, p, lead.map(|n| (n, pos - s)), now)).flatten() { out.push((sc, id as u32)); }
                     at = e - a;
                     id += 1;
                     if id >= hi { break; }
@@ -244,44 +301,135 @@ impl Volume {
                     at = pos + 1 - a;
                 }
             }
-            if out.len() > limit * 4 { out.select_nth_unstable_by(limit * 4, |x, y| y.cmp(x)); out.truncate(limit * 4); }
-            out
-        }).collect()
+            self.best(out, limit, p)
+        })
     }
-    fn score(&self, id: u32, words: &[Vec<u8>], lead: usize, pos: usize, now: u32) -> Option<i32> {
+    /// `lead`: a word whose place in the name is known.
+    fn score(&self, id: u32, p: &Plan, lead: Option<(usize, usize)>, now: u32) -> Option<i32> {
         let name = self.lower(id);
-        let f = self.flags[id as usize];
-        if f & DEAD != 0 { return None; }
-        let mut s = 0;
-        for (i, w) in words.iter().enumerate() {
-            let at = if i == lead { Some(pos) } else { memmem::find(name, w) };
+        if self.flags[id as usize] & DEAD != 0 { return None; }
+        let mut s = if p.like.is_empty() { 0 } else { 160 };
+        for (i, w) in p.words.iter().enumerate() {
+            let at = match lead { Some((l, pos)) if l == i => Some(pos), _ => w.find(name) };
+            let long = w.needle().len();
             match at {
                 Some(p) => {
                     s += 100;
                     if p == 0 { s += 60 } else if !name[p - 1].is_ascii_alphanumeric() && name[p - 1] < 128 { s += 35 }
-                    if p == 0 && w.len() == name.len() { s += 120 }
+                    if p == 0 && long == name.len() { s += 120 }
                     // The whole name but for the extension.
-                    else if p == 0 && name.get(w.len()) == Some(&b'.') { s += 70 }
+                    else if p == 0 && name.get(long) == Some(&b'.') { s += 70 }
                 }
                 // A word may also name one of the folders above.
-                None => {
-                    let mut up = self.parent[id as usize];
-                    loop {
-                        if up == NONE { return None; }
-                        if memmem::find(self.lower(up), w).is_some() { s += 40; break; }
-                        up = self.parent[up as usize];
-                    }
-                }
+                None => { if !self.above(id, |up| w.find(up).is_some()) { return None; } s += 40; }
             }
         }
-        s -= (name.len() as i32 / 4).min(25);
+        Some(s + self.weight(id, now))
+    }
+    /// Whether a folder above it has such a name.
+    pub(crate) fn above(&self, id: u32, f: impl Fn(&[u8]) -> bool) -> bool {
+        let mut up = self.parent[id as usize];
+        while up != NONE { if f(self.lower(up)) { return true; } up = self.parent[up as usize]; }
+        false
+    }
+    /// What speaks for a file whatever was asked: a short name, a good place, and that it is new.
+    pub(crate) fn weight(&self, id: u32, now: u32) -> i32 {
+        let f = self.flags[id as usize];
+        let mut s = -(self.lower(id).len() as i32 / 4).min(25);
         if f & DIR != 0 { s += 25 }
         if f & QUIET != 0 { s -= 110 }
         if f & HIDDEN != 0 { s -= 30 }
         if self.parent[id as usize] == NONE { s += 25 }
         let days = now.saturating_sub(self.landed[id as usize]) / 86_400;
-        s += match days { 0 => 40, 1..=6 => 28, 7..=30 => 16, 31..=180 => 6, _ => 0 };
-        Some(s)
+        s + match days { 0 => 40, 1..=6 => 28, 7..=30 => 16, 31..=180 => 6, _ => 0 }
+    }
+    /// What every folder holds, with all that is below it. A fraction of a second, so for a thread of its own.
+    /// Something with two names on the drive counts twice, as it does in Explorer.
+    pub fn totals(&self) -> Totals {
+        let n = self.len();
+        let mut all: Vec<Total> = vec![Total::default(); n];
+        let mut root = Total::default();
+        let own = |i: usize| -> Option<Total> {
+            let f = self.flags[i];
+            if f & DEAD != 0 { None } else if f & DIR == 0 { Some(Total { bytes: self.size[i], files: 1, part: false }) } else { Some(Total { part: self.shut(i as u32), ..Default::default() }) }
+        };
+        // Whatever stands in the list, what lies beyond it is nobody's folder.
+        let put = |all: &mut [Total], root: &mut Total, i: usize, t: Total| {
+            let up = self.parent[i];
+            if let Some(u) = if up == NONE { Some(root) } else { all.get_mut(up as usize) } { u.bytes = u.bytes.saturating_add(t.bytes); u.files = u.files.saturating_add(t.files); u.part |= t.part; }
+        };
+        if self.parent.par_iter().enumerate().all(|(i, &p)| p == NONE || (p as usize) < i) {
+            // A folder is always listed before what is in it. From the end, each is complete when its turn comes.
+            for i in (0..n).rev() {
+                let Some(t) = own(i) else { all[i] = Total::default(); continue };
+                let t = Total { bytes: t.bytes.saturating_add(all[i].bytes), files: t.files + all[i].files, part: t.part | all[i].part };
+                put(&mut all, &mut root, i, t);
+                if self.flags[i] & DIR != 0 { all[i] = t; }
+            }
+        } else {
+            // Any other order: a folder is done when all that is in it is.
+            let mut open = vec![0u32; n];
+            for &p in &self.parent { if let Some(o) = open.get_mut(p as usize) { *o += 1; } }
+            let mut todo: Vec<u32> = (0..n as u32).filter(|&i| open[i as usize] == 0).collect();
+            while let Some(i) = todo.pop() {
+                let i = i as usize;
+                let t = own(i).map(|t| Total { bytes: t.bytes.saturating_add(all[i].bytes), files: t.files.saturating_add(all[i].files), part: t.part | all[i].part });
+                if let Some(t) = t { put(&mut all, &mut root, i, t); }
+                all[i] = t.filter(|_| self.flags[i] & DIR != 0).unwrap_or_default();
+                if let Some(o) = open.get_mut(self.parent[i] as usize) { *o -= 1; if *o == 0 { todo.push(self.parent[i]); } }
+            }
+        }
+        // Only folders are kept, which are few beside the files.
+        let ids: Vec<u32> = (0..n as u32).into_par_iter().filter(|&i| self.flags[i as usize] & (DIR | DEAD) == DIR).collect();
+        let each = ids.iter().map(|&i| all[i as usize]).collect();
+        Totals { ids, each, root }
+    }
+    /// What nobody should be told to tidy up: whatever is hidden or belongs to Windows, a program or a project,
+    /// with all that is in it. `repos`: from `repos`.
+    fn others(&self, i: u32, repos: &HashSet<u32>) -> bool {
+        let mut up = i;
+        while up != NONE {
+            if self.flags[up as usize] & (DEAD | HIDDEN | QUIET) != 0 || repos.contains(&up) { return true; }
+            up = self.parent[up as usize];
+        }
+        false
+    }
+    /// Folders that somebody keeps the history of.
+    fn repos(&self) -> HashSet<u32> {
+        self.chunks(|lo, hi| (lo as u32..hi as u32).filter(|&i| matches!(self.lower(i), b".git" | b".hg" | b".svn") && self.flags[i as usize] & DEAD == 0).map(|i| self.parent[i as usize]).filter(|&p| p != NONE).collect()).into_iter().collect()
+    }
+    /// The largest files of at least `min_bytes` that came before `before`, largest first. What is hidden or belongs
+    /// to Windows, a program or a project is left out. Some milliseconds, so for a thread of its own.
+    pub fn large_old(&self, min_bytes: u64, before: u32, limit: usize) -> Vec<u32> {
+        let repos = self.repos();
+        let mut v = self.chunks(|lo, hi| (lo..hi).filter(|&i| self.flags[i] & (DIR | DEAD | HIDDEN | QUIET) == 0 && self.size[i] >= min_bytes && self.landed[i] < before && !self.others(i as u32, &repos)).map(|i| (self.size[i], i as u32)).collect());
+        v.par_sort_unstable_by(|a, b| b.cmp(a));
+        v.truncate(limit);
+        v.into_iter().map(|x| x.1).collect()
+    }
+    /// Folders with no file anywhere below, only the topmost of each. What is hidden, belongs to Windows, a program
+    /// or a project, or was not looked into is left out, and so are the folders every user has. A fraction of a second.
+    /// The list can be behind, and does not know which folders may not be read: ask `still_empty` before showing one.
+    pub fn empty_dirs(&self, limit: usize) -> Vec<u32> {
+        if self.is_empty() { return vec![]; }
+        let t = self.totals();
+        // Not looked into: a link, or one of those nobody wants to see. A list made by hand can't say.
+        let blind: Vec<u32> = t.ids.par_iter().copied().filter(|&i| self.shut(i) || self.scanned != 0 && self.size[i as usize] == 0).collect();
+        let mut full: HashSet<u32> = HashSet::new();
+        for i in blind { let mut up = i; while up != NONE && full.insert(up) { up = self.parent[up as usize]; } }
+        let repos = self.repos();
+        let bare = |i: u32| t.of(i).files == 0 && !full.contains(&i) && !self.others(i, &repos) && !self.given(i);
+        let mut v: Vec<u32> = t.ids.par_iter().copied().filter(|&i| t.of(i).files == 0 && bare(i) && { let up = self.parent[i as usize]; up == NONE || !bare(up) }).collect();
+        v.truncate(limit);
+        v
+    }
+    /// Folders that Windows makes for everybody and misses when they are gone.
+    fn given(&self, i: u32) -> bool {
+        let up = self.parent[i as usize];
+        if up == NONE { return matches!(self.lower(i), b"users" | b"perflogs" | b"inetpub"); }
+        let top = self.parent[up as usize];
+        if top == NONE { return self.lower(up) == b"users"; }
+        self.parent[top as usize] == NONE && self.lower(top) == b"users" && matches!(self.lower(i), b"music" | b"videos" | b"pictures" | b"documents" | b"downloads" | b"desktop" | b"contacts" | b"favorites" | b"links" | b"searches" | b"saved games" | b"3d objects" | b"onedrive")
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
@@ -325,6 +473,104 @@ impl Volume {
         Some(v)
     }
     pub fn bytes(&self) -> usize { self.names.len() + self.caps.len() + self.len() * (4 + 4 + 8 + 4 + 1) + self.fresh.capacity() * 17 }
+}
+/// What lies in a folder and below it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Total { pub bytes: u64, pub files: u32,
+    /// Some folder below is only listed and was not looked into, so it is really more.
+    pub part: bool }
+/// 20 bytes for each folder of the drive, so 15 MB when there are 5 million names. While it is worked out, 16 for every name.
+pub struct Totals { ids: Vec<u32>, each: Vec<Total>, root: Total }
+impl Totals {
+    /// `NONE` is the whole drive. A file, or a folder that is gone, holds nothing.
+    pub fn of(&self, id: u32) -> Total { if id == NONE { self.root } else { self.ids.binary_search(&id).map_or(Total::default(), |i| self.each[i]) } }
+}
+/// Whether there is still no file in this folder or below, asked of the disk. Anything that can't be read, leads
+/// somewhere else or takes too long to look through counts as something. For a worker.
+pub fn still_empty(p: &Path, stop: &std::sync::atomic::AtomicBool) -> bool {
+    if crate::dir::leads_out(p) || crate::dir::is_link(p) { return false; }
+    let mut todo = vec![p.to_path_buf()];
+    let mut left = 10_000;
+    while let Some(d) = todo.pop() {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) || left == 0 { return false; }
+        left -= 1;
+        let mut bare = true;
+        let ok = crate::dir::each(&d, |r| {
+            if !r.is_dir() || r.is_link() { bare = false; } else { todo.push(d.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name))); }
+        });
+        if ok.is_err() || !bare { return false; }
+    }
+    true
+}
+
+type Tier<T> = Vec<(i32, T)>;
+/// Something that can be found twice: the same place counts once, whichever reading it came from.
+trait Place { type Id: Eq + std::hash::Hash; fn id(&self) -> Self::Id; }
+impl Place for (u32, u8) { type Id = u32; fn id(&self) -> u32 { self.0 } }
+impl Place for (usize, u32, u8) { type Id = (usize, u32); fn id(&self) -> (usize, u32) { (self.0, self.1) } }
+/// The best `limit` of both, those from `up` first. When there are too many, `low` still gets a quarter, or
+/// nobody would ever see that a word can be meant another way.
+fn share<T: Place + Copy + Ord + Send>(mut up: Tier<T>, mut low: Tier<T>, limit: usize) -> Tier<T> {
+    let mut have = HashSet::new();
+    for v in [&mut up, &mut low] {
+        v.par_sort_unstable_by(|a, b| b.cmp(a));
+        let mut n = 0;
+        v.retain(|x| n < limit && have.insert(x.1.id()) && { n += 1; true });
+    }
+    let l = low.len().min((limit / 4).max(limit.saturating_sub(up.len())));
+    up.truncate(limit - l);
+    up.extend_from_slice(&low[..l]);
+    up
+}
+/// One find on one of several drives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Match { pub score: i32,
+    /// Which of the drives, and which name there.
+    pub vol: usize, pub id: u32,
+    /// Which reading found it, for `Ask::reading`: only that one's `dims` and `marks` are about it.
+    pub reading: usize,
+    /// Not what was typed, but close to it.
+    pub guess: bool }
+/// Everything at once, best first: all readings of each question, on all drives, and names with a slip of the
+/// finger when there are fewer than five others. `asks` is one question, once for each folder it is asked in.
+/// Milliseconds, or some 100 for slips on a very full PC. For a thread of its own.
+pub fn find(vols: &[&Volume], asks: &[Ask], limit: usize, now: u32) -> Vec<Match> {
+    let (mut up, mut low) = (vec![], vec![]);
+    for a in asks { for (n, v) in vols.iter().enumerate() {
+        let (u, l) = v.tiers(a, limit, now);
+        up.extend(u.into_iter().map(|(s, (i, r))| (s, (n, i, r))));
+        low.extend(l.into_iter().map(|(s, (i, r))| (s, (n, i, r))));
+    } }
+    let found = |(score, (vol, id, r)): (i32, (usize, u32, u8)), guess| Match { score, vol, id, reading: r as usize, guess };
+    let mut out: Vec<Match> = share(up, low, limit).into_iter().map(|x| found(x, false)).collect();
+    if out.len() < 5 {
+        let mut more = vec![];
+        for a in asks { for (n, v) in vols.iter().enumerate() { more.extend(v.slips(a, limit, now).into_iter().map(|(s, (i, r))| (s, (n, i, r)))); } }
+        // Asked in several folders, one may have found what is near for another.
+        let have: HashSet<(usize, u32)> = out.iter().map(|f| (f.vol, f.id)).collect();
+        more.retain(|x| !have.contains(&x.1.id()));
+        out.extend(share(more, vec![], limit - out.len().min(limit)).into_iter().map(|x| found(x, true)));
+    }
+    out
+}
+/// A question made ready for one drive.
+pub(crate) struct Plan<'a> { pub ask: &'a Ask, group: kind::Group, pub at: u32, skip: Vec<u32>, pub words: Vec<memmem::Finder<'static>>,
+    like: Vec<Vec<u8>>, piece: Option<memmem::Finder<'static>>, not: Vec<memmem::Finder<'static>>, not_like: Vec<Vec<u8>>, totals: Option<Totals> }
+impl<'a> Plan<'a> {
+    /// `whole` says where to look, `a` is one reading of it. `None` when that place is not on this drive.
+    pub fn new(v: &Volume, whole: &Ask, a: &'a Ask) -> Option<Plan<'a>> {
+        let at = match &whole.within { Some(p) => v.folder(p)?, None => NONE };
+        let mut skip = Vec::new();
+        for p in &whole.skip { match v.folder(p) { Some(NONE) if at == NONE => return None, Some(i) if i != NONE => skip.push(i), _ => {} } }
+        let finder = |w: &[u8]| memmem::Finder::new(w).into_owned();
+        let folded = |w: &[String], wild: bool| -> Vec<Vec<u8>> { w.iter().filter(|w| !w.is_empty() && w.contains(['*', '?']) == wild).map(|w| fold(w).0).collect() };
+        let like: Vec<Vec<u8>> = a.like.iter().filter(|w| !w.is_empty()).map(|w| fold(w).0).collect();
+        let piece = like.iter().flat_map(|l| l.split(|&c| c == b'*' || c == b'?')).max_by_key(|p| p.len()).filter(|p| !p.is_empty()).map(finder);
+        let folders = a.kind == Some(Kind::Folder) || whole.group == kind::Group::Folders;
+        Some(Plan { ask: a, group: whole.group, at, skip, words: a.words.iter().filter(|w| !w.is_empty()).map(|w| finder(&fold(w).0)).collect(), piece,
+            not: folded(&a.not, false).iter().map(|w| finder(w)).collect(), not_like: folded(&a.not, true), like,
+            totals: (folders && (a.min > 0 || a.max < u64::MAX)).then(|| v.totals()) })
+    }
 }
 const MAGIC: &[u8; 8] = b"TIDEid03";
 fn block(size: u64) -> (u32, u32) { (size as u32, (size >> 32) as u32) }
