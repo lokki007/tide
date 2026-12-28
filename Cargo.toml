@@ -10,7 +10,7 @@ lto = "fat"
 codegen-units = 1
 opt-level = "s"
 strip = true
-[profile.release.package.tide-core]
+[profile.release.package.tide-find]
 opt-level = 3
 [profile.dev.package."*"]
 opt-level = 2

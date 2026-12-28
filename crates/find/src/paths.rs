@@ -56,7 +56,7 @@ pub fn read(s: &str) -> Option<PathBuf> {
     Some(PathBuf::from(t))
 }
 /// `%41` is an A, as links and our own lists write it.
-pub(crate) fn percent(s: &str) -> String {
+pub fn percent(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;

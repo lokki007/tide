@@ -15,7 +15,8 @@ target\release\tide.exe
 
 | | |
 |---|---|
-| `crates/core` | What needs no window: the list of all names, search, reading folders, making sense of pasted paths, projects, new names. |
+| `crates/find` | What a person waits for, built to be fast: the list of all names, search, reading folders and putting them in order, projects, making sense of pasted paths. |
+| `crates/core` | What else needs no window, built to be small: archives, tables, notes, the notes in pictures, new names. All of `crates/find` is found through it. |
 | `crates/app/src/main.rs` | Windows, keys, the icon by the clock, dragging. |
 | `app.rs` | What is on screen and what a click does. |
 | `view.rs`, `set.rs` | Drawing it: everything, and the settings. |

@@ -95,7 +95,7 @@ fn colours_fit_whatever_comes() {
 }
 #[test]
 fn colours_are_quick() {
-    let code = include_str!("../src/index.rs");
+    let code = include_str!("../../find/src/index.rs");
     let mut t = String::new();
     while t.len() < 1 << 20 { t.push_str(code); }
     let _ = colour(Lang::Rust, "x", State::default());
