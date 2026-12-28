@@ -1,0 +1,1209 @@
+Collection
+No name
+Open a folder to see the way to it in columns
+New collection
+Already in {}
+Added to {}
+{} folders added to {}
+{} is off the list. Its folders and files are untouched
+{} is no longer part of {}
+Everything has its usual width again
+Every folder opens in Tide now. The same switch gives them back
+Windows did not allow that: {}
+Folders open in Windows Explorer again
+Everything that was read is forgotten, and reading is off
+Forgotten
+Windows is as it was before Tide
+In which order
+What fits best
+Newest first
+Largest first
+By name
+Every key is as it came
+The rules have not moved anything yet
+Drive {}: is nearly full, {} left
+What to clear out
+That has moved. Found it in {}
+Not found on any drive
+Put it back first, then it opens
+That address could not be opened
+There is no such file beside this one
+Only links to web pages and to files beside this one are followed
+Open a folder to paste into
+Nothing to undo here
+{} is back
+{} has its folder back
+Open a folder on the other side first
+Show two folders side by side first
+Path copied
+Paths copied
+The clipboard is busy, try again
+Opening in {}
+Could not start {}
+Windows did the last thing itself, so it can't be undone here. Press again for the one before
+Open a folder first
+Terminal
+{} is needed for writing or by Windows. Choose another one
+{} is already the key for “{}”
+Use it for this one from now on? The other one then has none.
+Use it here
+Use it together with Ctrl or Alt, or take one of the F keys
+Close the settings to undo what was done with files
+Everything at {} %
+Press Enter again to start {}
+Reading your drives, {} files so far
+Getting ready
+In the Recycle Bin
+{} items
+Put back
+Delete for good
+Open the folder it is about first
+Sorted
+Only files called
+For example *.pdf or invoice*. Leave it empty for any name.
+Keep
+Only files larger than so many MB
+Only files smaller than so many MB
+Leave it empty for any size.
+New files in this folder
+Move them to this folder
+Paste or write its path. A folder that is not there yet is made when the first file comes.
+That is not the path of a folder
+Could not open a terminal here
+Folders
+Over 1 GB
+100 MB to 1 GB
+1 to 100 MB
+Under 1 MB
+Empty
+Group {}
+It is not in the Recycle Bin any more
+Nothing says where it was
+{} can't go back to where it was
+Its folder is on another computer
+Nothing was chosen
+Put back {n}
+Deleting for good
+Deleting {} items for good
+Stopped
+Deleted for good
+{} items deleted for good
+Windows would not empty the Recycle Bin
+Finding
+Moving around
+Files
+Marks and copying
+Pictures and previews
+Looking
+Tools
+All commands
+Write in the bar
+Find, or find in the preview
+Search inside files
+Keep this search as a collection
+Recent searches
+Back
+Forward
+Up
+Folders from before
+Home
+Recent folders
+Folders beside this one
+New window
+Close the window
+Bring back a closed window
+Just landed
+Projects
+Starred
+What agents made today
+Recycle Bin
+Large old files
+Empty folders
+Pictures that look alike
+First pinned folder
+Second pinned folder
+Third pinned folder
+Fourth pinned folder
+Fifth pinned folder
+Sixth pinned folder
+Seventh pinned folder
+Eighth pinned folder
+Ninth pinned folder
+Rename, also many at once
+To the Recycle Bin
+Delete
+Undo
+Redo
+What can be undone
+Copy
+Cut
+Paste, or go to a copied path
+New folder
+New folder with what is selected
+New text file
+Duplicate
+Move to
+Copy to
+Unpack here
+Put in a zip
+Copy to the other side
+Move to the other side
+What holds this file
+Turn the selection around
+Select all of the same kind
+Sort Downloads by kind
+Empty the Recycle Bin
+Put back from the Recycle Bin
+Star
+Tags
+Note
+Colour or sign for this folder
+Put in the stash
+All stashes
+Copy the path
+Copy the path in Linux style
+Copy the folder's layout as text
+Copy what is in the file
+Copy the picture
+Copy the text in the picture
+Turn to the right
+Turn to the left
+Another size or format
+Compare two files
+Slideshow
+Play or pause
+Plain text or set out nicely
+A large look
+Preview view
+List view
+Columns view
+Two folders
+Picture wall
+Timeline
+Project board
+Only the bar
+Rows or a grid
+Turn the order around
+Gather under headings
+Choose the columns
+Hidden files
+Read again
+Keep this window on top
+Terminal here
+Open in the code editor
+Open in T3 Code
+Leave this folder out of the search
+Settings
+All keys
+A short tour
+Keep a copy of the settings
+Take settings from a file
+Pin or unpin this folder
+Rules for new files
+Enter
+Esc
+Any letter
+Search every drive
+Open
+Open in a new window
+Backspace
+Space
+Leave the search
+Tab
+The next button, or the other side
+The next button with two folders
+Tab while renaming
+The next file
+F6 and Shift+F6
+Move or copy to the other side
+Larger or smaller
+Everything larger or smaller
+Page keys
+Turn the page of a PDF
+Select something first
+{} inside:
+Switch on “Say which AI agent made a file” in the settings under Privacy first
+Put it back first
+Select a zip first
+{} folders selected
+{} selected
+{} {} files selected
+{} starred
+No star any more
+Select a folder first
+Select a file first
+The picture is copied
+Reading
+There is no text in this picture
+The text is copied
+Select a picture first
+Select a film or a sound first
+Showing hidden files
+Hidden files are out of sight
+No folder is pinned there
+Downloads
+Screenshots
+Pictures
+This font is damaged.
+Windows can't show fonts right now.
+This font is too large to show here.
+The file can't be read.
+This is not a font that Windows knows.
+The quick brown fox jumps over the lazy dog
+This is not a file from Tide
+This file holds no settings of Tide
+Changed
+Pinned folders
+Collections
+Rules
+Keys of your own
+Folders left out of the search
+Looks of your own
+Theme
+Movement
+Highlight colour
+Glass
+Corners
+Space between the pieces
+Text and buttons
+Height of a line
+Pictures in a grid or on the wall
+Text in the preview
+How wide the side bar is
+How wide the preview is
+How wide the columns are
+Where two sides meet
+How wide a column of the list is
+Folders first
+Open with one click
+Dates
+Mark what just came in
+Stay ready after the last window closes
+A new window shows
+Slide down with a key
+Projects and tools
+Find words in screenshots
+Say which AI agent made a file
+Remember folders
+Follow the light and dark of Windows
+By day
+By night
+Your own look
+Font
+On the first screen
+In the side bar
+What is folded up
+Sizes of folders
+How many things are in a folder
+A bar for the size
+Changes that Git knows of
+Delete the zip after unpacking
+Tell when a drive is nearly full
+Large files start at
+Old files start at
+Sound
+A picture of the slideshow stays
+Paths in Linux style
+Language
+Plain text in the preview
+Something else
+On
+Off
+As Windows has it
+A look
+Everything in this file is set like that already
+Take these settings?
+This is what changes. New rules come in switched off.
+This is what changes. Your files stay as they are.
+Take them
+The settings are taken over
+This is your look now
+This file holds no look for Tide
+Keep this look
+Under which name?
+Kept
+A program
+another program
+{} can't be closed from here. Close it yourself, then try again
+{} is still open. Maybe it is asking something
+The file goes on. Open it to see the rest.
+Picture
+That is locked with a password. Open the archive with the program it was made with
+{} files
+Copied
+Empty folder
+{} more
+{} %, wheel to change, two clicks for all of it
+None
+Find in this file
+The one before
+The next one
+Close
+{} files, {} unpacked
+Nothing in it
+{} of {}
+The page before
+The next page
+Play
+Pause
+Another program uses that key already
+No closed window to bring back
+This window stays on top
+This window is among the others again
+Tide settings
+My look
+Settings of Tide
+A look for Tide
+Saved
+Open Tide
+Open Windows Explorer
+Give folders back to Explorer
+Open every folder in Tide
+Quit Tide
+Every folder opens in Tide
+Change
+Mark
+Copy as
+List
+Show in
+Open in {}
+Open in Windows Explorer
+Unpin from the side
+Pin to the side
+Search in this folder again
+Open the folder it is in to rename it
+As it is
+Type, and it is found
+Any letter searches every drive at once. Try “pdf last week”, “over 1 GB” or “inside: invoice” to look inside files.
+Look without opening
+Choose a file and it shows itself on the right: pictures, films, PDFs, tables, code, zips and fonts. Space makes it large.
+Everything has one box
+Ctrl+Shift+P opens a box with everything Tide can do, each with its key. Whatever you forget, it is there.
+Eight ways to look
+The small drawing at the top right changes the view: a list, columns, two folders side by side, a picture wall, a timeline.
+Nothing is lost
+Ctrl+Z takes things back, also many at once, and deleting goes to the Recycle Bin. The wheel at the top has all settings. Windows itself is not changed until you say so there.
+The file is free now
+What do you want to do?
+Find one
+In {}
+Back to
+Forward to
+Nothing yet
+Forget them
+Undo this one and what came after it?
+{} newer things are undone first, the last one first.
+Undo them all
+and {} after it
+Move
+Type the name of a folder, or paste a path
+Tags for {n}
+Find a tag, or write a new one
+Red
+Orange
+Green
+Blue
+Purple
+Important
+New tag {}
+Change or remove tags
+Tag {}
+Another name
+Another name for this tag
+Rename
+Show everything with it
+Remove the tag everywhere
+Remove this tag from every file?
+The files themselves are untouched.
+Remove
+This colour
+Note on {}
+Kept by Tide, beside the file. A search finds it.
+Colour or sign for {}
+This sign
+Like any other folder
+Stashes
+Find one, or write a new name
+Stash
+New stash
+New stash {}
+A name for the new stash
+Make it
+Rename this stash
+Another name for this stash
+Remove this stash
+The files stay where they are
+Gather under
+Nothing
+The date
+The kind
+The size
+Columns here
+{} further left
+As they came
+{} is searched again
+{} is left out of the search from now on
+{} is no longer pinned
+{} is pinned to the side
+Another name here
+What to call it here
+Only in the side bar. The folder keeps its name. Leave it empty for the real one.
+Its real name
+Under {}
+Under a new heading
+A name for the heading
+Drag other pinned folders under it, too.
+Under Pinned
+Unpin
+More
+The layout of {}
+Only what lies right in it
+Two folders deep
+Three folders deep
+Five folders deep
+All of it
+The layout is copied, cut off after {} lines
+The layout is copied, {} lines
+There is no text in there to copy
+What is in the file is copied
+What is in {} files is copied, each under its path
+Put it in a zip
+Put {} items in one zip
+The files stay where they are. The zip lands beside them.
+Make the zip
+There is no Downloads collection
+There is nothing to sort in there
+Sort {} by kind
+{} files move. It can be undone in one go.
+Move them
+No file there now fits a rule
+What the rules would do now
+The Recycle Bin is empty
+Empty the Recycle Bin?
+{} items, {}. This can't be undone.
+Emptying the Recycle Bin
+Delete it for good?
+Delete {} items for good?
+This can't be undone.
+Making {} pictures
+Select two files to compare them
+{} is not on this PC
+{} is not a text file, or it is too large
+Both say the same
+There are no pictures in this list
+Search for something first, then it can be kept
+A search inside files can't be kept: it would read them all each time
+It stands in the side bar and is looked up again each time you open it.
+Nothing to do again
+Cancel
+Nothing like that
+What holds {n}
+No program holds it now
+part of Windows
+can be asked to close
+Asked. It may want to save something first
+It is closed the usual way and may ask you to save. Nothing is forced
+Ask it to close
+Another size or format for {n}
+The longer side, in dots
+Format
+Keep where the picture was taken
+Always as new files beside the old ones. Smaller ones are never made larger.
+Make them
+The next change
+The change before
+Change {} of {}
+Go on
+{} s each
+Start
+Next
+Skip
+This PDF takes too long to read.
+This PDF is locked with a password.
+There is not enough memory for this PDF.
+This Windows comes without a reader for PDF.
+This PDF is damaged.
+This PDF is too large to show here.
+Windows can't read this picture
+This picture is too large
+Windows' part for pictures did not start
+This is a link to another computer
+It is not there any more
+This picture is only online. Open it once, then try again
+This picture can't be opened. Another program may be using it
+This picture can't be read
+This picture is damaged
+The new picture could not be made
+The clipboard is in use by another program. Try again
+Windows has no reader for your language. It can be added in Windows' settings under Language
+Windows could not read the words in this picture
+This is only a link to a picture. Turn the picture itself
+This is a folder
+This picture is protected against changes
+Raw photos can't be turned without loss
+A GIF can't be turned without loss
+A WebP picture can't be turned without loss
+HEIC and AVIF pictures can't be turned without loss
+A drawing can't be turned here
+This kind of picture can't be turned
+This PNG moves, and turning it would leave one picture of it
+This kind of PNG can't be turned without loss
+This kind of TIFF can't be turned without loss
+This picture has several pages, and only all of them could be turned together
+There is no folder for it
+Nothing can be written in this folder
+The new picture could not be written. The disk may be full
+The new picture could not be written
+The picture was changed by another program just now. Try again
+This picture is in use by another program, or can't be changed
+The picture could not be replaced, so it stays as it was
+The new size has to be at least 1
+This picture moves, and a copy would hold only the start of it
+A name is needed
+There is already a file called {}
+The file is gone.
+This leads to another computer, so it is not opened here.
+This file is still online. Open it to fetch it.
+You are not allowed to read this file.
+Another program is using this file.
+This is not a file.
+The file is empty.
+This is not a film or a sound that Windows knows.
+This film is protected and only plays in the program it was bought for.
+There is no speaker or headphone to play this on.
+Windows is too busy to play this.
+Windows can't play this kind of film or sound.
+The graphics card was interrupted. Open it again.
+The file is damaged.
+Windows can't play this kind of film or sound, or the file is damaged.
+This Windows comes without the part that plays films and sound.
+The graphics card can't be used for films.
+Windows can't start its player.
+This takes too long to open.
+There is not enough memory for this film.
+Your wallpaper
+Dark glass
+Clear glass
+One sheet
+Square
+Graphite
+Warm night
+True black
+Light paper
+High contrast
+High contrast, light
+Your own
+To clear out
+Made by agents today
+Folder tree
+Drives
+List and preview
+Full list
+Columns
+Side by side
+Just the bar
+Size
+Came here
+Kind
+Ending
+Where
+Look
+Sizes
+First screen
+Search
+Privacy
+Shortcuts
+About
+Close the settings
+One theme by day and another by night, whenever Windows changes.
+From the theme
+Font and language
+The one of Windows. This is how it looks: 1234567890, il1 O0.
+This is how it looks: 1234567890, il1 O0.
+Choose
+As it came
+All but English were translated by an AI and not yet read by somebody who grew up with them. Corrections are welcome.
+Shape and movement
+Left lets more of the desktop through, right is solid.
+Clearer
+Solid
+Normal
+How things come in and settle.
+Heavy
+Springy
+Relaxed
+Quick
+Snappy
+Back to normal
+Theme, colour, shape and movement as they came.
+Reset the look
+Everything changes while you drag. Whatever you choose, text is kept readable.
+Behind everything
+Text
+Highlight
+Colour
+Strength
+Lightness
+How solid
+No gaps between the pieces.
+Keep it under a name
+Save as a file
+Take one from a file
+Remove this one
+Keep and share
+A file holds only colours, so it is safe to take one from somebody else.
+Looking for the fonts
+Windows gave no list of fonts
+Find a font
+Removed. The colours stay until you choose others
+How large things are
+Also with Ctrl and plus or minus. Ctrl and 0 is normal.
+In a list you can also hold Ctrl and turn the wheel.
+Compact
+Roomy
+There, hold Ctrl and turn the wheel.
+Over the preview, hold Ctrl and turn the wheel. A picture comes closer with the wheel alone.
+Reset these sizes
+How wide the pieces are
+Drag the line between any two pieces: the side bar, the list, the preview, the columns, the two sides. Two clicks on a line put it back. Everything you set is remembered.
+All lines
+Put them all back
+In the lists
+Files that Windows and programs keep out of sight. Also Ctrl+H.
+When a list is in order of name or kind.
+3 days ago
+A small dot on files of the last three minutes.
+Worked out from the list of file names Tide already keeps.
+Behind each line: how much of this folder it takes.
+Small marks on files that are new, changed or in conflict since the last commit.
+A right click on the headings of the full list chooses its columns. A second click on a heading turns the order around.
+Looking inside
+Notes and tables as plain text
+Otherwise headings, lists and tables are set out nicely.
+Films and music never start by themselves.
+{} seconds
+Zips
+To the Recycle Bin, and only when everything came out whole.
+Opening
+Otherwise one click chooses and two clicks open.
+When Tide starts
+All windows come back after a restart, each at its place. Folders that are gone are left out.
+The first screen
+The last folder
+All windows as they were
+For people who write code
+Your projects in the side bar, and buttons for the terminal{}.
+For tools that run in Linux on this PC.
+The arrow moves a block up.
+A click on a heading there folds a part up.
+Further up
+“Made by agents today” stays empty until “Say which AI agent made a file” is on, under Privacy.
+Reset both lists
+Not changed for so long.
+Once for each drive, when less than this is free.
+Never
+What you can type
+invoice pdf last week
+Words, kinds and days together
+over 1 GB, under 5 MB, 2 to 10 MB
+By size
+March 2025
+By month or year
+Without a word
+"exact words"
+Together, in this order
+* for anything, ? for one letter
+4k, 1920x1080, wider than 1920
+Pictures by their size
+Inside text files. Esc stops it
+What you marked
+Remember what was searched
+A click into the empty bar offers it again. Goes together with the folders you opened.
+Folders left out
+No search looks into these. They open as always. A right click on a folder leaves it out, or takes it in again.
+Search in it again
+When a file like this lands in a folder, move it there. Every move can be undone and is written down. Nothing happens until you switch this on.
+Use the rules
+Rule
+Remove this rule
+New files in
+that are
+Any kind
+Any name
+Any size
+No limit
+go to
+New rule
+Try them
+Shows what the rules that are on would do with the files there now. Nothing moves until you say so.
+Try
+What they did
+Open the list
+In one go
+Pictures, documents and so on each get a folder. Shown first, and undone in one go.
+Show me
+A collection shows several folders as one. The files stay where they are. Each folder has a colour, so you can see where a file comes from.
+Pictures and videos
+Another sign
+Always shows what is found with
+Remove this collection
+No folders yet
+Another colour
+not there now
+Take this folder out. Its files stay
+Add folders
+Show
+Also look inside the folders in them
+A right click on any folder offers to add it to a collection, too.
+Look again
+Finds Downloads, Screenshots and Pictures on all drives and adds what is missing.
+Find them
+Instead of Windows Explorer
+Tide changes nothing in Windows until you switch it on here. Each switch takes its change back completely.
+Folders from the desktop, other programs, “show in folder”, and the Windows key with E.
+Start with Windows
+Waits out of sight, so the first window is there at once.
+Tide keeps its icon by the clock and follows new files. The key below needs this.
+A window comes down from the top of the screen, and goes up again.
+Leave no trace
+Folders, the start and the key go back to how Windows had them. After that Tide can simply be deleted.
+Give everything back
+Everything stays on this PC
+Tide never goes online. It has no account, no advertising and counts nothing. What it remembers lies in one folder, which you can open and delete.
+Reads the text in your Screenshots collection with the reader built into Windows, so that a search finds it. The text is kept on this PC only, and forgotten when this is switched off.
+Looks for the file in the records that Claude Code and Codex keep on this PC, only when you choose a file.
+Remember folders and searches
+The last ones, to offer them again.
+Forget
+Text from screenshots
+Forget it
+Folders opened, how each was shown, and searches
+The folder with all of it
+Settings, the list of file names, tags and notes, and the text from screenshots.
+Click a key to choose another one for that command. If something else has it already, Tide asks.
+Press the keys
+Always the same
+Reset all keys
+Five small steps.
+Show it
+Your settings as a file
+To keep, or to take to another PC. Without searches, folders you only opened, tags, notes, or text from screenshots. Before a file is taken over you see what would change.
+Save
+Take from a file
+A file explorer for Windows. Free for everybody, and open: anybody may read, change and share how it is made (MIT licence).
+The project
+Opens in your browser.
+How it is made
+New versions
+Rename {} files
+Find (empty: a whole new name)
+New name, with {} for a number and {} for the old one
+Put this in its place
+Old name
+Number
+Number 001
+Day changed
+Day taken
+lower case
+Every Word
+Only the first
+Count from
+and {} more
+{} can't be named like that
+Can be undone in one go
+A name that ends in a dot or a space can't be handled safely. Rename it first
+Renamed {} to {}
+Renamed {n}
+Made {n}
+Took away {n}
+Deleted {n} for good
+Moved {n} to the Recycle Bin
+Changed the collection {}
+This Tide can't do that
+Windows would not do that
+Renamed to {}
+{} renamed
+{} made from the clipboard
+New folder made
+There is no folder to unpack it in
+Unpacking {n}
+Unpacked {n}
+{} unpacked to {}
+Packing {n} into {}
+Packed {n} into {}
+{} made
+Deleting {n}
+Nothing was deleted
+{} moved to the Recycle Bin
+{} items moved to the Recycle Bin
+{} deleted for good
+Stopped, nothing changed
+Nothing new to put there
+Moved a part of {} to {}
+A whole drive can't be used for this
+These are on different drives
+Could not find a free name
+New folder {}
+Copying {n}
+Made a copy of {n}
+Stopped. Undo takes away what was copied by then
+{} of {} copied
+Moving {n} into a new folder
+Put {n} into a new folder
+{} of {} are in the new folder
+Nothing to move
+That is not a whole path
+That folder is a link to another computer
+Sorting {n}
+Nothing could be moved, all of it is in use
+one folder
+{} folders
+Putting back {n}
+Could not put it back, something is in the way
+Undone
+{} of {} undone
+{} has its old name back
+{} have their old names back
+New folder removed
+New file removed
+Not found in the Recycle Bin any more
+Put back {} of {}
+Could not put it back
+Windows does not allow access here
+Another program is using it
+The drive is not ready
+The network place can't be reached
+That is not a name Windows can use
+That path is too long for Windows
+That link leads nowhere
+Something with that name is already there
+{} is now {}
+Choose one or more folders
+Add
+Place in the film
+Volume
+Seconds for each picture
+Back. Hold for the way here
+One folder up
+Minimize
+Maximize
+Another way to look
+Empty this stash
+Take it out of the stash
+Large, and back
+The folders of this collection
+The order of what was found
+Search, or go to a path
+Hold it, or go on
+Stop it
+Videos
+Music
+Documents
+Tables
+Slides
+Web pages
+Programs
+3D models
+Code
+Data
+Logs
+Other files
+Hold it
+Stopping
+Windows is asking something
+On hold
+a few seconds left
+{} seconds left
+{} minutes left
+{} hours left
+Still looking, Esc stops it
+Nothing in {} ms
+First 200 in {} ms
+{} found in {} ms
+This window stays on top. Click to end that
+Git branch
+Type a name, or paste a path
+The folders beside the next one
+Old installers
+Exact copies
+Leftover logs
+Recent
+Pinned
+Folders in
+{} free
+New, not in Git yet
+Changed since the last commit
+Staged for the next commit
+Two versions that don't fit together
+Today
+Yesterday
+This week
+This month
+Last six months
+Older
+Close to that
+Found
+Newest
+Largest
+Name
+Empty it
+Still looking
+Nothing like that here. Try without the narrowing above
+No file or folder has that name
+No projects here. A folder with a Git repository in it shows up by itself
+No folders in it yet. Add some with the button above
+Nothing in these folders
+Nothing has a star yet. Ctrl+B gives one
+Nothing has this tag
+Nothing was made by an agent today
+Nothing to clear out here
+This folder is empty
+Nothing new in it
+Copy to {}
+Move to {}
+January
+February
+March
+April
+May
+June
+July
+August
+September
+October
+November
+December
+Thursday
+Friday
+Saturday
+Sunday
+Monday
+Tuesday
+Wednesday
+Everything is hidden here. The settings bring it back, under Design
+All tidy
+Nothing yet today
+Ctrl+B gives a file a star
+Nothing here yet
+Select something to look at it here
+Copy path
+Compare
+taken {}
+{} pages
+just now
+{} ago
+Other stashes, and names for them
+Move all of it here
+Copy all of it here
+copies
+open folder
+The marks could not be saved: {}
+Nothing on this PC opens that kind of file
+Downloaded from {}
+Probably made by {}
+close to what you typed, {}
+Your rules: {}
+This collection is not there any more
+1 more copy
+{} more copies
+old installer
+old installers
+exact copy
+exact copies
+leftover log or half download
+leftover logs and half downloads
+large old file
+large old files
+empty folder
+empty folders
+{} to {}
+folders
+not {}
+inside: {}
+tagged {}
+note: {}
+same as {}
+{} days
+{} weeks
+{} months
+{} years
+Folder
+Video
+Audio
+Document
+Spreadsheet
+Web page
+Archive
+Program
+3D model
+Log
+File
+Everything
+Programs and zips
+{}, {} more
+Tags and notes could not be saved
+The archive is damaged
+This archive would grow to more than 200 times its size. That is how an archive looks that was made to fill a drive, so it was not unpacked
+This is locked with a password, which Tide can't open
+Windows can't read this archive. It may be damaged, locked with a password, or packed in a way Windows doesn't know
+This archive takes too long to look into. It can still be unpacked
+That is not in the archive
+That is a folder
+The archive has changed since it was opened
+Windows gives no permission for this
+Another program is using this file
+The drive is full
+The path would be too long for Windows
+The drive did not answer
+Windows could not do this (error {})
+The archive holds more names than Tide can keep
+The archive holds more than 200 000 things, which is more than Tide opens
+A name in the archive is longer than Windows can keep
+This archive can't be found
+This archive is only kept online. Open it once in its own program, so that it is on this PC
+This is a link that leads away from this PC, or can't be followed
+This is a folder, not an archive
+This file is empty
+This is not an archive that Tide can read
+The zip is damaged or was not saved to its end
+This is one part of a zip that was cut into several
+The zip is damaged: two of its files lie in the same place
+{} is packed in a way Tide can't read
+This archive holds a file with left-out parts, which Tide can't put together
+There is nothing in this archive that can be unpacked
+There is not enough room on the drive for what is in this archive
+The folder to unpack into can't be used
+{} is the same file as {} in this archive. Please choose both
+{} can't be found
+The zip could not be written
+There is already something called {}
+The folder for the zip can't be found
+There is nothing to pack
+{} has a name that is too long for a zip
+This kind of picture can't be turned without loss
+This picture has notes that can't be changed safely
+The notes in this picture are full, so it can't be turned without loss
+This BMP is of a kind that can't be turned without loss
+This TIFF has several pages, and only all of them could be turned together
+The notes in this picture are damaged, so it can't be turned without loss
+Windows keeps the name {} for itself
+all small
+ALL CAPITALS
+First word
+There is no date for it
+Nothing in it says when it was taken
+Two files would be called {}
+Choose the folder to look in
+Choose where the files go
+The files are there already
+A rule puts files into this folder, so they are not moved on from there
+Other
+The spreadsheet is damaged
+There is no such sheet
+This spreadsheet is locked with a password, or in the old form from before 2007, which Tide can't read
+This spreadsheet is locked with a password, which Tide can't open
+This is not a spreadsheet that Tide can read
+This spreadsheet is saved in Excel's binary form, which Tide can't read
+Moving {n}
+Moving {n} to {}
+Copying {n} to {}
+Moved {n}
+Moved {n} to {}
+Copied {n}
+Copied {n} to {}
+{w}, again
+{} files, still reading
+Stopped. {} file was already deleted for good
+Stopped. {} files were already deleted for good
+{w}, {} of them deleted for good
+{} of {} moved to the Recycle Bin, then stopped
+{} of {} moved to the Recycle Bin, the rest are in use
+{} of {} sorted, then stopped
+{} of {} sorted, the rest are in use
+Sorted {n} into {n}
+{w}. The zip could not be moved to the Recycle Bin
+Turned {n} to the right
+Turned {n} to the left
+{w}. {} left out: no text, or too large
+{w}. That is long: about {} thousand tokens
+{w}. The name was taken, so it is {} now
+Nothing was renamed. {}: {w}
+Stopped at {}: {w}. {w}
+{}: {w}. No zip was made
+{} is only kept online. Open it once, so that it is on this PC, and try again
+{} is damaged
+Put back {} of {}. {w}
+{} of {} deleted for good. {w}
+Keep: {}
+line {}: {}
+line {}, {} times: {}
+{} selected, {}
+the newest {}
+{} in {} files
+more than {} in {} files
+{} (not there)
+{w}, {w}
+{} min
+{} min ago
+{} days ago
+{} weeks ago
+{} months ago
+{} years ago
+{} million files
+over {}
+under {}
+{} in the stash, drag to take it
+{} in the stash, drag to take them all
+close it yourself
+Taking a file out
+Taking {} files out
+{} ready to move
+{} million
+Copy {n} to
+Move {n} to
+Stopped. What was copied by then is in {}
+Stopped. What was moved by then is in {}
+{w}, joined with what was there, so it can't be undone
+{w} was joined with what was there, so it can't be undone
+Turquoise
+Amber
+Pink
+Sand
+Grey
+Preview
+1 year
+now
+yesterday
+today
+this week
+past week
+last week
+this month
+past month
+last month
+this year
+last year
+starred
+{} in 1 file
+1 page
+PDF
+compare
+at least {}
+at most {}
+wider than {}
+taller than {}
+24 Dec 2026
+Alt and `
+Ctrl and `
+January {}
+February {}
+March {}
+April {}
+May {}
+June {}
+July {}
+August {}
+September {}
+October {}
+November {}
+December {}

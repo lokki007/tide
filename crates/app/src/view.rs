@@ -96,11 +96,13 @@ impl V<'_> {
         let part = |n: usize| self.g.width(&e.s[..n].iter().collect::<String>(), f);
         let caret = part(e.at);
         let shift = (caret - r.w + 4.0).max(0.0);
+        let heard = self.g.heard.take();
         self.g.clip(r, || {
             if a != b { self.g.fill(rect(r.x + part(a) - shift, r.y + r.h / 2.0 - 11.0, part(b) - part(a), 22.0), 4.0, self.acc.a(0.38)); }
             self.g.text(&t, f, rect(r.x - shift, r.y, 100_000.0, r.h), Side::Left, self.t);
             self.g.fill(rect(r.x + caret - shift, r.y + r.h / 2.0 - 9.0, 1.5, 18.0), 0.0, self.acc);
         });
+        if let Some(mut h) = heard { h.field(r, t); self.g.heard.replace(Some(h)); }
     }
 }
 /// What a control does, in a few words, and the command it stands for.
@@ -122,6 +124,7 @@ pub fn says(a: &Act) -> (&'static str, &'static str) {
 pub fn kinds(k: Kind) -> &'static str { match k { Kind::Folder => "Folders", Kind::Picture => "Pictures", Kind::Video => "Videos", Kind::Audio => "Music", Kind::Pdf => "PDFs", Kind::Document => "Documents", Kind::Sheet => "Tables", Kind::Slides => "Slides", Kind::Page => "Web pages", Kind::Archive => "Zips", Kind::Program => "Programs", Kind::Model => "3D models", Kind::Code => "Code", Kind::Data => "Data", Kind::Log => "Logs", Kind::Other => "Other files" } }
 pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let th = a.theme.clone();
+    g.heard.replace(a.listens.then(Default::default));
     let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: a.mouse, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marks.lock().unwrap().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
     a.pin_heads.clear();
@@ -234,7 +237,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     }
     (a.hot_from, a.tips) = (0, vec![]);
     if a.field && a.query.s.is_empty() && !a.prefs.asked.is_empty() && a.setting.is_none() && !a.picking && a.panel.is_none() && a.batch.is_none() && a.rename.is_none() { asked(a, &mut v, &th) }
-    let over = |a: &mut App, v: &mut V| { a.hot_from = v.hot.len(); v.tips.clear(); };
+    let over = |a: &mut App, v: &mut V| { a.hot_from = v.hot.len(); v.tips.clear(); if let Some(h) = &mut *v.g.heard.borrow_mut() { *h = Default::default() } };
     if a.picking { over(a, &mut v); picker(a, &mut v, &th, w, h); }
     if a.batch.is_some() { over(a, &mut v); crate::set::batch(a, &mut v, &th, w, h); }
     if a.panel.is_some() { over(a, &mut v); crate::panel::draw(a, &mut v, w, h); }
@@ -491,10 +494,10 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
                 if let Line::Head(_, _, _, Some(g)) = l { if seen { a.pin_heads.push((rect(b.x, b.y, b.w, h).clip(&area), g.clone())) } }
                 if !seen { continue; }
                 match l {
-                    Line::Row { glyph, name, act, here, colour, pin, tip, .. } => {
+                    Line::Row { glyph, name, act, here, colour, pin, tip, own, .. } => {
                         let up = pin.is_some() && *pin == a.lifted;
                         if up { g.fill(b, 12.0, v.acc.a(0.22)); }
-                        v.raw(b, if colour.is_some() { " " } else { glyph }, name, act.clone(), *here, true);
+                        v.raw(b, if colour.is_some() { " " } else { glyph }, &if *own { std::borrow::Cow::Borrowed(name.as_str()) } else { tr(name) }, act.clone(), *here, true);
                         if let Some(c) = colour { if glyph.is_empty() { g.fill(rect(b.x + 14.0, b.y + 11.0, 11.0, 11.0), 5.5, *c) } else { g.text(glyph, Font::Glyph, rect(b.x + 11.0, b.y, 18.0, b.h), Side::Left, *c); } }
                         if !tip.is_empty() { v.tips.push((b, tip.clone(), String::new())); }
                     }
@@ -682,7 +685,7 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     let rows: Vec<Item> = a.rows().to_vec();
     let sheet = a.sheet();
     let searching = a.hits.is_some();
-    let name = if searching { tr(if a.close { "Close to that" } else { "Found" }).into_owned() } else { tr(&a.title(&a.place)).into_owned() };
+    let name = if searching { tr(if a.close { "Close to that" } else { "Found" }).into_owned() } else { a.called() };
     let head = rect(r.x + 18.0, r.y + 10.0, r.w - 28.0, 34.0);
     let o = a.order();
     let mut chips: Vec<(&str, &str, Act, bool)> = vec![];
@@ -1071,22 +1074,24 @@ impl Clock {
             Day::Day(d) if d >= today => "Today".into(),
             Day::Day(d) if d == today - 1 => "Yesterday".into(),
             Day::Day(d) => ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][d.rem_euclid(7) as usize].into(),
-            Day::Month(y, m) => { let n = MONTHS[m as usize - 1]; if y == civil(today).0 { n.into() } else { format!("{} {y}", &n[..3]) } }
+            Day::Month(y, m) => { let n = MONTHS[m as usize - 1]; if y == civil(today).0 { n.into() } else { format!("{} {y}", month(m as usize)) } }
         }
     }
     fn time(&self, t: u32) -> String {
         let (_, m, n, h, min) = stamp(t);
         let today = self.local(self.mid + 60).div_euclid(86_400);
-        if today - self.local(t).div_euclid(86_400) < 7 { format!("{h:02}:{min:02}") } else { format!("{n} {}", &MONTHS[m as usize - 1][..3]) }
+        if today - self.local(t).div_euclid(86_400) < 7 { format!("{h:02}:{min:02}") } else { format!("{n} {}", month(m as usize)) }
     }
     fn date(&self, t: u32) -> String {
         if t == 0 { return String::new(); }
         let (y, m, d, h, min) = stamp(t);
-        format!("{d} {} {y}, {h:02}:{min:02}", &MONTHS[m as usize - 1][..3])
+        format!("{d} {} {y}, {h:02}:{min:02}", month(m as usize))
     }
 }
 /// A day as people write it.
-pub fn day_words(t: u32) -> String { let (y, m, d, ..) = stamp(t); format!("{d} {} {y}", &MONTHS[m as usize - 1][..3]) }
+pub fn day_words(t: u32) -> String { let (y, m, d, ..) = stamp(t); format!("{d} {} {y}", month(m as usize)) }
+/// A month cut short. French needs one letter more to tell June from July.
+fn month(m: usize) -> String { tr(MONTHS[m.clamp(1, 12) - 1]).chars().take(if crate::lang::now() == "fr" { 4 } else { 3 }).collect() }
 /// Year, month, day, hour and minute as the clock on the wall showed them then, summer time included.
 fn stamp(t: u32) -> (u16, u16, u16, u16, u16) {
     use windows::Win32::{Foundation::{FILETIME, SYSTEMTIME}, System::Time::*};
@@ -1238,17 +1243,17 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     let y = r.bottom() - foot + 8.0;
     v.g.text(&it.name, Font::Strong, rect(r.x + pad + 4.0, y, r.w - 2.0 * pad - 8.0, 26.0), Side::Left, v.t);
     let mut facts = vec![tr(it.kind.word()).into_owned()];
-    if !it.dir { facts.push(size_words(it.size)); } else if let Some(&(b, n, all)) = a.weights.get(&it.path).filter(|w| w.1 > 0 || w.2) { facts.push(format!("{}{} in {}{}", if all { "" } else { "more than " }, size_words(b), if n == 1 { "1 file".into() } else { format!("{} files", thousands(n)) }, if all { "" } else { " so far" })); }
+    if !it.dir { facts.push(size_words(it.size)); } else if let Some(&(b, n, all)) = a.weights.get(&it.path).filter(|w| w.1 > 0 || w.2) { facts.push(tr(&if n == 1 && all { format!("{} in 1 file", size_words(b)) } else { format!("{}{} in {} files", if all { "" } else { "more than " }, size_words(b), thousands(n)) }).into_owned()); }
     // What the picture itself says about where it comes from.
     if let (Some(f), true) = (&a.read.facts, a.read_of.as_ref() == Some(&it.path)) {
         if f.w > 0 { facts.push(format!("{} \u{d7} {}", f.w, f.h)); }
         if let Some(c) = &f.camera { facts.push(c.clone()); }
         if let Some(e) = &f.exposure { facts.push(e.clone()); }
-        if let Some(t) = f.taken { facts.push(tr(&format!("taken {}", tide_core::rename::dated(t, "dd mmm yyyy"))).into_owned()); }
+        if let Some(t) = f.taken { let d = |f| tide_core::rename::dated(t, f); facts.push(tr(&format!("taken {} {} {}", d("dd"), month(d("mm").parse().unwrap_or(1)), d("yyyy"))).into_owned()); }
     }
     if let Some(Seen::Pdf(d)) = a.look.as_ref().map(|l| &l.1) { let n = d.pages(); facts.push(tr(&if n == 1 { "1 page".to_string() } else { format!("{n} pages") }).into_owned()); }
-    if it.landed > 0 { let g = a.ago(it.landed); facts.push(match g.as_str() { "now" => "just now".into(), "yesterday" => g, _ if a.prefs.dates == "date" => g, _ => format!("{g} ago") }); }
-    if let Some(w) = a.who.get(&it.path).filter(|w| !w.is_empty()) { facts.push(w[..1].to_lowercase() + &w[1..]); }
+    if it.landed > 0 { facts.push(if a.prefs.dates == "date" { a.ago(it.landed) } else { let g = tide_core::dir::age_words(it.landed, tide_core::now()); tr(&match g.as_str() { "now" => "just now".into(), "yesterday" => g, _ => format!("{g} ago") }).into_owned() }); }
+    if let Some(w) = a.who.get(&it.path).filter(|w| !w.is_empty()) { facts.push(tr(w).into_owned()); }
     v.g.text(&facts.join(", "), Font::Small, rect(r.x + pad + 4.0, y + 24.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
     let place = if a.in_bin() { it.note.clone() } else { it.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() };
     v.g.text(&place, Font::Small, rect(r.x + pad + 4.0, y + 44.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);

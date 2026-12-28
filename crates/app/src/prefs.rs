@@ -13,6 +13,8 @@ pub struct Theme { pub tint: Col, pub text: Col, pub dim: Col, pub sel: Col, pub
 /// Every look, with its name for a person.
 pub const LOOKS: [(&str, &str); 12] = [("tint", "Your wallpaper"), ("glass", "Dark glass"), ("clear", "Clear glass"), ("sheet", "One sheet"), ("square", "Square"), ("graphite", "Graphite"), ("night", "Warm night"), ("black", "True black"), ("paper", "Light paper"), ("contrast", "High contrast"), ("bright", "High contrast, light"), ("own", "Your own")];
 /// The colours to choose from for what is marked.
+/// What they are called when read out.
+pub const HUES: [&str; 9] = ["Turquoise", "Amber", "Blue", "Red", "Green", "Pink", "Sand", "Orange", "Grey"];
 pub const ACCENTS: [u32; 9] = [0x7fc9b4, 0xe3aa5c, 0x86b8e6, 0xe58c8c, 0xb0cc74, 0xdf9bc0, 0xdccb88, 0xe8956a, 0xd2d0c8];
 pub fn theme(look: &str) -> Theme {
     let w = |a| Col(0xffffff, a);

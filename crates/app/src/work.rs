@@ -1,6 +1,7 @@
 //! Everything slow happens here, never on the thread that draws.
 use crate::colls::{self, Coll};
 use crate::gfx::Pixels;
+use crate::lang::tr;
 use crate::shell;
 use tide_core::{ask::{Ask, Mark}, clear, dir, dir::Item, index::{self, Volume}, kind::{Group, Kind}, landed, marks::{self, Marks}, now, paths, pics, projects, rules, walk};
 use std::collections::{HashMap, VecDeque};
@@ -148,6 +149,8 @@ fn named(n: &str, f: impl FnOnce() + Send + 'static) { let _ = std::thread::Buil
 /// `TIDE_STORE` points checks at a place of their own.
 pub fn store() -> PathBuf { if let Some(p) = std::env::var_os("TIDE_STORE") { return p.into(); } PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Tide") }
 
+/// What was understood of a question, for a person.
+fn heard(q: &tide_core::ask::Ask) -> String { q.said().iter().map(|s| tr(s).into_owned()).collect::<Vec<_>>().join(", ") }
 impl Work {
     pub fn start(live: bool) -> Arc<Work> {
         let drives = walk::drives();
@@ -365,7 +368,7 @@ impl Work {
             }
         }
         if let Some(s) = q.sort { dir::arrange(&mut items, s, false); items.truncate(2000); } else if most == 200 { items.truncate(200); }
-        Hits { q: q.q.clone(), items, ms: 0.0, more: false, said: whole.said().join(", "), close }
+        Hits { q: q.q.clone(), items, ms: 0.0, more: false, said: heard(&whole), close }
     }
     /// The slow part: words inside files, and the size of pictures. What is found is shown at once.
     fn hunt(self: Arc<Self>, id: isize, q: Quest, whole: Ask, stop: &AtomicBool) {
@@ -687,9 +690,9 @@ impl Work {
         let mut c = self.clear.lock().unwrap().clone();
         for v in &mut c { v.retain(|i| dir::here(&i.path)) }
         let names = [("old installer", "old installers"), ("exact copy", "exact copies"), ("leftover log or half download", "leftover logs and half downloads"), ("large old file", "large old files"), ("empty folder", "empty folders")];
-        let v: Vec<Item> = c.iter().enumerate().filter(|(_, v)| !v.is_empty()).map(|(n, v)| Item { name: format!("{} {}", v.len(), if v.len() == 1 { names[n].0 } else { names[n].1 }), path: format!("tide:clear/{n}").into(), dir: true, hidden: false, size: 0, time: 0, landed: 0, kind: Kind::Folder, note: if n == 4 { String::new() } else { dir::size_words(v.iter().map(|i| i.size).sum()) } }).collect();
+        let v: Vec<Item> = c.iter().enumerate().filter(|(_, v)| !v.is_empty()).map(|(n, v)| Item { name: format!("{} {}", v.len(), tr(if v.len() == 1 { names[n].0 } else { names[n].1 })), path: format!("tide:clear/{n}").into(), dir: true, hidden: false, size: 0, time: 0, landed: 0, kind: Kind::Folder, note: if n == 4 { String::new() } else { dir::size_words(v.iter().map(|i| i.size).sum()) } }).collect();
         let mut v = v;
-        if self.colls.read().unwrap().iter().any(|c| c.only == Group::Pictures && !c.from.is_empty()) { v.push(Item { name: "Pictures that look alike".into(), path: "tide:clear/5".into(), dir: true, hidden: false, size: 0, time: 0, landed: 0, kind: Kind::Folder, note: "compare".into() }); }
+        if self.colls.read().unwrap().iter().any(|c| c.only == Group::Pictures && !c.from.is_empty()) { v.push(Item { name: tr("Pictures that look alike").into_owned(), path: "tide:clear/5".into(), dir: true, hidden: false, size: 0, time: 0, landed: 0, kind: Kind::Folder, note: "compare".into() }); }
         self.all(|| News::Tile(1, v.clone()));
     }
     /// The drives are listened to as a whole already; listening to the folder itself would hold it,

@@ -2,6 +2,7 @@
 use crate::cmds;
 use crate::colls;
 use crate::gfx::*;
+use crate::lang::tr;
 use crate::look::{Peek, Read, Seen};
 use crate::panel::{self, Panel};
 use crate::set::{CollDo, Sec};
@@ -220,6 +221,8 @@ pub struct App {
     /// Something else than undo that a message offers.
     pub offer: Option<(String, Act)>,
     pub on_top: bool,
+    /// Somebody has the screen read out.
+    pub listens: bool,
     /// The pointer is on something that opens like a link.
     pub hand: bool,
     pub field_at: Rect,
@@ -320,7 +323,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            swap: None, turn_tree: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, piles: Default::default(), read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], pin_heads: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, on_top: false, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
+            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, piles: Default::default(), read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], pin_heads: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, on_top: false, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
             query: Edit::default(), field: false, rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: walk::drives(), open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -1605,7 +1608,7 @@ impl App {
         let num = |n: usize| if n >= 1_000_000 { format!("{:.1} million", n as f32 / 1e6) } else { format!("{}", n) };
         if busy && n == 0 { let s = self.work.seen.load(std::sync::atomic::Ordering::Relaxed); if s > 0 { format!("Reading your drives, {} files so far", num(s)) } else { "Getting ready".into() } } else { format!("{} files{}", num(n), if busy { ", still reading" } else { "" }) }
     }
-    pub fn ago(&self, t: u32) -> String { if t == 0 { String::new() } else if self.prefs.dates == "date" { crate::view::day_words(t) } else { dir::age_words(t, now()) } }
+    pub fn ago(&self, t: u32) -> String { if t == 0 { String::new() } else if self.prefs.dates == "date" { crate::view::day_words(t) } else { tr(&dir::age_words(t, now())).into_owned() } }
     /// What can be done with something in the Recycle Bin.
     fn bin_menu(&mut self) {
         if self.chosen().is_empty() { return; }

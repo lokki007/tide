@@ -207,7 +207,7 @@ def _(t):
     t.put("a.csv", "Name;Price\nLamp;42\nChair;7\n"); t.put("b.xlsx", sheet()); o = t.go("pick a.csv", "wait 500", "looked", "pick b.xlsx", "wait 600", "looked"); t.has("CSV and Excel", o, "table Some((3", "table Some((2", "Costs")
 @f(19)
 def _(t):
-    t.put("moves.gif", open(os.path.join(PICS, "moves.gif"), "rb").read()); o = t.go("pick moves.gif", "wait 600", "looked"); t.has("it moves", o, "moving "); a, b, c = (t.at(f"../m{i}.bmp") for i in "123"); t.go("pick moves.gif", "wait 700", f"shot {a}", *["wait 130", f"shot {b}"] * 1); t.go("set feel none", "pick moves.gif", "wait 700", f"shot {b}", "wait 330", f"shot {c}"); t.ok("and stands still when movement is off", open(b, "rb").read() == open(c, "rb").read())
+    t.put("moves.gif", open(os.path.join(PICS, "moves.gif"), "rb").read()); o = t.go("pick moves.gif", "wait 600", "looked"); t.has("it moves", o, "moving "); a, b, c = (t.at(f"../m{i}.bmp") for i in "123"); t.go("pick moves.gif", "wait 700", f"shot {a}", *["wait 130", f"shot {b}"] * 1); t.go("set feel none", "set glow no", "pick moves.gif", "wait 700", f"shot {b}", "wait 330", f"shot {c}"); t.ok("and stands still when movement is off", open(b, "rb").read() == open(c, "rb").read())
 @f(20)
 def _(t):
     t.put("face.ttf", open(r"C:\Windows\Fonts\arial.ttf", "rb").read()); o = t.go("pick face.ttf", "wait 700", "looked"); t.has("a sample", o, 'fonts ["Arial"')
@@ -481,6 +481,8 @@ def _(t):
 def _(t):
     o = t.run("run tour", "panel", *["key 0D", "panel"] * 5, "run tour", "key 1B", "panel", "get toured"); t.ok("five steps and out", [x for x in re.findall(r"panel (.*?)\r?$", o, re.M)] == [f"tour {i}" for i in range(5)] + ["none", "none"], o)
 
+# A disk that sleeps takes seconds to answer the first question about its bin.
+for c in "CDEFGHIJKLMNOPQRSTUVWXYZ": os.path.exists(c + ":\\$Recycle.Bin")
 LETTER = next(c for c in "QRUVWNOPXYZ" if not os.path.exists(c + ":\\")); subprocess.run(["subst", LETTER + ":", ROOT], check=True, creationflags=0x08000000)
 began = time.time()
 def one(n):

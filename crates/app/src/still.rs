@@ -71,6 +71,8 @@ pub fn run(args: &[String]) -> Result<()> {
             "looked" => println!("looked {}", a.look_words()),
             "names" => println!("names {:?}", a.rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>()),
             "cuts" => println!("cuts {:?}", crate::shell::cut_now()),
+            // Everything somebody hears who has the screen read out.
+            "reader" => { a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); for n in &s.nodes { println!("reads {}{:?} {:?} {:?}{}", if s.focus == Some(n.id) { "* " } else { "" }, n.kind, n.name, n.key, if n.inner { " in the list" } else { "" }) } println!("news {:?}", s.news); }
             "missed" => for m in crate::lang::missed() { println!("missed {m}") },
             "sec" => { let s = crate::set::Sec::ALL[v.parse::<usize>().unwrap()]; a.setting = None; a.setup(Some(s)) }
             "looks" => println!("looks {:?} {:?}", a.view(), a.sheet()),

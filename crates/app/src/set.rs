@@ -146,7 +146,7 @@ fn look(a: &mut App, v: &mut V, p: &mut Pen) {
         if c.is_none() { if on { v.g.line(b, 12.0, v.acc); } v.button(b, "", "From the theme", act, on, true) } else {
             v.g.fill(rect(b.x + 5.0, b.y + 5.0, 22.0, 22.0), 11.0, own);
             if on || v.over(b) { v.g.line(rect(b.x + 1.0, b.y + 1.0, 30.0, 30.0), 15.0, v.t.a(if on { 1.0 } else { 0.5 })); }
-            v.role(b, act, &format!("{} {}", tr("Highlight colour"), c.map_or(String::new(), |c| format!("{c:06x}"))), Role::Switch(on));
+            v.role(b, act, &format!("{}: {}", tr("Highlight colour"), tr(c.and_then(|c| ACCENTS.iter().position(|x| *x == c)).map_or("", |n| crate::prefs::HUES[n]))), Role::Switch(on));
         }
         x += w + 4.0;
     }
@@ -215,6 +215,12 @@ pub fn own_slid(o: &mut Own, k: &str, v: f32) -> bool {
     *c = rgb(h);
     STOOD.with(|s| s.borrow_mut()[n] = (*c, h));
     true
+}
+/// Where such a slider stands.
+pub fn own_at(o: &Own, k: &str) -> Option<f32> {
+    if k == "@solid" { return Some(o.solid); }
+    let (n, i) = OWN.iter().enumerate().find_map(|(n, r)| r.iter().position(|x| *x == k).map(|i| (n, i)))?;
+    Some(stood(n, [o.back, o.text, o.accent][n])[i] * 1000.0)
 }
 /// The sliders for a look of one's own.
 fn own(a: &mut App, v: &mut V, p: &mut Pen) {

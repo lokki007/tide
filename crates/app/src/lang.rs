@@ -113,6 +113,9 @@ mod tests {
                 assert_eq!(gaps(e), gaps(t), "{} line {}: {line}", l.0, i + 1);
                 assert!(had.insert(e.to_string()), "{} line {} is there twice: {e}", l.0, i + 1);
             }
+            let all: std::collections::HashSet<String> = include_str!("../lang/en.txt").lines().filter(|l| !l.trim().is_empty()).map(|l| l.to_string()).collect();
+            let (without, unknown): (Vec<_>, Vec<_>) = (all.difference(&had).collect(), had.difference(&all).collect());
+            assert!(without.is_empty() && unknown.is_empty(), "{}: without {without:?}, unknown {unknown:?}", l.0);
             let _ = book(n);
         }
     }

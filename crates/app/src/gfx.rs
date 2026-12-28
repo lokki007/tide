@@ -42,6 +42,13 @@ pub enum Side { Left, Mid, Right }
 /// Pixels fresh from a worker: premultiplied, blue first.
 pub struct Pixels { pub w: u32, pub h: u32, pub data: Vec<u8> }
 
+#[derive(Default)]
+pub struct Heard { pub words: Vec<(Rect, String)>, /// Fields being written in.
+    pub edits: Vec<(Rect, String)>, clips: Vec<Rect> }
+impl Heard {
+    fn cut(&self, r: Rect) -> Option<Rect> { let r = self.clips.iter().fold(r, |r, c| r.clip(c)); (r.w > 1.0 && r.h > 1.0).then_some(r) }
+    pub fn field(&mut self, r: Rect, t: String) { if let Some(r) = self.cut(r) { self.edits.push((r, t)) } }
+}
 pub struct Gfx {
     d2d: ID2D1Device,
     d3d: ID3D11Device,
@@ -51,6 +58,8 @@ pub struct Gfx {
     brush: ID2D1SolidColorBrush,
     dots: IDWriteInlineObject,
     layouts: RefCell<HashMap<(String, Font, u32), (IDWriteTextLayout, f32)>>,
+    /// The words that were drawn, kept only while somebody has the screen read out.
+    pub heard: RefCell<Option<Heard>>,
     /// One brush for each colour that stands inside a line of text.
     brushes: RefCell<HashMap<(u32, u32), ID2D1SolidColorBrush>>,
     /// The font a person chose; empty for the usual one.
@@ -85,7 +94,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&Col(0xffffff, 1.0).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.SetDpi(96.0 * scale, 96.0 * scale);
-            Ok(Gfx { d2d, d3d, dc, dw, fonts, brush, dots, layouts: Default::default(), brushes: Default::default(), face: String::new(), scale, win: None })
+            Ok(Gfx { d2d, d3d, dc, dw, fonts, brush, dots, layouts: Default::default(), heard: Default::default(), brushes: Default::default(), face: String::new(), scale, win: None })
         }
     }
     /// The same card and fonts for another window. Pictures made for one can be drawn by the other.
@@ -95,7 +104,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&Col(0xffffff, 1.0).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.SetDpi(96.0 * scale, 96.0 * scale);
-            Ok(Gfx { d2d: self.d2d.clone(), d3d: self.d3d.clone(), dc, dw: self.dw.clone(), fonts: self.fonts.clone(), brush, dots: self.dots.clone(), layouts: Default::default(), brushes: Default::default(), face: self.face.clone(), scale, win: None })
+            Ok(Gfx { d2d: self.d2d.clone(), d3d: self.d3d.clone(), dc, dw: self.dw.clone(), fonts: self.fonts.clone(), brush, dots: self.dots.clone(), layouts: Default::default(), heard: Default::default(), brushes: Default::default(), face: self.face.clone(), scale, win: None })
         }
     }
     /// Writes with another font from now on. One that is not there leaves the usual one.
@@ -252,7 +261,9 @@ impl Gfx {
     }
     pub fn clip<T>(&self, r: Rect, f: impl FnOnce() -> T) -> T {
         unsafe { self.dc.PushAxisAlignedClip(&r.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
+        if let Some(h) = &mut *self.heard.borrow_mut() { h.clips.push(r) }
         let v = f();
+        if let Some(h) = &mut *self.heard.borrow_mut() { h.clips.pop(); }
         unsafe { self.dc.PopAxisAlignedClip() }
         v
     }
@@ -272,10 +283,12 @@ impl Gfx {
         c.insert(k, made.clone());
         Some(made)
     }
+    fn hear(&self, r: Rect, s: &str) { if let Some(h) = &mut *self.heard.borrow_mut() { if let Some(r) = h.cut(r) { h.words.push((r, s.into())) } } }
     pub fn width(&self, s: &str, f: Font) -> f32 { self.layout(s, f, 100_000.0).map_or(0.0, |l| l.1) }
     /// One line, centred top to bottom, cut with dots when it does not fit. Returns its width.
     pub fn text(&self, s: &str, f: Font, r: Rect, side: Side, c: Col) -> f32 {
         if s.is_empty() || r.w < 4.0 { return 0.0; }
+        if f != Font::Glyph { self.hear(r, s) }
         let Some((l, w)) = self.layout(s, f, r.w) else { return 0.0 };
         let w = w.min(r.w);
         let x = match side { Side::Left => r.x, Side::Mid => r.x + (r.w - w) / 2.0, Side::Right => r.right() - w };
@@ -287,6 +300,7 @@ impl Gfx {
     /// Several lines, broken between words. Returns how tall it came out.
     pub fn para(&self, s: &str, f: Font, x: f32, y: f32, w: f32, c: Col) -> f32 {
         let Some((l, h)) = self.lines(s, f, w) else { return 0.0 };
+        self.hear(rect(x, y, w, h), s);
         let snap = |v: f32| (v * self.scale).round() / self.scale;
         unsafe { self.dc.DrawTextLayout(Vector2 { X: snap(x), Y: snap(y) }, &l, self.ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
         h

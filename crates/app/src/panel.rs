@@ -35,6 +35,10 @@ impl Line {
 }
 pub struct List { pub id: &'static str, title: String, hint: String, pub edit: Edit, make: Rc<dyn Fn(&mut App, &str) -> Vec<Line>>, pub lines: Vec<Line>, /// Found a moment later.
     pub extra: Vec<Line>, pub at: usize, top: usize, from: Option<(f32, f32)>, fits: usize }
+impl List {
+    pub fn line(&self, i: usize) -> Option<&Line> { self.lines.iter().chain(&self.extra).nth(i) }
+    /// What it is for.
+    pub fn heading(&self) -> &str { if self.title.is_empty() { &self.hint } else { &self.title } } }
 pub struct Ask { pub title: String, pub help: String, pub edit: Option<Edit>, pub go: String, pub done: Rc<dyn Fn(&mut App, &str) -> After> }
 pub enum Sheet {
     Plan { title: String, help: String, rows: Vec<(String, String)>, go: String, done: Hand, top: usize },

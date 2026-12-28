@@ -16,6 +16,7 @@ mod pdf;
 mod pics_win;
 mod play;
 mod prefs;
+mod reader;
 mod set;
 mod shell;
 mod still;
@@ -75,8 +76,16 @@ thread_local! {
     static ON_MAX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tide is on its way out: which windows were open is written down already.
     static ENDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// What was read out last in each window.
+    static TOLD: RefCell<std::collections::HashMap<isize, reader::Last>> = Default::default();
 }
 const WAKE: u32 = WM_APP + 1;
+/// What is on screen in that window, for somebody who has it read out. `None` while it is busy.
+fn reading(h: isize) -> Option<reader::Snap> {
+    let a = APPS.with(|v| v.try_borrow().ok()?.iter().find(|x| x.0 == h).map(|x| x.1.clone()))?;
+    let a = a.try_borrow().ok()?;
+    Some(reader::Snap::of(&a))
+}
 /// `None` while that window is in the middle of something further up the stack.
 fn with<T>(hwnd: HWND, f: impl FnOnce(&mut App) -> T) -> Option<T> {
     let a = APPS.with(|v| v.try_borrow().ok()?.iter().find(|x| x.0 == hwnd.0 as isize).map(|x| x.1.clone()))?;
@@ -352,6 +361,7 @@ fn come(t: &str) -> bool {
 fn gone(h: HWND) {
     let a = APPS.with(|v| { let mut v = v.borrow_mut(); v.iter().position(|x| x.0 == h.0 as isize).map(|i| v.remove(i)) });
     unsafe { let _ = RevokeDragDrop(h); }
+    if a.as_ref().is_some_and(|a| a.1.try_borrow().is_ok_and(|a| a.listens)) { reader::over(h); TOLD.with(|t| t.borrow_mut().remove(&(h.0 as isize))); }
     drop(a);
     unsafe { let _ = DestroyWindow(h); }
 }
@@ -398,7 +408,7 @@ fn frame(hwnd: HWND) -> bool {
     let (mut put_away, mut name, mut wait) = (false, None, None);
     let moving = with(hwnd, |a| {
         a.news();
-        if a.titled.as_ref() != Some(&a.place) { a.titled = Some(a.place.clone()); let t = a.title(&a.place); name = Some(if matches!(a.place, work::Place::Dir(_) | work::Place::Coll(_)) { t } else { lang::tr(&t).into_owned() }); }
+        if a.titled.as_ref() != Some(&a.place) { a.titled = Some(a.place.clone()); name = Some(a.called()); }
         let moving = a.tick();
         let mut r = RECT::default();
         unsafe { let _ = GetClientRect(hwnd, &mut r); if IsIconic(hwnd).as_bool() || !(IsWindowVisible(hwnd).as_bool() || a.open.to > 0.0) { return false; } }
@@ -425,6 +435,12 @@ fn frame(hwnd: HWND) -> bool {
     if unsafe { IsWindowVisible(hwnd).as_bool() } { shell::taskbar(hwnd, &shell::flows()); }
     // The name tells the windows apart in the taskbar and under Alt+Tab.
     if let Some(n) = name { unsafe { let _ = SetWindowTextW(hwnd, &HSTRING::from(if n == lang::tr("Home") { "Tide".into() } else { n })); } }
+    // Nothing of the window is lent out by now: whoever hears of a change asks back at once.
+    if let (Some(place), true) = (with(hwnd, |a| a.listens.then(|| a.called())).flatten(), reader::heard()) {
+        let was = TOLD.with(|t| t.borrow_mut().remove(&(hwnd.0 as isize))).unwrap_or_default();
+        let now = reader::tell(hwnd, &was, place);
+        TOLD.with(|t| t.borrow_mut().insert(hwnd.0 as isize, now));
+    }
     if put_away { thin(); }
     moving
 }
@@ -495,6 +511,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_NCPAINT | WM_ERASEBKGND => return LRESULT(1),
             WM_PAINT => { let _ = ValidateRect(Some(hwnd), None); return LRESULT(0); }
             WAKE => return LRESULT(0),
+            WM_GETOBJECT => if let Some(r) = reader::answer(hwnd, w, l) { with(hwnd, |a| a.listens = true); return r },
+            reader::DO => { for x in reader::wishes(hwnd.0 as isize) { let r = with(hwnd, |a| a.wish(x)).unwrap_or(After::None); after(hwnd, r); } return LRESULT(0); }
             WM_TIMER => { if w.0 == 1 { for h in windows() { if h == hwnd || IsWindowVisible(h).as_bool() { frame(h); } } } else { let _ = KillTimer(Some(hwnd), 2); } return LRESULT(0); }
             WM_SIZE => { frame(hwnd); return LRESULT(0); }
             WM_ACTIVATE => { let on = w.0 & 0xffff != 0; with(hwnd, |a| a.active = on); if on { used(hwnd); } return LRESULT(0); }
