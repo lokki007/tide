@@ -1051,6 +1051,7 @@ fn sort(owner: isize, mut v: Vec<(PathBuf, PathBuf)>) -> Out {
     if v.is_empty() { return Ok((None, "Nothing to move".into())); }
     if v.iter().any(|(a, b)| slips(a) || slips(b)) { return Err(SLIPS.into()); }
     if let Some(w) = v.iter().find_map(|(_, b)| if !b.is_absolute() { Some("That is not a whole path".into()) } else { tide_core::rename::wrong(&file_name(b)) }) { return Err(w); }
+    if v.iter().filter_map(|x| x.1.parent()).collect::<std::collections::BTreeSet<_>>().into_iter().any(tide_core::dir::strays) { return Err("That folder is a link to another computer".into()); }
     let n = v.len();
     let mut made = vec![];
     let away = |made: &[PathBuf]| for d in made.iter().rev() { let _ = std::fs::remove_dir(tide_core::dir::exact(d)); };

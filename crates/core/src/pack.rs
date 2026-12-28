@@ -1074,9 +1074,10 @@ fn unroll(archive: &Path, file: &File, way: Way, into: &Path, pick: &Pick, tell:
         halt.ok()
     };
     stream(archive, file, way, halt, &seen, &mut |h, body| {
-        if let What::Other = h.what { return Ok(true); }
         let dir = matches!(h.what, What::Dir);
         let (name, _) = names.add(&h.name, Entry { name: String::new(), dir, size: 0, packed: 0, time: h.time, locked: false, link: false })?;
+        // It has its place in the count of names, as when the archive was listed.
+        if let What::Other = h.what { return Ok(true); }
         let Some(rel) = pick.place(&name).filter(|r| !r.is_empty()) else { return Ok(true) };
         more(0)?;
         match h.what {

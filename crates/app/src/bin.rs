@@ -98,7 +98,7 @@ pub fn put_back(ids: &[PathBuf]) -> std::result::Result<(Done, String), String> 
             if !may_go(id, &from) { return Err(format!("{} can't go back to where it was", from.file_name().unwrap_or_default().to_string_lossy())); }
             let up = from.parent().ok_or("Nothing says where it was")?;
             // Never through a link to another computer.
-            for a in up.ancestors().filter(|a| a.parent().is_some() && dir::here(a)) { if dir::leads_out(a) { return Err("Its folder is on another computer".into()); } }
+            if dir::strays(up) { return Err("Its folder is on another computer".into()); }
             let mut made = vec![];
             shell::make_way(up, &mut made)?;
             let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();

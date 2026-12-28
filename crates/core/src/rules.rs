@@ -52,7 +52,8 @@ impl Plan {
     fn may(&self, it: &Item) -> bool { !it.dir && !it.hidden && !half(&it.name, &self.names) && !dir::is_link(&it.path) && !dir::online(&it.path) && !busy(&it.path) }
     fn add(&mut self, it: &Item, to: &Path, n: usize) {
         // A file where the folder should be, or a place that can't be asked for: this one stays.
-        if dir::itself(to).is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink()) { return; }
+        // Nor is anything taken to another computer by a link that lies here.
+        if dir::strays(to) || dir::itself(to).is_ok_and(|m| !m.is_dir() && !m.file_type().is_symlink()) { return; }
         let taken = &self.taken;
         let at = crate::rename::free(to, &it.name, false, &|p| dir::here(p) || taken.contains(&key(p)));
         self.taken.insert(key(&at));

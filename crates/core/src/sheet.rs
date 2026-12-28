@@ -322,6 +322,8 @@ fn xlsx(b: &Xlsx, sheet: usize) -> Res<Grid> {
 
 // ---- ods
 
+/// A cell of the row at hand, so many times. One that lies past the last column is not kept.
+fn put(line: &mut Vec<(usize, usize, String)>, cut: &mut bool, col: usize, cols: usize, s: String) { if col >= COLS { *cut = true; } else if cols > 0 { line.push((col, cols, s)); } }
 /// Reads the names of all sheets, and what is in one of them.
 fn ods(x: &str, sheet: usize) -> Grid {
     let mut g = Grid { cut: x.len() >= PART, ..Default::default() };
@@ -355,7 +357,7 @@ fn ods(x: &str, sheet: usize) -> Grid {
             }
             Ev::Close("table-row") => {
                 // Empty rows are often repeated a million times to fill the sheet. Only what holds something is written.
-                if !line.is_empty() { 'all: for r in row..row.saturating_add(rows) { for (c, n, s) in &line { for c in *c..c.saturating_add(*n).min(COLS + 1) { if !g.set(r, c, s, &mut text) { full = true; break 'all; } } } } }
+                if !line.is_empty() { 'all: for r in row..row.saturating_add(rows).min(ROWS + 1) { for (c, n, s) in &line { for c in *c..c.saturating_add(*n).min(COLS + 1) { if !g.set(r, c, s, &mut text) { full = true; break 'all; } } } } }
                 row = row.saturating_add(rows);
             }
             Ev::Open("table-cell" | "covered-table-cell", a, end) => {
@@ -364,13 +366,16 @@ fn ods(x: &str, sheet: usize) -> Grid {
                 on = false;
                 // Used when the text that is shown was not saved.
                 own = attr(a, "value").or_else(|| attr(a, "date-value").map(|d| d.replace('T', " "))).or_else(|| attr(a, "time-value")).or_else(|| attr(a, "boolean-value").map(|b| b.to_uppercase()));
-                if end { if let Some(v) = own.take() { line.push((col, cols, v)); } col = col.saturating_add(cols); }
+                if end { if let Some(v) = own.take() { put(&mut line, &mut g.cut, col, cols, v); } col = col.saturating_add(cols); }
             }
             Ev::Close("table-cell" | "covered-table-cell") => {
                 let s = if val.is_empty() { own.take().unwrap_or_default() } else { std::mem::take(&mut val) };
-                if !s.is_empty() { line.push((col, cols, s)); }
+                if !s.is_empty() { put(&mut line, &mut g.cut, col, cols, s); }
                 col = col.saturating_add(cols);
             }
+            // A few signs may ask for very many: what no cell shows is not gathered.
+            Ev::Open("s" | "tab" | "line-break" | "p", ..) if val.len() > CELL * 4 => {}
+            Ev::Text(..) if val.len() > CELL * 4 => {}
             Ev::Open("p", _, end) => { if !val.is_empty() { val.push('\n'); } on = !end; }
             Ev::Close("p") => on = false,
             Ev::Open("s", a, _) if on => for _ in 0..number(a, "c").unwrap_or(1).min(CELL) { val.push(' '); },
@@ -382,4 +387,25 @@ fn ods(x: &str, sheet: usize) -> Grid {
     }
     g.sheet = g.sheets.get(sheet).cloned().unwrap_or_default();
     g
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// A small file may ask for a million million cells, or for one of many gigabytes.
+    #[test]
+    fn repeats_have_an_end() {
+        let sheet = |rows: &str| format!("<table name='a'>{rows}</table>");
+        let t = std::time::Instant::now();
+        let far = "<table-row number-rows-repeated='99999999999'><table-cell number-columns-repeated='400'/><table-cell value='1'/></table-row>".repeat(500);
+        let g = ods(&sheet(&far), 0);
+        assert!(g.cut && g.rows.is_empty());
+        let none = format!("<table-row number-rows-repeated='99999999999'>{}</table-row>", "<table-cell number-columns-repeated='0' value='1'/>".repeat(50_000));
+        assert!(ods(&sheet(&none), 0).rows.is_empty());
+        let wide = format!("<table-row><table-cell><p>{}</p></table-cell></table-row>", "<s c='2000'/>".repeat(200_000));
+        assert_eq!(ods(&sheet(&wide), 0).rows[0][0].len(), CELL);
+        let g = ods(&sheet("<table-row number-rows-repeated='3'><table-cell number-columns-repeated='2'><p>x</p><p>y</p></table-cell></table-row>"), 0);
+        assert_eq!(g.rows, vec![vec!["x\ny".to_string(); 2]; 3]);
+        assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    }
 }

@@ -171,6 +171,13 @@ pub fn within(base: &Path, rel: &Path) -> Option<PathBuf> {
     for c in rel.components() { at.push(c); if leads_out(&at) { return None; } }
     Some(at)
 }
+/// Whether the way to `p` leaves this PC through a link somewhere, looked at from the drive down so that nothing behind such a
+/// link is ever asked for. What is not there yet leads nowhere.
+pub fn strays(p: &Path) -> bool {
+    let v: Vec<&Path> = p.ancestors().collect();
+    for a in v.into_iter().rev().skip(1) { if !here(a) { return slippery(p); } if leads_out(a) { return true; } }
+    false
+}
 /// The beginning of a small file that a program left there, read only if it lies on this computer.
 pub fn note(p: &Path) -> Option<String> {
     use std::io::Read;

@@ -183,6 +183,10 @@ fn one_step(w: &IWICImagingFactory, file: &[u8], x: u32, y: u32) -> Option<Vec<u
         let s = w.CreateStream().ok()?;
         s.InitializeFromMemory(file).ok()?;
         let f = w.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?.GetFrame(0).ok()?;
+        // It says how large it is a second time, and only now it would be unpacked.
+        let (mut u, mut v) = (0, 0);
+        f.GetSize(&mut u, &mut v).ok()?;
+        if (u, v) != (x, y) { return None; }
         let (b, u, v) = dots(&plain(w, &f.cast().ok()?, &GUID_WICPixelFormat32bppPBGRA).ok()?).ok()?;
         ((u, v) == (x, y)).then_some(b)
     }
@@ -495,12 +499,25 @@ fn swap(p: &Path, new: &[u8], was: &std::fs::Metadata) -> Said<()> {
                 Ok(())
             }
             Err(e) if [ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED, ERROR_UNABLE_TO_REMOVE_REPLACED].iter().any(|x| e.code() == x.to_hresult()) => Err("This picture is in use by another program, or can't be changed".into()),
-            // Some sticks and cards don't know how to do that in one step.
+            // Some sticks and cards don't know how to do that in one step. They also know nothing of who may read a file or where
+            // it came from; a disk that does would lose it that way.
+            Err(_) if knows(&own) => Err("The picture could not be replaced, so it stays as it was".into()),
             Err(_) => aside(&own, &t),
         }
     };
     if r.is_err() { let _ = std::fs::remove_file(&t); }
     r
+}
+/// Whether the disk keeps rights and marks beside a file. One that does not say is taken for one that does.
+fn knows(p: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    let (mut root, mut flags) = ([0u16; 300], 0u32);
+    unsafe {
+        if GetVolumePathNameW(&HSTRING::from(p.as_os_str()), &mut root).is_err() { return true; }
+        if GetVolumeInformationW(windows::core::PCWSTR(root.as_ptr()), None, None, None, Some(&mut flags), None).is_err() { return true; }
+    }
+    // Rights, and streams beside the content.
+    flags & (0x8 | 0x40000) != 0
 }
 /// The same in steps that can be taken back: the old one steps aside, the new one comes, the old one goes.
 fn aside(own: &Path, new: &Path) -> Said<()> {

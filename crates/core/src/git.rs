@@ -46,14 +46,13 @@ pub fn marks(root: &Path, stop: &AtomicBool) -> Option<HashMap<PathBuf, Mark>> {
     let home = sound(&at).ok()??;
     std::fs::metadata(dir::exact(&home.join("HEAD"))).ok()?;
     let mut run = Run { git, top: &top, set: vec![], until, stop };
-    look_over(root, &run)?;
     // Everything that is set, by its name and where: only git itself reads its settings right.
     let (code, names) = run.ask(&["config", "-z", "--show-scope", "--name-only", "--list"], None)?;
     if code != 0 { return None; }
     let names = String::from_utf8(names).ok()?;
     let names: Vec<&str> = names.split_terminator('\0').collect();
     // An old git does not listen to what it is told here, and would do all of it.
-    if names.len() % 2 != 0 || !names.chunks(2).any(|c| c == ["command", "core.hookspath"]) { return None; }
+    if names.len() % 2 != 0 || !names.chunks(2).any(|c| c == ["command", "status.renames"]) { return None; }
     let mut seen = std::collections::BTreeSet::new();
     for c in names.chunks(2) {
         let (first, last) = (c[1].split('.').next()?, c[1].rsplit('.').next()?);
@@ -67,12 +66,20 @@ pub fn marks(root: &Path, stop: &AtomicBool) -> Option<HashMap<PathBuf, Mark>> {
         if n.starts_with("hook") { run.set.push((format!("{n}.enabled"), "false")); continue; }
         for (k, v) in [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")] { run.set.push((format!("{n}.{k}"), v)); }
     }
+    look_over(root, &run)?;
+    // Git goes to every file its list names, also where such a name leads out of the project.
+    let (code, list) = run.ask(&["--no-pager", "ls-files", "-z", "--cached"], None)?;
+    if code != 0 || !list.split(|&c| c == 0).filter(|n| !n.is_empty()).all(tame) { return None; }
     let below = root.strip_prefix(&top).ok()?.to_str()?.replace('\\', "/");
     let mut args = vec!["--no-pager", "--literal-pathspecs", "status", "--porcelain=v2", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=all", "--no-renames"];
     if !below.is_empty() { args.extend(["--", below.as_str()]); }
     let (code, said) = run.ask(&args, None)?;
     if code != 0 { return None; }
     read(&said, &top, root)
+}
+/// Whether a name in git's list can only mean something inside the project.
+fn tame(n: &[u8]) -> bool {
+    !n.iter().any(|c| matches!(c, b'\\' | b':')) && n.split(|&c| c == b'/').all(|p| !p.is_empty() && !p.iter().all(|&c| c == b'.' || c == b' '))
 }
 /// The mark of one file or folder: its own, or that of a folder around it that has one as a whole. Fast.
 pub fn of(marks: &HashMap<PathBuf, Mark>, p: &Path) -> Option<Mark> {
@@ -180,9 +187,9 @@ fn no_links(d: &Path, level: u8) -> Result<(), ()> {
         if r.is_link() || r.is_dir() {
             let name = <OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name);
             // Parts of other projects, which are looked at when their turn comes, and what `status` never reads.
-            if r.is_dir() && level == 0 && ["modules", "worktrees", "logs", "lfs"].iter().any(|w| name.eq_ignore_ascii_case(w)) { return; }
+            let other = level == 0 && ["modules", "worktrees", "lfs"].iter().any(|w| name.eq_ignore_ascii_case(w));
             let p = d.join(name);
-            if r.is_link() && dir::is_link(&p) { bad = true; } else if r.is_dir() { dirs.push(p); }
+            if r.is_link() && dir::is_link(&p) { bad = true; } else if !other && r.is_dir() { dirs.push(p); }
         }
     });
     if bad { return Err(()); }
@@ -270,7 +277,7 @@ impl Run<'_> {
         if self.over() { return None; }
         let mut c = Command::new(self.git);
         // Git starts beside itself, so that a part of it that is missing is not looked for among the files.
-        c.current_dir(self.git.parent()?).arg("-C").arg(self.top).args(args).creation_flags(0x0800_0000);
+        c.current_dir(self.git.parent()?).args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=NUL"]).arg("-C").arg(self.top).args(args).creation_flags(0x0800_0000);
         for (k, _) in std::env::vars_os() { if k.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") { c.env_remove(k); } }
         let set = [
             // What starts programs.
@@ -342,4 +349,13 @@ fn read(said: &[u8], top: &Path, root: &Path) -> Option<HashMap<PathBuf, Mark>> 
         out.insert(p, mark);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_that_lead_out_of_the_project() {
+        for n in ["a", "a/b.txt", ".gitignore", "a/..b/c.", "ä/ö ü"] { assert!(super::tame(n.as_bytes()), "{n}"); }
+        for n in ["//far/share/x", "/x", "a//b", "a/", "..", "a/../b", "./a", "a\\b", "C:/x", "a:b", "a/.. /b"] { assert!(!super::tame(n.as_bytes()), "{n}"); }
+    }
 }

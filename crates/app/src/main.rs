@@ -1,13 +1,20 @@
 //! Tide: a file explorer.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
-// Not everything in these three has its button yet.
 #[allow(dead_code)]
 mod bin;
 mod colls;
+#[allow(dead_code)]
+mod faces;
 mod gfx;
 #[allow(dead_code)]
 mod locks;
+#[allow(dead_code)]
+mod pdf;
+#[allow(dead_code)]
+mod pics_win;
+#[allow(dead_code)]
+mod play;
 mod prefs;
 mod set;
 #[allow(dead_code)]

@@ -545,6 +545,9 @@ fn turn_bmp(mut b: Vec<u8>, right: bool) -> Result<Vec<u8>, String> {
     let end = row.checked_mul(tall).and_then(|n| n.checked_add(from)).filter(|e| *e <= b.len() && from >= 14 + head as usize).ok_or_else(odd)?;
     // Behind the dots there may be colours that are found by counting from the start.
     if b.len() - end > 3 || head == 124 && n32(&b, 14 + 116)? != 0 { return Err(odd()); }
+    // Lines are filled up, so a picture of one dot by very many grows when it is turned.
+    let grown = (tall * bits).div_ceil(32) * 4;
+    if grown.checked_mul(wide).and_then(|n| n.checked_add(from)).is_none_or(|n| n > 600_000_000 || n > b.len().saturating_mul(4).max(1 << 20)) { return Err(odd()); }
     // Stored from the bottom up, going right looks like going left.
     let (px, _, _) = spin(&b[from..end], wide, tall, bits, row, 4, if right == (h > 0) { 8 } else { 6 });
     b.truncate(from);
