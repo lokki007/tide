@@ -88,8 +88,9 @@ pub fn draw(a: &mut App, v: &mut V, r: Rect) {
     let mut page = if beside { rect(r.x + col + 32.0, r.y + 56.0, r.w - col - 56.0, r.h - 64.0) } else { rect(r.x + 20.0, r.y + 56.0, r.w - 40.0, r.h - 64.0) };
     let (mut x, mut y) = (r.x + 12.0, r.y + 56.0);
     for s in Sec::ALL {
-        let w = if beside { col } else { v.g.width(&tr(s.name()), Font::Text) + 46.0 };
-        if !beside && x + w > r.right() - 10.0 { x = r.x + 12.0; y += 36.0; }
+        // In a narrow window only the open one says its name, so that all of them stand in one line.
+        if !beside && s != sec { v.small(rect(x, y, 34.0, 34.0), s.glyph(), s.name(), Act::Setup(Some(s)), true); x += 36.0; continue; }
+        let w = if beside { col } else { (v.g.width(&tr(s.name()), Font::Text) + 46.0).min(r.w - 22.0 - 36.0 * 9.0).max(34.0) };
         // Choosing the part that is open already leaves it open.
         v.button(rect(x, y, w, 34.0), s.glyph(), s.name(), if s == sec { Act::Drag } else { Act::Setup(Some(s)) }, s == sec, true);
         if beside { y += 36.0 } else { x += w + 2.0 }

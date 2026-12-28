@@ -487,7 +487,7 @@ fn dark(v: &mut V, r: Rect, glyph: &str, tip: &str, act: Act, able: bool) {
     let over = able && v.over(r);
     if over { v.g.fill(r, 9.0, Col(0xffffff, 0.16)); }
     v.g.text(glyph, Font::Glyph, r, Side::Mid, ON_DARK.a(if able { 1.0 } else { 0.35 }));
-    if able { v.on(r, act); }
+    if able { v.named(r, act, &tr(tip)); }
     v.tip(r, tip, "");
 }
 fn clock(s: f64) -> String { let s = s.max(0.0) as u64; if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) } }
@@ -649,7 +649,7 @@ fn grid(a: &mut App, v: &mut V, t: &Table, area: Rect) {
                 let num = a.read.nums.get(c).copied().unwrap_or(false);
                 if a.read.cell == Some((n, c)) { g.fill(b, 5.0, v.acc.a(0.22)); g.line(b, 5.0, v.acc); }
                 g.text(text, if head { Font::Strong } else { Font::Small }, b.pad(9.0, 0.0), if num { Side::Right } else { Side::Left }, if head { v.t } else { v.t.a(0.88) });
-                v.on(b.clip(&clip), Act::Peek(Peek::Cell(n, c)));
+                v.named(b.clip(&clip), Act::Peek(Peek::Cell(n, c)), &format!("{}{}: {text}", col_name(c), n + 1));
             }
             x += w;
         }
@@ -673,9 +673,11 @@ fn grid(a: &mut App, v: &mut V, t: &Table, area: Rect) {
     if a.read.wide > area.w { let w = (area.w * area.w / a.read.wide).max(28.0); g.fill(rect(area.x + (area.w - w) * a.read.x / (a.read.wide - area.w), body.bottom() - 4.0, w, 3.0), 1.5, v.d.a(0.45)); }
     if foot > 0.0 {
         let mut x = area.x + 8.0;
-        for (n, s) in t.sheets.iter().enumerate() { let w = g.width(s, Font::Small) + 24.0; if x + w > area.right() - 8.0 { break; } let b = rect(x, area.bottom() - 35.0, w, 28.0); let on = *s == t.sheet; if on || v.over(b) { g.fill(b, 9.0, v.s.a(if on { 1.3 } else { 0.8 })); } g.text(s, Font::Small, b, Side::Mid, if on { v.t } else { v.d }); v.on(b, Act::Peek(Peek::Sheet(n))); x += w + 2.0; }
+        for (n, s) in t.sheets.iter().enumerate() { let w = g.width(s, Font::Small) + 24.0; if x + w > area.right() - 8.0 { break; } let b = rect(x, area.bottom() - 35.0, w, 28.0); let on = *s == t.sheet; if on || v.over(b) { g.fill(b, 9.0, v.s.a(if on { 1.3 } else { 0.8 })); } g.text(s, Font::Small, b, Side::Mid, if on { v.t } else { v.d }); v.named(b, Act::Peek(Peek::Sheet(n)), s); x += w + 2.0; }
     }
 }
+/// "A", "Z", "AA": the way a spreadsheet counts its columns.
+fn col_name(mut n: usize) -> String { let mut s = String::new(); loop { s.insert(0, (b'A' + (n % 26) as u8) as char); if n < 26 { return s } n = n / 26 - 1 } }
 fn packed(a: &mut App, v: &mut V, e: &[Entry], area: Rect) {
     let g = v.g;
     let rows = inside(e, &a.read.inner);
@@ -701,7 +703,7 @@ fn packed(a: &mut App, v: &mut V, e: &[Entry], area: Rect) {
         let w = g.text(&if locked { tr("locked").into_owned() } else { size_words(*size) }, Font::Small, rect(b.right() - 90.0, b.y, 80.0, 30.0), Side::Right, v.d);
         g.text(name, Font::Text, rect(b.x + 36.0, b.y, b.w - 60.0 - w, 30.0), Side::Left, v.t.a(0.92));
         let full = if a.read.inner.is_empty() { name.clone() } else { format!("{}\\{name}", a.read.inner) };
-        v.on(b.clip(&body), if *dir { Act::Peek(Peek::Dir(full)) } else { Act::Peek(Peek::Row(i.unwrap_or(0))) });
+        v.named(b.clip(&body), if *dir { Act::Peek(Peek::Dir(full)) } else { Act::Peek(Peek::Row(i.unwrap_or(0))) }, name);
     });
     if rows.is_empty() { v.put("Nothing in it", Font::Text, body, Side::Mid, v.d); }
 }
@@ -752,7 +754,7 @@ fn film(a: &mut App, v: &mut V, thumb: Option<&ID2D1Bitmap1>, p: Option<&Player>
         let c = rect(at.x + at.w / 2.0 - 34.0, at.y + at.h / 2.0 - 34.0, 68.0, 68.0);
         g.fill(c, 34.0, Col(0x0a0c0d, if v.over(c) { 0.92 } else { 0.72 }));
         g.scaled("\u{E768}", Font::Glyph, rect(c.x + 23.0, c.y + 18.0, 40.0, 32.0), 1.7, ON_DARK);
-        v.on(c, Act::Cmd("play"));
+        v.named(c, Act::Cmd("play"), &tr("Play"));
         v.tip(c, "Play", "");
         return;
     };
@@ -808,6 +810,8 @@ mod tests {
         r.word((1, 2));
         assert_eq!(r.chosen().unwrap(), "beta");
     }
+    #[test]
+    fn columns_are_counted_like_in_a_spreadsheet() { for (n, s) in [(0, "A"), (25, "Z"), (26, "AA"), (701, "ZZ"), (702, "AAA")] { assert_eq!(super::col_name(n), s); } }
     #[test]
     fn an_archive_reads_like_folders() {
         let e = |n: &str, dir| Entry { name: n.into(), dir, size: 5, packed: 0, time: 0, locked: false, link: false };

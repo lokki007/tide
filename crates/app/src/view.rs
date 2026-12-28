@@ -137,7 +137,9 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let top = m;
     let pill = a.shape == View::Pill;
     // A narrow window gives the path and the search a line of their own.
-    let two = w < 720.0 && !pill;
+    let two = w < 720.0;
+    // The settings need the height more than the path does.
+    let two = two && a.setting.is_none();
     header(a, &mut v, &th, rect(m, top, w - 2.0 * m, 46.0), two);
     let y = top + 46.0 + gap + if two { 46.0 + gap.max(6.0) } else { 0.0 };
     a.widths.bar = y;
@@ -260,15 +262,19 @@ fn hint(a: &App, v: &V, th: &Theme, r: Rect, t: &str, key: &str, w: f32, h: f32)
     let key = if cmds::cmd(key).is_some() || cmds::QUIET.iter().any(|q| q.0 == key) { cmds::key_of(&a.prefs, key) } else { key.into() };
     let key = tr(&key).into_owned();
     let kw = if key.is_empty() { 0.0 } else { v.g.width(&key, Font::Small) + 14.0 };
-    let wide = (v.g.width(t, Font::Small) + kw + 22.0).min(w - 16.0);
-    let y = if r.bottom() + 38.0 < h { r.bottom() + 7.0 } else { r.y - 35.0 };
+    let full = v.g.width(t, Font::Small) + kw + 22.0;
+    let wide = full.min(w - 16.0);
+    // A long name takes as many lines as it needs: showing all of it is what this is for.
+    let long = full > wide;
+    let high = if long { v.g.tall(t, Font::Small, wide - 22.0 - kw) + 12.0 } else { 28.0 };
+    let y = if r.bottom() + high + 10.0 < h { r.bottom() + 7.0 } else { (r.y - high - 7.0).max(4.0) };
     // Along a wide line it stands where the pointer is.
     let mid = if r.w > 240.0 { a.mouse.0 } else { r.x + r.w / 2.0 };
-    let b = rect((mid - wide / 2.0).clamp(8.0, (w - wide - 8.0).max(8.0)), y, wide, 28.0);
+    let b = rect((mid - wide / 2.0).clamp(8.0, (w - wide - 8.0).max(8.0)), y, wide, high);
     for i in 1..5 { let e = i as f32; v.g.line(rect(b.x - e, b.y - e, b.w + 2.0 * e, b.h + 2.0 * e), 8.0 + e, Col(0, 0.12 / e)); }
     v.g.fill(b, 8.0, Col(th.tint.0, 1.0));
     v.g.line(b, 8.0, th.rim);
-    v.g.text(t, Font::Small, rect(b.x + 11.0, b.y, b.w - 20.0 - kw, b.h), Side::Left, v.t);
+    if long { v.g.para(t, Font::Small, b.x + 11.0, b.y + 6.0, wide - 22.0 - kw, v.t); } else { v.g.text(t, Font::Small, rect(b.x + 11.0, b.y, b.w - 20.0 - kw, b.h), Side::Left, v.t); }
     if kw > 0.0 { v.g.text(&key, Font::Small, rect(b.right() - kw - 11.0, b.y, kw, b.h), Side::Right, v.d); }
 }
 /// What was searched for lately, under the empty bar.
@@ -328,6 +334,7 @@ fn header(a: &mut App, v: &mut V, th: &Theme, r: Rect, two: bool) {
     v.button(rect(tools.x + 81.0, tools.y + 6.0, 34.0, 34.0), "\u{E713}", "", Act::Setup(Some(a.setting.unwrap_or(crate::set::Sec::Look))), a.setting.is_some(), true);
     let room = tools.x - nav.right() - 2.0 * g;
     let pw = room.min(860.0);
+    if room < 170.0 && !two { a.field_at = Rect::default(); return; }
     let p = if two { rect(r.x, r.bottom() + g, r.w, r.h) } else { rect(nav.right() + g + (room - pw) / 2.0, r.y, pw, r.h) };
     v.island(th, p);
     if th.one { v.g.fill(p.pad(0.0, 3.0), 20.0, v.s); }
@@ -969,7 +976,7 @@ fn across(a: &mut App, v: &mut V, th: &Theme, r: Rect, on: bool) {
         v.g.text(&if n == 1 { "1 selected".into() } else { format!("{n} selected") }, Font::Small, rect(b.x + 8.0, b.y, left - b.x - 12.0, b.h), Side::Left, v.d);
         return;
     }
-    let at = match &a.place { Place::Dir(d) => d.to_string_lossy().into_owned(), p => a.title(p) };
+    let at = match &a.place { Place::Dir(d) => d.to_string_lossy().into_owned(), _ => a.called() };
     v.g.text(&at, Font::Small, rect(b.x + 8.0, b.y, b.w - 16.0, b.h), Side::Left, v.d.a(if on { 1.0 } else { 0.7 }));
 }
 /// A small drawing of each view, used on its button and in the list of views.

@@ -23,7 +23,7 @@ pub fn run(args: &[String]) -> Result<()> {
     a.open = Spring::at(1.0);
     let paint = |a: &mut App| -> Result<Pixels> {
         let mut g = a.g.take().unwrap();
-        let scale = scale * prefs::zoom();
+        let scale = prefs::scale_in(scale, w as f32, h as f32, a.shape == prefs::View::Pill);
         g.set_scale(scale);
         let r = g.still(w, h, &desk, |g| view::draw(a, g, w as f32 / scale, h as f32 / scale));
         a.g = Some(g);

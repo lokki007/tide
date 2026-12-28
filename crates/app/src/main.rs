@@ -98,7 +98,14 @@ fn used(h: HWND) { APPS.with(|v| if let Ok(mut v) = v.try_borrow_mut() { if let 
 fn down(k: VIRTUAL_KEY) -> bool { unsafe { GetKeyState(k.0 as i32) < 0 } }
 
 /// How many of the screen's dots one of ours is, the person's own larger or smaller included.
-fn scale(h: HWND) -> f32 { (unsafe { GetDpiForWindow(h) }) as f32 / 96.0 * prefs::zoom() }
+fn dpi(h: HWND) -> f32 { (unsafe { GetDpiForWindow(h) }) as f32 / 96.0 }
+/// The windows that are only the bar now.
+static BARS: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(vec![]);
+fn scale(h: HWND) -> f32 {
+    let mut r = RECT::default();
+    unsafe { let _ = GetClientRect(h, &mut r); }
+    prefs::scale_in(dpi(h), r.right as f32, r.bottom as f32, BARS.lock().is_ok_and(|b| b.contains(&(h.0 as isize))))
+}
 
 fn main() -> Result<()> {
     // Never load a part of Windows from the folder this was started in: a download folder may hold anything.
@@ -357,6 +364,7 @@ fn shape(hwnd: HWND) {
     unsafe {
         let s = scale(hwnd);
         let Some((bar, full)) = with(hwnd, |a| { a.news(); ((a.shape == prefs::View::Pill).then(|| view::bar_height(a)), a.full) }) else { return };
+        { let mut b = BARS.lock().unwrap(); b.retain(|x| *x != hwnd.0 as isize); if bar.is_some() { b.push(hwnd.0 as isize) } }
         if bar.is_none() && full.is_none() { return; }
         let mut r = RECT::default();
         // Leaving the full screen draws the window at once, which comes through here and settles it.
@@ -500,14 +508,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 m.ptMaxPosition = POINT { x: mi.rcWork.left - mi.rcMonitor.left, y: mi.rcWork.top - mi.rcMonitor.top };
                 m.ptMaxSize = POINT { x: mi.rcWork.right - mi.rcWork.left, y: mi.rcWork.bottom - mi.rcWork.top };
                 // Small, but never so small that the buttons lie on each other, and never larger than the screen.
-                let s = scale(hwnd);
+                let s = dpi(hwnd) * prefs::zoom().min(1.0);
                 let (w, h) = if with(hwnd, |a| a.shape == prefs::View::Pill).unwrap_or(true) { (520.0, 40.0) } else { (520.0, 340.0) };
                 m.ptMinTrackSize = POINT { x: ((w * s) as i32).min(m.ptMaxSize.x), y: ((h * s) as i32).min(m.ptMaxSize.y) };
                 return LRESULT(0);
             }
             WM_DPICHANGED => {
                 let r = &*(l.0 as *const RECT);
-                with(hwnd, |a| if let Some(g) = &mut a.g { g.set_scale((w.0 & 0xffff) as f32 / 96.0 * prefs::zoom()) });
+                with(hwnd, |a| if let Some(g) = &mut a.g { g.set_scale(scale(hwnd)) });
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 return LRESULT(0);
             }

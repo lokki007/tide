@@ -1181,11 +1181,17 @@ impl App {
         let v = self.walk();
         if v.is_empty() { return; }
         let at = self.focused().and_then(|i| v.iter().position(|x| *x == i));
+        // More of the page is still to come below or above: it is turned first, for only what is in sight can be reached.
+        if let (Some(i), true) = (at, self.setting.is_some() && self.pane_at.w > 0.0) {
+            let (r, p) = (self.hot[v[i]].r, self.pane_at);
+            let last = if back { r.y > p.y + 100.0 && v[..i].iter().all(|x| self.hot[*x].r.y < p.y + 100.0) && self.pane.to > 1.0 } else { i + 1 == v.len() && self.pane.to < self.pane_room - 1.0 };
+            if last && r.x >= p.x { self.pane.to = (self.pane.to + if back { -0.5 } else { 0.5 } * p.h).clamp(0.0, self.pane_room); return; }
+        }
         let to = match at { Some(i) => (i + if back { v.len() - 1 } else { 1 }) % v.len(), None => if back { v.len() - 1 } else { 0 } };
         let h = &self.hot[v[to]];
         self.focus = Some((h.act.clone(), h.r.x, h.r.y));
         // In the settings the page goes along.
-        if self.setting.is_some() && self.pane_at.w > 0.0 { let (r, p) = (h.r, self.pane_at); if r.x >= p.x { if r.bottom() > p.bottom() - 20.0 { self.pane.to += r.bottom() - p.bottom() + 90.0 } else if r.y < p.y + 60.0 { self.pane.to -= p.y + 120.0 - r.y } } }
+        if self.setting.is_some() && self.pane_at.w > 0.0 { let (r, p) = (h.r, self.pane_at); if r.x >= p.x { if r.bottom() > p.bottom() - 70.0 { self.pane.to += r.bottom() - p.bottom() + 130.0 } else if r.y < p.y + 150.0 && r.y > p.y + 90.0 && back { self.pane.to -= p.y + 210.0 - r.y } } }
     }
     /// Keys for the control the keyboard is on. `None`: not one of its keys.
     fn focus_key(&mut self, k: u16, shift: bool) -> Option<After> {

@@ -212,6 +212,13 @@ thread_local! {
 }
 /// How much larger than usual everything is drawn, for the parts of the program that only know the window.
 static ZOOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(100);
+/// Pixels for one unit. Large text is wanted, but never so large that no file fits into the window any more. `bar`: a
+/// window that is only as high as what it shows, so its height says nothing.
+pub fn scale_in(dpi: f32, w: f32, h: f32, bar: bool) -> f32 {
+    let (z, least) = (zoom(), zoom().min(1.0));
+    let fits = (w / 520.0).min(if bar { f32::MAX } else { h / 400.0 }) / dpi;
+    if w < 1.0 || h < 1.0 { dpi * z } else { dpi * z.min(fits.max(least)) }
+}
 pub fn zoom() -> f32 { ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0 }
 /// The settings could not be read this time, so they are not written either.
 static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
