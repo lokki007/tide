@@ -113,6 +113,11 @@ fn twins_only_when_every_byte_matches() {
     let t = clear::twins(&[d.clone()]);
     assert_eq!(t.len(), 1);
     assert!(t[0].name != "c.bin");
+    // Remembered, but not longer than it is true.
+    assert_eq!(clear::twins(&[d.clone()]).len(), 1);
+    std::fs::write(d.join("b.bin"), &other).unwrap();
+    let t = clear::twins(&[d.clone()]);
+    assert!(t.len() == 1 && t[0].name != "a.bin", "{t:?}");
     std::fs::write(d.join("a.bin:Zone.Identifier"), "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://www.example.com/x/a.bin\r\n").unwrap();
     assert_eq!(clear::source(&d.join("a.bin")).as_deref(), Some("example.com"));
     assert_eq!(clear::source(&d.join("b.bin")), None);
