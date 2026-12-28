@@ -52,10 +52,8 @@ fn which(f: &std::fs::File) -> Option<(u32, u64)> {
 /// Where a browser says a file came from.
 pub fn source(p: &Path) -> Option<String> {
     if dir::leads_out(p) { return None; }
-    let mut s = p.as_os_str().to_owned();
-    s.push(":Zone.Identifier");
     let mut b = Vec::new();
-    std::fs::File::open(s).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
+    std::fs::File::open(dir::zone(p)).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
     let t = String::from_utf8_lossy(&b).into_owned();
     let line = |k: &str| t.lines().find_map(|l| l.strip_prefix(k)).filter(|u| u.starts_with("http"));
     let u = line("ReferrerUrl=").or_else(|| line("HostUrl="))?;

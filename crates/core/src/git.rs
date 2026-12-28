@@ -2,7 +2,7 @@
 //! in a way that a folder from a stranger can't use: a project may hold settings that start programs or point at
 //! another computer, and git would follow them just to answer. So the project is looked over first, and where
 //! something in it leads away from this PC, git is not started at all.
-use crate::dir;
+use crate::dir::{self, AWAY};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
@@ -30,8 +30,6 @@ const SETTINGS: u64 = 1 << 20;
 /// has the last word on them, or `status` never uses them.
 const CORE: &str = "abbrev alternaterefscommand alternaterefsprefixes askpass autocrlf bare bigfilethreshold checkroundtripencoding checkstat commentchar commentstring commitgraph compression configlocktimeout createobject deltabasecachelimit disambiguate editor eol filemode filesreflocktimeout fscache fsmonitor fsmonitorhookversion fsync fsyncmethod fsyncobjectfiles gitproxy hidedotfiles hookspath ignorecase ignorestat lockfilepid logallrefupdates longpaths loosecompression maxtreedepth multipackindex notesref packedgitlimit packedgitwindowsize packedrefstimeout pager precomposeunicode prefersymlinkrefs preloadindex protecthfs protectntfs quotepath repositoryformatversion safecrlf sharedrepository sparsecheckout sparsecheckoutcone splitindex sshcommand symlinks trustctime untrackedcache usebuiltinfsmonitor usereplacerefs warnambiguousrefs whitespace worktree";
 const EXTRA: &str = "compatobjectformat noop objectformat partialclone preciousobjects refstorage relativeworktrees submodulepathconfig worktreeconfig";
-/// Kept in the cloud, see `dir::online`.
-const AWAY: u32 = 0x0040_0000 | 0x0004_0000 | 0x1000;
 
 /// The marks of all files below `root` that have one, by their full path, and of the folders they lie in up to
 /// `root`. `None`: no project, not on this PC, git is missing or refuses, or it took too long.

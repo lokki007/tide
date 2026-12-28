@@ -22,6 +22,7 @@ pub mod seal;
 pub mod sheet;
 pub mod store;
 pub mod table;
+pub mod text;
 pub mod tree;
 pub mod walk;
 

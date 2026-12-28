@@ -1,4 +1,5 @@
 //! Tables kept as text (csv, tsv), as rows and cells.
+use crate::text;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Table {
@@ -21,14 +22,12 @@ pub const BYTES: usize = 64 << 20;
 /// The words in a file, whichever way they are written: UTF-8, UTF-16 with its mark, or the old Western one.
 /// Takes everything; look with `texty` first. A letter cut in half at the end is dropped.
 pub fn words(b: &[u8]) -> String {
-    let two = |b: &[u8], f: fn([u8; 2]) -> u16| char::decode_utf16(b.chunks_exact(2).map(|c| f([c[0], c[1]]))).map(|c| c.unwrap_or('\u{fffd}')).collect();
-    if let Some(r) = b.strip_prefix(&[0xff, 0xfe]) { return two(r, u16::from_le_bytes); }
-    if let Some(r) = b.strip_prefix(&[0xfe, 0xff]) { return two(r, u16::from_be_bytes); }
+    if let Some(t) = text::wide(b, '\u{fffd}') { return t; }
     let b = b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(b);
     match std::str::from_utf8(b) {
         Ok(s) => s.to_string(),
         Err(e) if e.error_len().is_none() && b.len() - e.valid_up_to() < 4 => String::from_utf8_lossy(&b[..e.valid_up_to()]).into_owned(),
-        Err(_) => b.iter().map(|&c| if (0x80..0xa0).contains(&c) { WEST[c as usize - 0x80] } else { c as char }).collect(),
+        Err(_) => text::west(b),
     }
 }
 /// Whether these bytes are words rather than a picture or a program.
@@ -41,7 +40,6 @@ pub fn texty(b: &[u8]) -> bool {
     if memchr::memchr(0, b).is_some() { return false; }
     if std::str::from_utf8(b).is_ok() { odd * 100 <= b.len() } else { odd == 0 }
 }
-const WEST: [char; 32] = ['€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '\u{2013}', '\u{2014}', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ'];
 
 /// Reads a table and finds out by itself what stands between the cells. Belongs on a worker: 10 MB take about 50 ms.
 pub fn csv(bytes: &[u8]) -> Table {
@@ -95,8 +93,7 @@ impl Cells<'_> {
 }
 fn cell(s: &str, quoted: bool) -> (String, bool) {
     // Enough bytes for all the letters that are kept, with every quote written twice.
-    let mut end = s.len().min(LETTERS * 8);
-    while !s.is_char_boundary(end) { end -= 1; }
+    let end = s.floor_char_boundary(LETTERS * 8);
     let r = &s[..end];
     let full = if quoted {
         let mut o = String::with_capacity(r.len().min(LETTERS));
@@ -109,8 +106,7 @@ fn cell(s: &str, quoted: bool) -> (String, bool) {
 }
 /// The sign that splits the first rows into the same number of cells most often.
 fn guess(t: &str) -> u8 {
-    let mut end = t.len().min(64 << 10);
-    while !t.is_char_boundary(end) { end -= 1; }
+    let end = t.floor_char_boundary(64 << 10);
     let whole = end == t.len();
     let b = &t.as_bytes()[..end];
     let mut best = (0.0, b',');

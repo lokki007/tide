@@ -43,6 +43,17 @@ fn a_free_name() {
     assert_eq!(f("a.txt", false, &["a.txt", "a (2).txt"]), "a (3).txt");
     assert_eq!(f("v1.2", true, &["v1.2"]), "v1.2 (2)");
     assert_eq!(f(".gitignore", false, &[".gitignore"]), ".gitignore (2)");
+    assert_eq!((f("a.tar.gz", false, &["a.tar.gz"]), f("a.tar.gz", true, &["a.tar.gz"])), ("a (2).tar.gz".into(), "a.tar.gz (2)".into()));
+    // With the number it still has to be a name that Windows takes.
+    static LONG: std::sync::OnceLock<(String, [&'static str; 1])> = std::sync::OnceLock::new();
+    let (long, there) = LONG.get_or_init(|| { let n = "n".repeat(250) + ".txt"; (n.clone(), [Box::leak(n.into_boxed_str())]) });
+    assert_eq!(f(long, false, there), "n".repeat(232) + " (2).txt");
+}
+#[test]
+fn names_that_windows_keeps() {
+    use tide_core::rename::{reserved, wrong};
+    for n in ["con", "NUL.txt", "com1", "COM¹.a", "lpt9 .x", "conin$", "CONOUT$.log", "clock$"] { assert!(reserved(n) && wrong(n).is_some_and(|w| w.contains("Windows keeps")), "{n}"); }
+    for n in ["console", "com", "com10", "comet", "null", "a.con", "lpt"] { assert!(!reserved(n) && wrong(n).is_none(), "{n}"); }
 }
 
 #[test]

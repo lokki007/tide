@@ -46,9 +46,7 @@ struct Reader { out: Vec<Block>, refs: HashMap<String, String>, now: Option<Now>
 
 /// Reads a whole text. Belongs on a worker: 1 MB takes some 20 ms.
 pub fn read(text: &str) -> Vec<Block> {
-    let mut end = text.len().min(MOST);
-    while !text.is_char_boundary(end) { end -= 1; }
-    let lines: Vec<&str> = text[..end].trim_start_matches('\u{feff}').lines().collect();
+    let lines: Vec<&str> = text[..text.floor_char_boundary(MOST)].trim_start_matches('\u{feff}').lines().collect();
     let mut r = Reader { out: vec![], refs: HashMap::new(), now: None, words: String::new(), levels: vec![], room: MOST_LINKS };
     for l in &lines { if let Some((k, v)) = named(l) { r.refs.entry(k).or_insert(v); } }
     let mut i = 0;
@@ -292,9 +290,7 @@ impl Reader {
     /// The pieces of a paragraph with their looks. Every sign is looked at a limited number of times: what was
     /// not found once is not looked for again, and only so many marks may be open.
     fn bits(&self, s: &str) -> Vec<Bit> {
-        let mut end = s.len().min(MOST_PARA);
-        while !s.is_char_boundary(end) { end -= 1; }
-        let (s, rest) = s.split_at(end);
+        let (s, rest) = s.split_at(s.floor_char_boundary(MOST_PARA));
         let b = s.as_bytes();
         let mut p = Pieces { bits: vec![], cur: String::new() };
         // Open `*`, `_`, `~`: piece, sign, how many, whether it could close as well.
@@ -456,8 +452,7 @@ fn address(s: &str) -> Option<(String, usize)> {
 }
 /// An address in the middle of a sentence, without the dot or bracket after it.
 fn bare(s: &str) -> &str {
-    let mut n = s.bytes().take(MOST_LINK).take_while(|c| !c.is_ascii_whitespace() && !matches!(c, b'<' | b'>' | b'"' | b'`' | b'|')).count();
-    while !s.is_char_boundary(n) { n -= 1; }
+    let mut n = s.floor_char_boundary(s.bytes().take(MOST_LINK).take_while(|c| !c.is_ascii_whitespace() && !matches!(c, b'<' | b'>' | b'"' | b'`' | b'|')).count());
     let mut more = s[..n].bytes().filter(|&c| c == b')').count() as i32 - s[..n].bytes().filter(|&c| c == b'(').count() as i32;
     while n > 0 {
         match s.as_bytes()[n - 1] { b')' if more > 0 => more -= 1, b'.' | b',' | b':' | b';' | b'!' | b'?' | b'\'' | b'*' | b'_' | b'~' | b']' => {} _ => break }
@@ -502,11 +497,8 @@ const HTML: &str = "a abbr address article aside audio b bdi bdo big blockquote 
 fn entity(s: &str) -> Option<(char, usize)> {
     let n = s.bytes().take(12).position(|c| c == b';')?;
     let w = &s[1..n];
-    let c = if let Some(d) = w.strip_prefix('#') {
-        let v = match d.strip_prefix(['x', 'X']) { Some(h) => u32::from_str_radix(h, 16), None => d.parse() }.ok()?;
-        char::from_u32(v).filter(|c| !c.is_control())?
-    } else {
-        match w { "amp" => '&', "lt" => '<', "gt" => '>', "quot" => '"', "apos" => '\'', "nbsp" => '\u{a0}', "copy" => '©', "reg" => '®', "trade" => '™', "hellip" => '…', "mdash" => '\u{2014}', "ndash" => '\u{2013}', "lsquo" => '‘', "rsquo" => '’', "ldquo" => '“', "rdquo" => '”', "bull" => '•', "middot" => '·', "times" => '×', "deg" => '°', "larr" => '←', "rarr" => '→', "uarr" => '↑', "darr" => '↓', "check" => '✓', "euro" => '€', _ => return None }
-    };
+    // No control signs, which only do harm.
+    let more = || Some(match w { "nbsp" => '\u{a0}', "copy" => '©', "reg" => '®', "trade" => '™', "hellip" => '…', "mdash" => '\u{2014}', "ndash" => '\u{2013}', "lsquo" => '‘', "rsquo" => '’', "ldquo" => '“', "rdquo" => '”', "bull" => '•', "middot" => '·', "times" => '×', "deg" => '°', "larr" => '←', "rarr" => '→', "uarr" => '↑', "darr" => '↓', "check" => '✓', "euro" => '€', _ => return None });
+    let c = crate::text::sign(w).filter(|c| !c.is_control()).or_else(more)?;
     Some((c, n + 1))
 }

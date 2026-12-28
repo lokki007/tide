@@ -101,11 +101,8 @@ fn texty(b: &[u8]) -> bool {
 }
 /// UTF-16 where it says so, UTF-8 where all of it is, and otherwise the old Western letters of Windows.
 fn text(b: Vec<u8>) -> String {
-    let wide = |f: fn([u8; 2]) -> u16| char::decode_utf16(b[2..].chunks_exact(2).map(|c| f([c[0], c[1]]))).map(|c| c.unwrap_or('\u{fffd}')).collect();
-    if b.starts_with(&[0xff, 0xfe]) { return wide(u16::from_le_bytes); }
-    if b.starts_with(&[0xfe, 0xff]) { return wide(u16::from_be_bytes); }
-    const ODD: [u16; 32] = [0x20ac, 0x81, 0x201a, 0x192, 0x201e, 0x2026, 0x2020, 0x2021, 0x2c6, 0x2030, 0x160, 0x2039, 0x152, 0x8d, 0x17d, 0x8f, 0x90, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x2dc, 0x2122, 0x161, 0x203a, 0x153, 0x9d, 0x17e, 0x178];
-    String::from_utf8(b).unwrap_or_else(|e| e.as_bytes().iter().map(|&c| match c { 0x80..=0x9f => char::from_u32(ODD[c as usize - 0x80] as u32).unwrap_or('?'), c => c as char }).collect())
+    if let Some(t) = crate::text::wide(&b, '\u{fffd}') { return t; }
+    String::from_utf8(b).unwrap_or_else(|e| crate::text::west(e.as_bytes()))
 }
 
 struct Find { words: Vec<Finder<'static>>,

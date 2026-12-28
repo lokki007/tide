@@ -7,10 +7,14 @@ use std::path::{Path, PathBuf};
 pub fn wrong(name: &str) -> Option<String> {
     if name.is_empty() { return Some("A name is needed".into()); }
     if name.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) || name.chars().any(|c| c.is_control()) { return Some("A name can't contain  \\ / : * ? \" < > |".into()); }
-    // Names Windows keeps for devices: such a file can be made, but not opened or deleted again.
-    let stem = name.split('.').next().unwrap_or("").trim_end().to_lowercase();
-    if matches!(stem.as_str(), "con" | "prn" | "aux" | "nul") || stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.ends_with(|c: char| c.is_ascii_digit()) { return Some(format!("Windows keeps the name {name} for itself")); }
+    if reserved(name) { return Some(format!("Windows keeps the name {name} for itself")); }
     None
+}
+/// Whether Windows keeps the name for a device: such a file can be made, but not opened or deleted again.
+pub fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_lowercase();
+    let port = |r: &str| stem.strip_prefix(r).is_some_and(|n| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$") || port("com") || port("lpt")
 }
 /// Windows drops spaces and dots at the end by itself, which would make a name nobody asked for.
 pub fn tidy(name: &str) -> &str { name.trim_start().trim_end_matches([' ', '.']) }
@@ -124,9 +128,17 @@ pub fn local(t: u32) -> u32 {
 /// `dir\name`, or "name (2).txt" and so on when `taken` says that it is there already. A folder's name has no ending.
 /// Asks once per try, so on a worker when `taken` looks at the disk.
 pub fn free(dir: &Path, name: &str, folder: bool, taken: &dyn Fn(&Path) -> bool) -> PathBuf {
-    let ext = if folder { "" } else { crate::kind::ext(name) };
-    let stem = if ext.is_empty() { name } else { &name[..name.len() - ext.len() - 1] };
-    (1u32..).map(|i| dir.join(match (i, ext) { (1, _) => name.to_string(), (_, "") => format!("{stem} ({i})"), _ => format!("{stem} ({i}).{ext}") })).find(|p| !taken(p)).unwrap()
+    (1..).map(|n| dir.join(if n == 1 { name.to_string() } else { numbered(name, n, folder) })).find(|p| !taken(p)).unwrap()
+}
+/// The same name with a number, before the ending unless it is a folder.
+pub fn numbered(name: &str, n: usize, folder: bool) -> String {
+    let low = name.to_lowercase();
+    let x = if folder { 0 } else if [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"].iter().any(|t| low.ends_with(t) && low.len() == name.len()) { crate::kind::ext(name).len() + 5 } else { match crate::kind::ext(name).len() { 0 => 0, n => n + 1 } };
+    let (stem, end) = name.split_at(name.len() - x.min(name.len()));
+    let end = format!(" ({n}){end}");
+    // A long one gives up some of its own letters, or it would be too long for Windows with the number.
+    let mut room = 240usize.saturating_sub(end.encode_utf16().count());
+    stem.chars().take_while(|c| { let k = c.len_utf16(); let ok = k <= room; room = room.saturating_sub(k); ok }).collect::<String>() + &end
 }
 /// Capitals do not matter in what is looked for.
 fn swap(s: &str, find: &str, with: &str) -> String {

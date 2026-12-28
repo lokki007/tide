@@ -1,6 +1,6 @@
 //! What a person noted about a file or a folder: tags and a star.
 //! It lies in one small text file of Tide's own. The files themselves are never touched.
-use crate::dir;
+use crate::{dir, paths::percent};
 use std::collections::BTreeMap;
 use std::ops::Bound::*;
 use std::os::windows::io::AsRawHandle;
@@ -42,15 +42,6 @@ fn low(s: &str) -> String { s.to_lowercase() }
 fn key(p: &Path) -> Option<String> { let k = low(&p.to_str()?.replace('/', "\\")); let k = k.strip_prefix(r"\\?\").unwrap_or(&k); Some(if k.len() > 3 { k.trim_end_matches('\\').to_string() } else { k.to_string() }) }
 /// One line, one field: the few signs that would break that are written as %XX.
 fn hide(s: &str) -> String { let mut o = String::with_capacity(s.len()); for c in s.chars() { if c == '%' || c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') { let mut b = [0; 4]; for x in c.encode_utf8(&mut b).bytes() { o.push_str(&format!("%{x:02X}")); } } else { o.push(c) } } o }
-fn show(s: &str) -> String {
-    if !s.contains('%') { return s.into(); }
-    let b = s.as_bytes();
-    let (mut o, mut i) = (vec![], 0);
-    while i < b.len() {
-        match b.get(i + 1..i + 3).filter(|_| b[i] == b'%').and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()) { Some(x) => { o.push(x); i += 3 } None => { o.push(b[i]); i += 1 } }
-    }
-    String::from_utf8_lossy(&o).into_owned()
-}
 fn cut(s: &str, most: usize) -> String { s.chars().take(most).collect() }
 /// A tag as it is kept: no space around it, nothing that would break a search for it.
 fn tag_name(s: &str) -> Option<String> { let t = cut(s.split(|c: char| c.is_control() || matches!(c, ',' | '"')).collect::<Vec<_>>().join(" ").trim().trim_start_matches('#').trim(), TAG); (!t.is_empty()).then_some(t) }
@@ -72,17 +63,17 @@ impl Marks {
         for l in lines.filter(|l| !l.is_empty()) {
             if let Some(r) = l.strip_prefix("tag=") {
                 let Some((c, n)) = r.split_once('\t') else { continue };
-                if let (Ok(colour), Some(name)) = (u32::from_str_radix(c, 16), tag_name(&show(n))) { if m.tags.len() < MOST_TAGS && !m.tags.iter().any(|t| low(&t.name) == low(&name)) { m.tags.push(Tag { name, colour: colour & 0xff_ffff }) } }
+                if let (Ok(colour), Some(name)) = (u32::from_str_radix(c, 16), tag_name(&percent(n))) { if m.tags.len() < MOST_TAGS && !m.tags.iter().any(|t| low(&t.name) == low(&name)) { m.tags.push(Tag { name, colour: colour & 0xff_ffff }) } }
             } else if let Some(r) = l.strip_prefix("at=") {
                 if m.all.len() >= MOST { m.strange = true; break; }
                 let mut f = r.split('\t');
-                let path = PathBuf::from(show(f.next().unwrap_or("")));
+                let path = PathBuf::from(percent(f.next().unwrap_or("")));
                 let mut e = Entry { path, mark: Mark::default(), id: None, gone: 0, more: vec![] };
                 for x in f {
                     let (k, v) = x.split_once('=').unwrap_or((x, ""));
                     match k {
                         "star" => e.mark.star = true,
-                        "tag" => if let Some(t) = tag_name(&show(v)) { if !e.mark.has(&t) && e.mark.tags.len() < 100 { e.mark.tags.push(t) } },
+                        "tag" => if let Some(t) = tag_name(&percent(v)) { if !e.mark.has(&t) && e.mark.tags.len() < 100 { e.mark.tags.push(t) } },
                         "id" => e.id = v.split_once(':').and_then(|(d, f)| Some(Id { drive: u64::from_str_radix(d, 16).ok()?, file: u128::from_str_radix(f, 16).ok()? })),
                         "gone" => e.gone = v.parse().unwrap_or(0),
                         _ => e.more.push(x.into()),

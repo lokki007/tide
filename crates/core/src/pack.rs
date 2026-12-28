@@ -10,6 +10,7 @@
 //! Everything here reads or writes files and belongs on a worker, apart from `opens`, `entries` and `safe`.
 use crate::cal::{days, ymd};
 use crate::dir;
+use crate::rename::{free, numbered, reserved};
 use miniz_oxide::deflate::core::{compress, create_comp_flags_from_zip_params, CompressorOxide, TDEFLFlush, TDEFLStatus};
 use miniz_oxide::inflate::stream::{inflate, InflateState};
 use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
@@ -180,25 +181,8 @@ pub fn safe(part: &str) -> String {
     }
     s.truncate(s.trim_end_matches(['.', ' ']).len());
     if s.is_empty() { return "_".into(); }
-    let stem = s.split('.').next().unwrap_or("").trim_end().to_lowercase();
-    let port = |r: &str| stem.strip_prefix(r).is_some_and(|n| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
-    if matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$") || port("com") || port("lpt") { s.insert(0, '_'); }
+    if reserved(&s) { s.insert(0, '_'); }
     s
-}
-/// The same name with a number, before the ending unless it is a folder.
-fn numbered(name: &str, n: usize, folder: bool) -> String {
-    let low = name.to_lowercase();
-    let x = if folder { 0 } else if [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"].iter().any(|t| low.ends_with(t) && low.len() == name.len()) { crate::kind::ext(name).len() + 5 } else { match crate::kind::ext(name).len() { 0 => 0, n => n + 1 } };
-    let (stem, end) = name.split_at(name.len() - x.min(name.len()));
-    let end = format!(" ({n}){end}");
-    // A long one gives up some of its own letters, or it would be too long for Windows with the number.
-    let mut room = 240usize.saturating_sub(end.encode_utf16().count());
-    stem.chars().take_while(|c| { let k = c.len_utf16(); let ok = k <= room; room = room.saturating_sub(k); ok }).collect::<String>() + &end
-}
-fn free(d: &Path, name: &str, folder: bool) -> PathBuf {
-    let p = d.join(name);
-    if !dir::here(&p) { return p; }
-    (2..100_000).map(|n| d.join(numbered(name, n, folder))).find(|p| !dir::here(p)).unwrap_or(p)
 }
 /// What the folder is called that an archive is unpacked into.
 fn stem(p: &Path) -> String {
@@ -862,7 +846,6 @@ fn put(from: &Path, to: &Path) -> io::Result<()> {
 /// Virus scanners hold on to new files for a moment. Waits a little longer each time, about three seconds in all.
 fn rest(n: u32) { std::thread::sleep(Duration::from_millis(2 << n.min(7))); }
 const TRIES: u32 = 18;
-fn zone_of(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(":Zone.Identifier"); s.into() }
 impl Nest {
     fn new(archive: &Path, into: &Path) -> Res<Nest> {
         let at = unfinished(&dir::exact(into));
@@ -872,10 +855,10 @@ impl Nest {
         std::fs::create_dir(&n.root).map_err(said)?;
         // Where the archive came from, which makes Windows careful with what is in it.
         let mut b = Vec::new();
-        if File::open(zone_of(&dir::exact(archive))).is_ok_and(|f| f.take(64 << 10).read_to_end(&mut b).is_ok()) && !b.is_empty() {
+        if File::open(dir::zone(&dir::exact(archive))).is_ok_and(|f| f.take(64 << 10).read_to_end(&mut b).is_ok()) && !b.is_empty() {
             // A memory stick keeps no such marks.
             let t = n.at.join("try");
-            if File::create(&t).is_ok() && std::fs::write(zone_of(&t), b"x").is_ok() { n.zone = Some(b); }
+            if File::create(&t).is_ok() && std::fs::write(dir::zone(&t), b"x").is_ok() { n.zone = Some(b); }
         }
         Ok(n)
     }
@@ -902,7 +885,7 @@ impl Nest {
             }
         };
         fill(&mut f)?;
-        if let Some(z) = &self.zone { std::fs::write(zone_of(&to), z).map_err(said)?; }
+        if let Some(z) = &self.zone { std::fs::write(dir::zone(&to), z).map_err(said)?; }
         if time > 0 { f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(time as u64)).map_err(said)?; }
         Ok(())
     }
@@ -917,7 +900,7 @@ impl Nest {
         let (from, name, folder) = match &top[..] { [] => return Err("There is nothing in this archive that can be unpacked".into()), [(n, d)] => (self.root.join(n), n.as_str(), *d), _ => (self.root.clone(), name, true) };
         let mut tries = 0;
         loop {
-            let to = free(into, name, folder);
+            let to = free(into, name, folder, &dir::here);
             match put(&from, &dir::exact(&to)) {
                 Ok(()) => return Ok(to),
                 // Somebody was quicker, or a virus scanner is still reading.
@@ -1041,6 +1024,15 @@ fn unzip(p: &Pack, raw: &[u8], recs: &[Rec], archive: &Path, into: &Path, pick: 
     tell(out, out);
     Ok(nest)
 }
+/// All of one into the other. `more` hears of every piece and may put an end to it.
+fn copy(from: &mut dyn Read, to: &mut File, buf: &mut [u8], more: &mut dyn FnMut(u64) -> Res<()>) -> Res<()> {
+    loop {
+        let n = from.read(buf).map_err(said)?;
+        if n == 0 { return Ok(()); }
+        more(n as u64)?;
+        to.write_all(&buf[..n]).map_err(said)?;
+    }
+}
 fn unroll(archive: &Path, file: &File, way: Way, into: &Path, pick: &Pick, tell: &dyn Fn(u64, u64), halt: &Halt) -> Res<Nest> {
     let len = file.metadata().map_err(said)?.len();
     let seen = AtomicU64::new(0);
@@ -1066,22 +1058,12 @@ fn unroll(archive: &Path, file: &File, way: Way, into: &Path, pick: &Pick, tell:
         match h.what {
             What::Dir => if new.is_some() { nest.folder(&rel)?; if h.time > 0 { times.push((rel, h.time)); } }
             What::File => {
-                nest.file(&rel, h.time, &mut |f| loop {
-                    let n = body.read(&mut buf).map_err(said)?;
-                    if n == 0 { return Ok(()); }
-                    more(n as u64)?;
-                    f.write_all(&buf[..n]).map_err(said)?;
-                })?;
+                nest.file(&rel, h.time, &mut |f| copy(body, f, &mut buf, &mut more))?;
                 firsts.insert(plain(&h.name), rel);
             }
             What::Twin(t) => if let Some(from) = firsts.get(&plain(&t)) {
                 let mut from = File::open(nest.place(from)?).map_err(said)?;
-                nest.file(&rel, h.time, &mut |f| loop {
-                    let n = from.read(&mut buf).map_err(said)?;
-                    if n == 0 { return Ok(()); }
-                    more(n as u64)?;
-                    f.write_all(&buf[..n]).map_err(said)?;
-                })?;
+                nest.file(&rel, h.time, &mut |f| copy(&mut from, f, &mut buf, &mut more))?;
             },
             _ => {}
         }
@@ -1137,12 +1119,12 @@ fn gather(files: &[PathBuf], halt: &Halt) -> Res<Vec<One>> {
         if m.file_type().is_symlink() { continue; }
         if dir::online(f) && !m.is_dir() { return Err(format!("{name} {ONLINE}")); }
         if m.is_dir() { todo.push((f.clone(), name)); continue; }
-        let time = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32);
+        let time = dir::secs(m.modified());
         out.push(One { path: f.clone(), name, dir: false, size: m.len(), time });
     }
     while let Some((p, name)) = todo.pop() {
         halt.ok()?;
-        let time = std::fs::metadata(dir::exact(&p)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32);
+        let time = dir::secs(std::fs::metadata(dir::exact(&p)).and_then(|m| m.modified()));
         let mut bad = None;
         dir::each(&p, |r| {
             let path = p.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name));
@@ -1150,7 +1132,7 @@ fn gather(files: &[PathBuf], halt: &Halt) -> Res<Vec<One>> {
             // A file of a cloud service looks like a link too, and isn't one.
             if r.is_link() && dir::is_link(&path) { return; }
             if r.is_dir() { todo.push((path, name)); return; }
-            if r.attrs & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0 { bad = Some(format!("{name} {ONLINE}")); }
+            if r.attrs & dir::AWAY != 0 { bad = Some(format!("{name} {ONLINE}")); }
             out.push(One { path, name, dir: false, size: r.size, time: r.written });
         }).map_err(|e| format!("{name}: {}", said(e)))?;
         if let Some(b) = bad { return Err(b); }

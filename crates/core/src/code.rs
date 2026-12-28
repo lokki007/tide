@@ -162,8 +162,7 @@ impl Runs {
 /// what the next line has to know. `line` comes without its line break. Fast: about 10 µs for a line of code.
 pub fn colour(lang: Lang, line: &str, state: State) -> (Vec<(usize, Ink)>, State) {
     let mut out = Runs::default();
-    let mut end = line.len().min(MOST_LINE);
-    while !line.is_char_boundary(end) { end -= 1; }
+    let end = line.floor_char_boundary(MOST_LINE);
     let st = one(lang, &line[..end], state, &mut out);
     out.put(line.len() - end, Ink::Plain);
     (out.0, st)

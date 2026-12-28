@@ -15,6 +15,10 @@ fn unix(t: FILETIME) -> u32 {
     let v = ((t.dwHighDateTime as u64) << 32) | t.dwLowDateTime as u64;
     (v / 10_000_000).saturating_sub(11_644_473_600).min(u32::MAX as u64) as u32
 }
+/// A time that a file has, 0 when it has none.
+pub fn secs(t: std::io::Result<std::time::SystemTime>) -> u32 { t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs().min(u32::MAX as u64) as u32) }
+/// Where Windows keeps the note that a file came from another computer.
+pub fn zone(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(":Zone.Identifier"); s.into() }
 /// Works past 260 characters, which deep project folders reach easily.
 pub fn wide(p: &Path, tail: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -94,8 +98,7 @@ impl Item {
         let m = if leads_out(&path) { itself(&path) } else { std::fs::metadata(exact(&path)) }.ok()?;
         let dir = m.file_attributes() & 0x10 != 0;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
-        let u = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
-        let (w, c) = (u(m.modified()), u(m.created()));
+        let (w, c) = (secs(m.modified()), secs(m.created()));
         Some(Item { kind: if dir { Kind::Folder } else { kind::of(&name) }, dir, hidden: m.file_attributes() & 6 != 0, size: if dir { 0 } else { m.len() }, time: w, landed: w.max(c), note: String::new(), name, path })
     }
 }
@@ -163,8 +166,10 @@ pub fn age_words(t: u32, now: u32) -> String {
     let s = now.saturating_sub(t);
     match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), 86_400..=172_799 => "yesterday".into(), 172_800..=1_209_599 => format!("{} days", s / 86_400), 1_209_600..=5_183_999 => format!("{} weeks", s / 604_800), 5_184_000..=63_071_999 => format!("{} months", s / 2_592_000), _ => format!("{} years", s / 31_536_000) }
 }
+/// What Windows notes at a file of a cloud service that is not on this PC.
+pub const AWAY: u32 = FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE;
 /// Kept by a cloud service, with nothing but its name on this PC.
-pub fn online(p: &Path) -> bool { use std::os::windows::fs::MetadataExt; itself(p).is_ok_and(|m| m.file_attributes() & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0) }
+pub fn online(p: &Path) -> bool { use std::os::windows::fs::MetadataExt; itself(p).is_ok_and(|m| m.file_attributes() & AWAY != 0) }
 /// Whether something has this name. A link counts as itself, whatever it points at.
 pub fn here(p: &Path) -> bool { itself(p).is_ok() }
 /// `rel` inside `base`, if it is there and no part of the way leads to another computer.

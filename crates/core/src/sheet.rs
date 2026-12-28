@@ -3,7 +3,7 @@
 //!
 //! Both kinds are zips with XML in them, made by strangers. The XML is read once from front to back by a small reader of
 //! its own, which knows no definitions and so can't be made to grow. All of it belongs on a worker: a large file takes a second or two.
-use crate::{cal::ymd, pack::Pack};
+use crate::{cal::ymd, pack::Pack, text};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -87,13 +87,11 @@ fn to(up: &str, target: &str) -> String {
 }
 fn part(p: &Pack, i: usize, most: usize) -> Res<String> {
     let mut b = p.read(i, most)?;
-    let wide = |f: fn([u8; 2]) -> u16| char::decode_utf16(b[2..].chunks_exact(2).map(|c| f([c[0], c[1]]))).map(|c| c.unwrap_or('?')).collect();
-    Ok(if b.starts_with(&[0xff, 0xfe]) { wide(u16::from_le_bytes) } else if b.starts_with(&[0xfe, 0xff]) { wide(u16::from_be_bytes) } else {
-        // Broken letters are mended where they stand: a copy of a large part would take several times its memory.
-        let mut at = 0;
-        while let Err(e) = std::str::from_utf8(&b[at..]) { let i = at + e.valid_up_to(); let n = e.error_len().unwrap_or(b.len() - i); b[i..i + n].fill(b'?'); at = i + n; }
-        String::from_utf8(b).map_err(|_| BROKEN)?
-    })
+    if let Some(t) = text::wide(&b, '?') { return Ok(t); }
+    // Broken letters are mended where they stand: a copy of a large part would take several times its memory.
+    let mut at = 0;
+    while let Err(e) = std::str::from_utf8(&b[at..]) { let i = at + e.valid_up_to(); let n = e.error_len().unwrap_or(b.len() - i); b[i..i + n].fill(b'?'); at = i + n; }
+    String::from_utf8(b).map_err(|_| BROKEN.into())
 }
 
 // ---- XML
@@ -161,11 +159,7 @@ fn clear(mut s: &str, out: &mut String) {
         out.push_str(&s[..i]);
         s = &s[i..];
         let end = s.bytes().take(12).position(|b| b == b';');
-        let c = end.and_then(|e| match &s[1..e] {
-            "amp" => Some('&'), "lt" => Some('<'), "gt" => Some('>'), "quot" => Some('"'), "apos" => Some('\''),
-            n => n.strip_prefix('#').and_then(|n| match n.strip_prefix(['x', 'X']) { Some(h) => u32::from_str_radix(h, 16).ok(), None => n.parse().ok() }).and_then(char::from_u32),
-        });
-        match (c, end) { (Some(c), Some(e)) => { if c >= ' ' || matches!(c, '\n' | '\t') { out.push(c); } s = &s[e + 1..]; } _ => { out.push('&'); s = &s[1..]; } }
+        match (end.and_then(|e| text::sign(&s[1..e])), end) { (Some(c), Some(e)) => { if c >= ' ' || matches!(c, '\n' | '\t') { out.push(c); } s = &s[e + 1..]; } _ => { out.push('&'); s = &s[1..]; } }
     }
     out.push_str(s);
 }
