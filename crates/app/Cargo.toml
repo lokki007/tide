@@ -17,4 +17,5 @@ features = ["Data_Pdf","Foundation","Foundation_Numerics","Globalization","Graph
 version = "0.62"
 features = ["Win32_System_StationsAndDesktops","Win32_Security_Authorization"]
 [build-dependencies]
+miniz_oxide = "0.9"
 winresource = "0.1"

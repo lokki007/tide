@@ -184,6 +184,8 @@ pub fn safe(part: &str) -> String {
     if reserved(&s) { s.insert(0, '_'); }
     s
 }
+/// What a program packed for itself. Nothing when it is broken.
+pub fn unpacked(b: &[u8]) -> Vec<u8> { miniz_oxide::inflate::decompress_to_vec(b).unwrap_or_default() }
 /// What the folder is called that an archive is unpacked into.
 fn stem(p: &Path) -> String {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();

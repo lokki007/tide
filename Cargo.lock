@@ -170,6 +170,7 @@ name = "tide"
 version = "0.4.0"
 dependencies = [
  "memchr",
+ "miniz_oxide",
  "tide-core",
  "windows",
  "windows-core",

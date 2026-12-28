@@ -7,8 +7,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::OnceLock;
 
-/// The code Windows uses, the name in the language itself, and the lines.
-pub const LANGS: [(&str, &str, &str); 7] = [("en", "English", ""), ("de", "Deutsch", include_str!("../lang/de.txt")), ("es", "Español", include_str!("../lang/es.txt")), ("fr", "Français", include_str!("../lang/fr.txt")), ("it", "Italiano", include_str!("../lang/it.txt")), ("nl", "Nederlands", include_str!("../lang/nl.txt")), ("pt", "Português", include_str!("../lang/pt.txt"))];
+macro_rules! file { ($l:literal) => { include_bytes!(concat!(env!("OUT_DIR"), "/", $l, ".txt")) } }
+/// The code Windows uses, the name in the language itself, and the lines as `build.rs` packed them: English has the left
+/// sides, every other language the right ones in the same order.
+pub static LANGS: [(&str, &str, &[u8]); 7] = [("en", "English", file!("en")), ("de", "Deutsch", file!("de")), ("es", "Español", file!("es")), ("fr", "Français", file!("fr")), ("it", "Italiano", file!("it")), ("nl", "Nederlands", file!("nl")), ("pt", "Português", file!("pt"))];
+fn lines(n: usize) -> String { String::from_utf8(tide_core::pack::unpacked(LANGS[n].2)).unwrap_or_default() }
 /// What becomes of what stands in a gap: left as it is, translated, or translated only when it counts something, so that a
 /// file with the name of a word of ours keeps it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -44,8 +47,7 @@ fn fits<'a>(b: &Bits, s: &'a str) -> Option<Vec<&'a str>> {
 fn book(n: usize) -> &'static Book {
     BOOKS[n].get_or_init(|| {
         let mut b = Book { plain: HashMap::new(), bits: vec![] };
-        for l in LANGS[n].2.trim_start_matches('\u{feff}').lines() {
-            let Some((e, t)) = l.split_once(" = ").map(|(e, t)| (e.trim(), t.trim())).filter(|(e, t)| !e.starts_with('#') && !e.is_empty() && !t.is_empty()) else { continue };
+        for (e, t) in lines(0).lines().zip(lines(n).lines()).filter(|l| !l.1.is_empty()) {
             if ["{}", "{w}", "{n}"].iter().any(|g| e.contains(g)) { let (e, t) = (bits(e), bits(t)); if e.len() == t.len() { b.bits.push((e, t)) } } else { b.plain.insert(e.into(), t.into()); }
         }
         // The longest ones know best what is meant.
@@ -91,6 +93,7 @@ pub fn now() -> &'static str { LANGS[NOW.load(Relaxed)].0 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     fn made(l: &[(&str, &str)]) -> Book { let mut b = Book { plain: HashMap::new(), bits: vec![] }; for (e, t) in l { if e.contains('{') { b.bits.push((bits(e), bits(t))) } else { b.plain.insert((*e).into(), (*t).into()); } } b }
     #[test]
     fn gaps_are_filled() {
@@ -105,18 +108,23 @@ mod tests {
     }
     #[test]
     fn every_line_of_every_language_is_whole() {
+        let read = |l: &str| std::fs::read_to_string(format!("{}/lang/{l}.txt", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let en = read("en");
         for (n, l) in LANGS.iter().enumerate().skip(1) {
-            let mut had = std::collections::HashSet::new();
-            for (i, line) in l.2.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')) {
+            let mut had = HashSet::new();
+            let raw = read(l.0);
+            for (i, line) in raw.lines().enumerate().filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')) {
                 let (e, t) = line.split_once(" = ").unwrap_or_else(|| panic!("{} line {}: {line}", l.0, i + 1));
                 let gaps = |s: &str| bits(s).iter().rev().skip(1).rev().map(|b| b.1).collect::<Vec<_>>();
                 assert_eq!(gaps(e), gaps(t), "{} line {}: {line}", l.0, i + 1);
                 assert!(had.insert(e.to_string()), "{} line {} is there twice: {e}", l.0, i + 1);
             }
-            let all: std::collections::HashSet<String> = include_str!("../lang/en.txt").lines().filter(|l| !l.trim().is_empty()).map(|l| l.to_string()).collect();
+            let all: HashSet<String> = en.lines().filter(|l| !l.trim().is_empty()).map(|l| l.to_string()).collect();
             let (without, unknown): (Vec<_>, Vec<_>) = (all.difference(&had).collect(), had.difference(&all).collect());
             assert!(without.is_empty() && unknown.is_empty(), "{}: without {without:?}, unknown {unknown:?}", l.0);
-            let _ = book(n);
+            // In the program is what is in the file.
+            assert_eq!(lines(0).lines().zip(lines(n).lines()).map(|(e, t)| format!("{e} = {t}")).collect::<HashSet<_>>(), raw.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')).map(String::from).collect(), "{}", l.0);
+            assert_eq!((book(n).plain.len() + book(n).bits.len(), book(n).plain.get("Name").is_some()), (all.len(), true), "{}", l.0);
         }
     }
 }
