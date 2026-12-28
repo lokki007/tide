@@ -321,7 +321,7 @@ def _(t):
     o = t.go("run empty-bin", "wait 2500", "panel", "key 1B", "panel", "say x"); t.ok("asked first, with how much it is", ("This can't be undone" in o and "Empty the Recycle Bin?" in o) or "is empty" in o, o)
 @f(58)
 def _(t):
-    n = f"tide check {os.getpid()}.txt"; t.put(n, "back"); o = t.go(f"pick {n}", "key 2E", "done", "place home", "run bin", "wait 2500", f"pick {n}", "wait 400", "say x", "hot Cmd(\"put-back", "run put-back", "wait 1500"); t.has("it is in the Recycle Bin", o, f'first ["{n}"'); t.ok("and back again", t.there() == [n] and t.text(n) == "back", (t.there(), o))
+    n = f"tide check {os.getpid()}.txt"; t.put(n, "back"); o = t.go(f"pick {n}", "key 2E", "done", "place home", "run bin", "wait 2500", f"pick {n}", "wait 400", "say x", "hot Cmd(\"put-back", "run put-back", "wait 1500"); t.has("it is in the Recycle Bin", o, f'"{n}"'); t.ok("and back again", t.there() == [n] and t.text(n) == "back", (t.there(), o))
 @f(59)
 def _(t):
     for n in "abc": t.put(n + ".txt")

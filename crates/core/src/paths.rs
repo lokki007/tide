@@ -3,6 +3,7 @@
 use crate::index::*;
 use std::path::{Path, PathBuf};
 
+const FOLDERS: [&str; 20] = ["USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "SystemRoot", "WINDIR", "SystemDrive", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "ProgramData", "ALLUSERSPROFILE", "PUBLIC", "OneDrive", "OneDriveCommercial"];
 /// The path meant by `s`, whether or not it exists. `None` when it does not look like a path.
 pub fn read(s: &str) -> Option<PathBuf> {
     let mut t = s.trim().lines().next()?.trim().to_string();
@@ -22,7 +23,8 @@ pub fn read(s: &str) -> Option<PathBuf> {
     let mut filled = false;
     while let Some(a) = t[from..].find('%').map(|a| a + from) {
         let Some(b) = t[a + 1..].find('%').map(|b| b + a + 1) else { break };
-        let Ok(v) = std::env::var(&t[a + 1..b]) else { break };
+        // Only the names of folders. A program may keep a password in another one, and that has no business in a path.
+        let Some(v) = FOLDERS.iter().find(|n| n.eq_ignore_ascii_case(&t[a + 1..b])).and_then(|n| std::env::var(n).ok()) else { from = b; continue };
         t.replace_range(a..=b, &v);
         filled = true;
         // Past what was put in: it may hold such a sign itself.

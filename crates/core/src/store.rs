@@ -1,0 +1,65 @@
+//! Tide's own small files: read only when they can be one, and written so that there is always a whole one.
+use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// All of a file, unless it is larger than it can be. Asks the file itself, so nobody can swap it in between.
+pub fn read(p: &Path, most: u64) -> Result<Vec<u8>> {
+    let mut b = vec![];
+    std::fs::File::open(crate::dir::exact(p))?.take(most + 1).read_to_end(&mut b)?;
+    if b.len() as u64 > most { return Err(Error::new(ErrorKind::InvalidData, "too large")); }
+    Ok(b)
+}
+/// Beside the old one first, down to the disk, and then in its place: whatever happens, one of the two is there whole.
+pub fn save(p: &Path, b: &[u8]) -> Result<()> { save_with(p, |f| f.write_all(b)) }
+pub fn save_with(p: &Path, f: impl FnOnce(&mut std::fs::File) -> Result<()>) -> Result<()> {
+    static NO: AtomicU64 = AtomicU64::new(0);
+    if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; }
+    // A name nobody else writes under at the same time, not even another Tide.
+    let mut new = p.as_os_str().to_owned();
+    new.push(format!(".{}-{}.new", std::process::id(), NO.fetch_add(1, Relaxed)));
+    let r = (|| { let mut o = std::fs::OpenOptions::new().write(true).create_new(true).open(&new)?; f(&mut o)?; o.sync_all()?; drop(o); replace(new.as_ref(), p) })();
+    if r.is_err() { let _ = std::fs::remove_file(&new); }
+    r
+}
+/// A program that looks for viruses may hold the old one for a moment.
+fn replace(new: &Path, p: &Path) -> Result<()> {
+    let mut n = 0;
+    loop {
+        match std::fs::rename(new, p) { Err(e) if n < 10 && matches!(e.raw_os_error(), Some(5 | 32)) => { n += 1; std::thread::sleep(std::time::Duration::from_millis(20 * n)) } r => return r }
+    }
+}
+/// Takes away what a program that was stopped in the middle left beside its files. For the start.
+pub fn sweep(d: &Path) {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let old = || e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 600);
+        if (n.ends_with(".new") || n.contains(".new") && n.rsplit_once(".new").is_some_and(|r| r.1.bytes().all(|c| c.is_ascii_digit())) || n.ends_with(".tmp")) && e.path().is_file() && old() { let _ = std::fs::remove_file(e.path()); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn there_is_always_a_whole_file() {
+        let d = std::env::temp_dir().join(format!("tide-store-{}", std::process::id()));
+        let f = d.join("in").join("a.txt");
+        save(&f, b"one").unwrap();
+        // Stopped half way: the old one stays, and nothing else is left.
+        assert!(save_with(&f, |f| { f.write_all(b"tw")?; Err(Error::other("stop")) }).is_err());
+        assert_eq!(read(&f, 3).unwrap(), b"one");
+        assert!(read(&f, 2).is_err() && std::fs::read_dir(d.join("in")).unwrap().count() == 1);
+        std::thread::scope(|s| for n in 0..8 { let f = &f; s.spawn(move || for _ in 0..10 { save(f, &vec![b'0' + n; 5000]).unwrap() }); });
+        let b = read(&f, 5000).unwrap();
+        assert!(b.len() == 5000 && b.iter().all(|c| *c == b[0]));
+        assert_eq!(std::fs::read_dir(d.join("in")).unwrap().count(), 1);
+        // Leftovers of another day go, somebody else's files stay.
+        for (n, age) in [("b.txt.12-3.new", 900), ("marks.new99", 900), ("c.txt.1-1.new", 0), ("my.newer", 900)] { let f = std::fs::File::create(d.join("in").join(n)).unwrap(); f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap(); }
+        sweep(&d.join("in"));
+        let mut left: Vec<String> = std::fs::read_dir(d.join("in")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["a.txt", "c.txt.1-1.new", "my.newer"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

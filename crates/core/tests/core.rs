@@ -41,11 +41,11 @@ fn survives_disk_and_damage() {
     let t = std::env::temp_dir().join(format!("tide-{}.idx", std::process::id()));
     let v = vol();
     v.save(&t).unwrap();
-    let w = Volume::load(&t).unwrap();
+    let w = Volume::load(&t, &vol().root).unwrap();
     assert_eq!(names(&v, &["review"]), names(&w, &["review"]));
     assert_eq!(w.dir("house work\\NORA"), v.dir("House Work\\Nora"));
     let b = std::fs::read(&t).unwrap();
-    for cut in [0, 7, 8, 40, b.len() / 2, b.len() - 1] { std::fs::write(&t, &b[..cut]).unwrap(); assert!(Volume::load(&t).is_none(), "cut at {cut}"); }
+    for cut in [0, 7, 8, 40, b.len() / 2, b.len() - 1] { std::fs::write(&t, &b[..cut]).unwrap(); assert!(Volume::load(&t, &vol().root).is_none(), "cut at {cut}"); }
     std::fs::remove_file(t).unwrap();
 }
 #[test]
@@ -169,7 +169,7 @@ fn a_saved_drive_still_follows_changes() {
     v.refresh("one\\two\\later.txt");
     let f = root.join("t.idx");
     v.save(&f).unwrap();
-    let mut v = Volume::load(&f).unwrap();
+    let mut v = Volume::load(&f, &r).unwrap();
     for n in ["first", "later"] {
         std::fs::write(root.join(format!("one/two/{n}.txt")), "longer").unwrap();
         v.refresh(&format!("one\\two\\{n}.txt"));
@@ -223,7 +223,7 @@ fn a_changed_index_never_breaks_anything() {
         for _ in 0..1 + next(3) { let i = next(b.len()); b[i] = next(256) as u8; }
         std::fs::write(&t, &b).unwrap();
         // Either it is refused, or everything that is asked of it has an answer.
-        if let Some(mut v) = Volume::load(&t) {
+        if let Some(mut v) = Volume::load(&t, &vol().root) {
             taken += 1;
             names(&v, &["review"]);
             v.dir("House Work\\Nora");
@@ -248,10 +248,20 @@ fn many_new_names_at_once() {
     assert_eq!(all(plan(&[("C:\\a".into(), "one.pdf".into(), false), ("C:\\b".into(), "one.pdf".into(), false)], "one", "uno")), ["uno.pdf", "uno.pdf"], "two folders may both have one");
     for bad in ["..\\up", "a/b", "c:x", "NUL", "com1.txt", "a\nb"] { assert!(plan(&f(&["x"]), "", bad)[0].is_err(), "{bad}"); }
     // Names that change places go through a third one, and nobody is ever written over on the way.
-    let m: Vec<(String, String)> = [("a", "b"), ("b", "A"), ("c", "d")].map(|(x, y)| (x.into(), y.into())).to_vec();
-    let mut disk: Vec<String> = vec!["a".into(), "b".into(), "c".into()];
-    for (x, y) in steps(&m) { assert!(!disk.iter().any(|d| d.to_lowercase() == y.to_lowercase() && *d != x), "{y} was taken"); let i = disk.iter().position(|d| *d == x).unwrap(); disk[i] = y; }
-    assert_eq!(disk, ["b", "A", "d"]);
+    let long = "n".repeat(250);
+    for (names, end) in [(vec![("a", "b"), ("b", "A"), ("c", "d")], vec!["b", "A", "d"]), (vec![("a", "b"), ("b", "c"), ("c", "e")], vec!["b", "c", "e"]), (vec![("c", "a"), ("a", "b"), ("b", "c"), ("x", "X")], vec!["a", "b", "c", "X"]), (vec![(long.as_str(), "s"), ("s", long.as_str())], vec!["s", long.as_str()])] {
+        let m: Vec<(PathBuf, PathBuf)> = names.iter().map(|(x, y)| (x.into(), y.into())).collect();
+        let mut disk: Vec<PathBuf> = m.iter().map(|m| m.0.clone()).collect();
+        for (x, y) in steps(&m) {
+            assert!(y.as_os_str().len() <= 255 && !disk.iter().any(|d| d.to_string_lossy().to_lowercase() == y.to_string_lossy().to_lowercase() && *d != x), "{y:?} was taken");
+            let i = disk.iter().position(|d| *d == x).unwrap();
+            disk[i] = y;
+        }
+        assert_eq!(disk, end.iter().map(PathBuf::from).collect::<Vec<_>>());
+    }
+    // A folder and what lies in it: the file ends up under the folder's new name, and is told first.
+    let m: Vec<(PathBuf, PathBuf)> = vec![("C:\\x".into(), "C:\\y".into()), ("C:\\x\\a".into(), "C:\\x\\b".into())];
+    assert_eq!(settled(&m), [(PathBuf::from("C:\\x\\a"), PathBuf::from("C:\\y\\b")), ("C:\\x".into(), "C:\\y".into())]);
     assert_eq!(steps(&[("a".into(), "A".into())]).len(), 1, "only a capital changes");
 }
 #[test]
@@ -316,4 +326,15 @@ fn a_link_is_only_read_never_followed() {
         assert!(t.elapsed().as_millis() < 400, "nobody was asked");
     }
     std::fs::remove_dir_all(&d).unwrap();
+}
+#[test]
+fn a_list_of_names_holds_names_only() {
+    let t = std::env::temp_dir().join(format!("tide-names-{}.idx", std::process::id()));
+    vol().save(&t).unwrap();
+    assert!(Volume::load(&t, "C:\\").is_none(), "of another drive");
+    let good = std::fs::read(&t).unwrap();
+    // Names are kept in small letters; one of the same length that is a way out of its folder.
+    let at = good.windows(6).position(|w| w == b"review").unwrap();
+    for bad in [&b"..\\..\\"[..], b"a/b/cd", b"rev\0ew"] { let mut b = good.clone(); b[at..at + 6].copy_from_slice(bad); std::fs::write(&t, &b).unwrap(); assert!(Volume::load(&t, &vol().root).is_none()); }
+    std::fs::remove_file(&t).unwrap();
 }

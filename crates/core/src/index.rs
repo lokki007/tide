@@ -7,7 +7,7 @@ use crate::kind::{self, Kind};
 use memchr::memmem;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const DIR: u8 = 1;
@@ -431,8 +431,8 @@ impl Volume {
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        let tmp = file.with_extension("tmp");
-        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        crate::store::save_with(file, |f| {
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
         w.write_all(MAGIC)?;
         for v in [self.root.len() as u64, self.names.len() as u64, self.len() as u64, self.scanned as u64, self.base as u64] { w.write_all(&v.to_le_bytes())?; }
         w.write_all(self.root.as_bytes())?;
@@ -442,13 +442,12 @@ impl Volume {
         for a in [&self.ends, &self.parent, &self.landed] { for c in a.chunks(8192) { w.write_all(&c.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?; } }
         for c in self.size.chunks(8192) { w.write_all(&c.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>())?; }
         w.write_all(MAGIC)?;
-        w.into_inner().map_err(|e| e.into_error())?.sync_all()?;
-        std::fs::rename(tmp, file)
+        w.flush()
+        })
     }
     /// Anything that does not add up means the file is thrown away and the drive is read again.
-    pub fn load(file: &Path) -> Option<Volume> {
-        let mut b = Vec::new();
-        std::fs::File::open(file).ok()?.read_to_end(&mut b).ok()?;
+    pub fn load(file: &Path, root: &str) -> Option<Volume> {
+        let b = crate::store::read(file, 1 << 30).ok()?;
         let mut at = 0usize;
         let mut take = |n: usize| -> Option<&[u8]> { let s = b.get(at..at.checked_add(n)?)?; at += n; Some(s) };
         if take(8)? != MAGIC { return None; }
@@ -464,6 +463,8 @@ impl Volume {
         // Names are cut out by these ends, so each has to fall between two letters.
         let t = std::str::from_utf8(&v.names).ok()?;
         if v.ends.iter().any(|&e| !t.is_char_boundary(e as usize)) { return None; }
+        // They become paths, so each has to be a name and nothing more, on the drive this is about.
+        if !v.root.eq_ignore_ascii_case(root) || memchr::memchr3(b'\\', b'/', 0, &v.names).is_some() || (0..c as u32).any(|i| matches!(v.lower(i), b"." | b"..")) { return None; }
         for i in 0..c as u32 {
             if v.flags[i as usize] & DIR != 0 { let (a, n) = block(v.size[i as usize]); if a as u64 + n as u64 > c as u64 { return None; } }
             if !v.lower(i).is_ascii() { v.odd.push(i); }

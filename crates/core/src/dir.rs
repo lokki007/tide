@@ -48,7 +48,7 @@ pub fn itself(p: &Path) -> std::io::Result<std::fs::Metadata> { std::fs::symlink
 pub fn is_link(p: &Path) -> bool { itself(p).is_ok_and(|m| m.file_type().is_symlink()) }
 /// Whether some part of it ends in a dot or a space. One part of Windows reads such a name as it is and another
 /// without its end, so what was looked at may not be what gets opened.
-fn slippery(p: &Path) -> bool { p.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().ends_with(['.', ' ']))) }
+pub fn slippery(p: &Path) -> bool { p.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().ends_with(['.', ' ']))) }
 pub fn each(p: &Path, mut f: impl FnMut(Raw)) -> std::io::Result<()> {
     unsafe {
         let w = wide(p, "*");
@@ -180,6 +180,22 @@ pub fn strays(p: &Path) -> bool {
     for a in v.into_iter().rev().skip(1) { if !here(a) { return slippery(p); } if leads_out(a) { return true; } }
     false
 }
+/// Whether it is written with the letter of a drive that belongs to this PC: a stick, a disk, a disc or memory. The letter of a
+/// place on another computer looks just the same. Nothing is asked for on the drive.
+pub fn own_drive(p: &Path) -> bool {
+    use std::path::{Component, Prefix::*};
+    let Some(Component::Prefix(d)) = p.components().next() else { return false };
+    let (Disk(d) | VerbatimDisk(d)) = d.kind() else { return false };
+    p.has_root() && matches!(unsafe { GetDriveTypeW([d as u16, 58, 92, 0].as_ptr()) }, 2 | 3 | 5 | 6)
+}
+/// Whether a path is plainly written, begins with a drive of this PC, and no part of the way leads to another one. What is not
+/// there counts: nobody has to be asked for it. This is the one answer to "may this be looked at without a person's word".
+pub fn on_this_pc(p: &Path) -> bool { own_drive(p) && p.components().skip(2).all(|c| matches!(c, std::path::Component::Normal(_))) && !strays(p) }
+/// Whether two paths are the same for Windows, where capitals, the kind of slash and a slash at the end make no difference.
+pub fn same(a: &Path, b: &Path) -> bool { let (mut a, mut b) = (a.components(), b.components()); loop { match (a.next(), b.next()) { (None, None) => return true, (Some(x), Some(y)) if part(x) == part(y) => {} _ => return false } } }
+/// Whether `p` is `d` or lies somewhere in it.
+pub fn inside(p: &Path, d: &Path) -> bool { let mut p = p.components(); d.components().all(|x| p.next().is_some_and(|y| part(x) == part(y))) }
+fn part(c: std::path::Component) -> String { c.as_os_str().to_string_lossy().to_lowercase() }
 /// Whether a file that was here is no more, though its drive is. Only asked for what has a drive letter, and never behind a
 /// link to another computer: a list from a file may name anything, and looking for it there would be calling that computer.
 pub fn thrown_away(p: &Path) -> bool {
@@ -208,14 +224,14 @@ pub fn leads_out(p: &Path) -> bool {
         let Ok(to) = std::fs::read_link(exact(&at)) else { return true };
         let full = at.parent().unwrap_or(&at).join(to).join(&rest);
         let t = full.to_string_lossy().replace('/', "\\");
-        let local = |t: &str| t.as_bytes().get(1) == Some(&b':') && t.as_bytes().get(2) == Some(&b'\\');
         let volume = t.strip_prefix(r"\\?\").is_some_and(|t| t.to_lowercase().starts_with("volume{"));
         let t = if volume { t.as_str() } else { t.strip_prefix(r"\\?\").unwrap_or(&t) };
-        if !volume && !local(t) { return true; }
+        if !volume && !own_drive(Path::new(t)) { return true; }
         // Without `.` and `..`, every part below is one that Windows would go through.
         let mut clean = PathBuf::new();
         let root = if volume { 2 } else { 0 };
         for c in Path::new(t).components() { match c { std::path::Component::ParentDir => { if clean.components().count() > 2 + root { clean.pop(); } } std::path::Component::CurDir => {} c => clean.push(c) } }
+        if slippery(&clean) { return true; }
         let parts: Vec<PathBuf> = clean.ancestors().map(Path::to_path_buf).collect();
         let mut next = None;
         for a in parts.iter().rev().skip(1) { match link(a) { Ok(true) => { next = Some(a.clone()); break } Ok(false) => {} Err(_) => return true } }
@@ -229,6 +245,21 @@ pub fn leads_out(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paths_as_windows_compares_them() {
+        let p = Path::new;
+        assert!(same(p(r"C:\A\b"), p("c:/a/B/")) && !same(p(r"C:\a"), p(r"C:\ab")) && !same(p(r"C:\a\b"), p(r"C:\a")));
+        assert!(inside(p(r"g:\SUB\x"), p(r"G:\sub")) && inside(p(r"G:\sub"), p(r"G:\Sub\")) && !inside(p(r"G:\subway"), p(r"G:\sub")) && !inside(p(r"G:\"), p(r"G:\sub")));
+    }
+    #[test]
+    fn a_letter_may_stand_for_another_computer() {
+        let win = std::env::var("SystemRoot").unwrap();
+        assert!(own_drive(Path::new(&win)) && on_this_pc(Path::new(&win)) && on_this_pc(&Path::new(&win).join("not there")));
+        for p in [r"\\server\share\a", r"\\?\UNC\server\share", "a.txt", r"C:a.txt", "", r"\a"] { assert!(!own_drive(Path::new(p)) && !on_this_pc(Path::new(p)), "{p}"); }
+        assert!(!on_this_pc(&Path::new(&win).join("..").join("x")) && !on_this_pc(&Path::new(&win).join("x.")));
+        // A letter nobody has.
+        if let Some(l) = (b'D'..=b'Z').rev().find(|l| unsafe { GetDriveTypeW([*l as u16, 58, 92, 0].as_ptr()) } == 1) { assert!(!on_this_pc(Path::new(&format!("{}:\\x", l as char)))); }
+    }
     #[test]
     fn only_files_of_this_pc_are_missed() {
         let d = std::env::temp_dir().join(format!("tide-thrown-{}", std::process::id()));

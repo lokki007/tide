@@ -155,11 +155,15 @@ impl Marks {
         self.changed = true;
         true
     }
-    /// Takes a tag away from everything. Gives back the files that had it, so that it can be undone with `colour` and `tag`.
+    /// Whether anything has a star. Fast.
+    pub fn starred(&self) -> bool { self.all.values().any(|e| e.gone == 0 && e.mark.star) }
+    /// Whether something is noted that is not written down yet.
+    pub fn unsaved(&self) -> bool { self.changed }
+    /// Takes a tag away from everything, also from what lies in the bin. Gives back the files that had it, so that it can be undone with `colour` and `tag`.
     pub fn drop_tag(&mut self, name: &str) -> Vec<PathBuf> {
         let v = self.with(|m| m.has(name));
         self.tags.retain(|t| low(&t.name) != low(name));
-        for p in &v { self.tag(p, name, false); }
+        self.all.retain(|_, e| { e.mark.tags.retain(|t| low(t) != low(name)); !e.mark.empty() || !e.more.is_empty() });
         self.changed = true;
         v
     }
@@ -206,14 +210,9 @@ pub fn save(m: &Mutex<Marks>) -> Result<(), String> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let (file, text, strange) = { let mut m = hold(m); if !m.changed { return Ok(()); } m.changed = false; (m.file.clone(), m.text(), std::mem::take(&mut m.strange)) };
-    let r = (|| -> std::io::Result<()> {
-        use std::io::Write;
-        if let Some(d) = file.parent() { std::fs::create_dir_all(d)?; }
+    let r = (|| {
         if strange && dir::here(&file) { std::fs::rename(&file, crate::rename::free(file.parent().unwrap_or(Path::new("")), "marks-not-read.txt", false, &dir::here))?; }
-        let new = file.with_extension(format!("new{}", std::process::id()));
-        let r = (|| { let mut f = std::fs::File::create(&new)?; f.write_all(text.as_bytes())?; f.sync_all()?; drop(f); std::fs::rename(&new, &file) })();
-        if r.is_err() { let _ = std::fs::remove_file(&new); }
-        r
+        crate::store::save(&file, text.as_bytes())
     })();
     r.map_err(|_| { let mut m = hold(m); m.changed = true; m.strange |= strange; "Tags and notes could not be saved".to_string() })
 }
@@ -230,10 +229,10 @@ pub fn heal(m: &Mutex<Marks>, now: u32, stop: &AtomicBool) -> Vec<(PathBuf, Opti
     let (mut ids, mut moves, mut back) = (vec![], vec![], vec![]);
     for (p, id, gone) in ask {
         if stop.load(Relaxed) { return vec![]; }
-        let Some(root) = p.ancestors().last().filter(|r| r.to_str().is_some_and(|r| r.len() == 3 && r.as_bytes()[1] == b':')) else { continue };
+        let Some(root) = p.ancestors().last().filter(|r| r.components().count() == 2) else { continue };
         let Some(d) = drives.entry(low(&root.to_string_lossy())).or_insert_with(|| Drive::at(root)) else { continue };
         let up = p.parent().unwrap_or(root);
-        if !*near.entry(up.into()).or_insert_with(|| at_home(root, up)) { continue; }
+        if !*near.entry(up.into()).or_insert_with(|| !dir::strays(up)) { continue; }
         let at = id_of(&p);
         match (at, id) {
             // Another one with the same name is not the one that was deleted.
@@ -249,9 +248,8 @@ pub fn heal(m: &Mutex<Marks>, now: u32, stop: &AtomicBool) -> Vec<(PathBuf, Opti
     }
     let mut m = hold(m);
     for (p, i) in ids { if let Some(e) = key(&p).and_then(|k| m.all.get_mut(&k)) { e.id = Some(i); m.changed = true; } }
-    m.came(&back);
-    m.came(&moves.iter().filter(|x| x.2).map(|x| x.0.clone()).collect::<Vec<_>>());
     // One by one, not with everything below: each was found by its own number.
+    for p in back.iter().chain(moves.iter().filter(|x| x.2).map(|x| &x.0)) { if let Some(e) = key(p).and_then(|k| m.all.get_mut(&k)) { if e.gone > 0 { e.gone = 0; m.changed = true } } }
     let mut out = vec![];
     for (p, to, _) in moves {
         let Some(k) = key(&p) else { continue };
@@ -266,18 +264,12 @@ pub fn heal(m: &Mutex<Marks>, now: u32, stop: &AtomicBool) -> Vec<(PathBuf, Opti
     if m.all.len() != n { m.changed = true }
     out
 }
-/// Whether no part of the way to a folder leads to another computer. A folder that is not there is no reason to say so.
-fn at_home(root: &Path, d: &Path) -> bool {
-    let mut at = root.to_path_buf();
-    for c in d.strip_prefix(root).into_iter().flat_map(|r| r.components()) { at.push(c); if !dir::here(&at) { return true; } if dir::leads_out(&at) { return false; } }
-    true
-}
 struct Drive { no: u64, h: std::fs::File }
 impl Drive {
     /// Only a drive of this PC whose numbers for files are never given to another one.
     fn at(root: &Path) -> Option<Drive> {
         use windows_sys::Win32::Storage::FileSystem::*;
-        if unsafe { GetDriveTypeW(dir::wide(root, "")[4..].as_ptr()) } == 4 { return None; }
+        if !dir::own_drive(root) { return None; }
         let h = look(root)?;
         let (mut name, mut flags) = ([0u16; 32], 0);
         if unsafe { GetVolumeInformationByHandleW(h.as_raw_handle(), std::ptr::null_mut(), 0, std::ptr::null_mut(), std::ptr::null_mut(), &mut flags, name.as_mut_ptr(), 32) } == 0 || flags & 0x0100_0000 == 0 { return None; }
@@ -307,11 +299,11 @@ impl Drive {
     }
 }
 /// Opens it for a look at its number only: nothing is read, a link counts as itself, and nobody else is kept from using it.
-fn look(p: &Path) -> Option<std::fs::File> {
+pub(crate) fn look(p: &Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new().access_mode(0x80).share_mode(7).custom_flags(0x0200_0000 | 0x0020_0000).open(dir::exact(p)).ok()
 }
-fn number(f: &std::fs::File) -> Option<Id> {
+pub(crate) fn number(f: &std::fs::File) -> Option<Id> {
     use windows_sys::Win32::Storage::FileSystem::*;
     unsafe {
         let mut i: FILE_ID_INFO = std::mem::zeroed();

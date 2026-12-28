@@ -1,0 +1,107 @@
+//! What a file was when Tide last did something with it, so that undoing never takes another one for it.
+use crate::dir;
+use crate::marks::{look, number, Id};
+use std::os::windows::fs::MetadataExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
+use std::path::Path;
+use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seal { id: Option<Id>, made: u64, size: u64, written: u64 }
+impl Seal {
+    /// A worker's job. `None` when it is not there.
+    pub fn of(p: &Path) -> Option<Seal> {
+        let f = look(p)?;
+        let m = f.metadata().ok()?;
+        Some(Seal { id: number(&f), made: m.creation_time(), size: m.file_size(), written: m.last_write_time() })
+    }
+    /// Whether what has this name now is still that one. It may have been written in since, also by a program that saves
+    /// by putting a new file in the old one's place: such a file keeps the day it was made, and the old one is no more.
+    pub fn same(&self, p: &Path) -> bool {
+        let Some(f) = look(p) else { return false };
+        match (self.id, number(&f)) {
+            (Some(a), Some(b)) if a == b => true,
+            (Some(a), Some(b)) => a.drive == b.drive && self.dated(&f) && !lives(&f, a.file),
+            // This drive has no numbers for its files.
+            _ => self.dated(&f),
+        }
+    }
+    fn dated(&self, f: &std::fs::File) -> bool { f.metadata().is_ok_and(|m| m.creation_time() == self.made) }
+    /// Still that one, with nothing written in it since.
+    pub fn untouched(&self, p: &Path) -> bool { Seal::of(p).is_some_and(|s| s.size == self.size && s.written == self.written) && self.same(p) }
+}
+/// Whether the file with this number is still somewhere on the drive that `near` is on.
+fn lives(near: &std::fs::File, file: u128) -> bool {
+    unsafe {
+        let mut d: FILE_ID_DESCRIPTOR = std::mem::zeroed();
+        d.dwSize = size_of::<FILE_ID_DESCRIPTOR>() as u32;
+        d.Type = ExtendedFileIdType;
+        d.Anonymous.ExtendedFileId = FILE_ID_128 { Identifier: file.to_le_bytes() };
+        let h = OpenFileById(near.as_raw_handle(), &d, FILE_READ_ATTRIBUTES, 7, std::ptr::null(), FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+        // In use or not ours to read means that it is there.
+        if h == INVALID_HANDLE_VALUE { return matches!(GetLastError(), ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION); }
+        drop(std::fs::File::from_raw_handle(h));
+        true
+    }
+}
+/// Whether it carries more than its name and what is in it: data under a name of its own, which neither a size nor an empty
+/// folder shows. Where a download came from does not count. When that can't be found out, the answer is yes.
+pub fn laden(p: &Path) -> bool {
+    unsafe {
+        let mut d: WIN32_FIND_STREAM_DATA = std::mem::zeroed();
+        let h = FindFirstStreamW(dir::wide(p, "").as_ptr(), FindStreamInfoStandard, &mut d as *mut _ as *mut _, 0);
+        // None at all, or a drive that knows no such thing.
+        if h == INVALID_HANDLE_VALUE { return !matches!(GetLastError(), ERROR_HANDLE_EOF | ERROR_INVALID_PARAMETER | ERROR_NOT_SUPPORTED | ERROR_INVALID_FUNCTION); }
+        let mut more = false;
+        loop {
+            let n = d.cStreamName.iter().position(|&c| c == 0).unwrap_or(d.cStreamName.len());
+            more |= !matches!(String::from_utf16_lossy(&d.cStreamName[..n]).as_str(), "::$DATA" | ":Zone.Identifier:$DATA");
+            if more || FindNextStreamW(h, &mut d as *mut _ as *mut _) == 0 { break; }
+        }
+        FindClose(h);
+        more
+    }
+}
+/// Takes a folder away, but only one that holds nothing at all.
+pub fn sweep(d: &Path) -> bool { !dir::is_link(d) && !laden(d) && std::fs::remove_dir(dir::exact(d)).is_ok() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn another_file_of_that_name_is_not_the_same() {
+        let d = std::env::temp_dir().join(format!("tide-seal-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        std::fs::write(&a, "one").unwrap();
+        let s = Seal::of(&a).unwrap();
+        assert!(s.same(&a) && s.untouched(&a));
+        std::fs::write(&a, "one more").unwrap();
+        assert!(s.same(&a) && !s.untouched(&a), "written in");
+        std::fs::rename(&a, &b).unwrap();
+        assert!(!s.same(&a) && s.same(&b), "moved aside");
+        // Windows gives a new file of an old name the old one's day for a few seconds.
+        std::fs::write(&a, "other").unwrap();
+        assert!(!s.same(&a), "another one in its place");
+        // The way a word processor saves: a new file, the old name, the old one gone.
+        std::fs::remove_file(&a).unwrap();
+        std::fs::rename(&b, &a).unwrap();
+        let s = Seal::of(&a).unwrap();
+        let new = d.join("new.tmp");
+        std::fs::write(&new, "saved").unwrap();
+        std::fs::rename(&a, d.join("old.tmp")).unwrap();
+        std::fs::rename(&new, &a).unwrap();
+        std::fs::remove_file(d.join("old.tmp")).unwrap();
+        assert!(s.same(&a), "saved by a program");
+        assert!(!laden(&a) && !laden(&d));
+        std::fs::write(format!("{}:note", a.display()), "x").unwrap();
+        std::fs::write(d.join("z.txt"), "").unwrap();
+        std::fs::write(format!("{}:Zone.Identifier", d.join("z.txt").display()), "x").unwrap();
+        assert!(laden(&a) && !laden(&d.join("z.txt")));
+        let e = d.join("empty");
+        std::fs::create_dir(&e).unwrap();
+        std::fs::write(format!("{}:note", e.display()), "x").unwrap();
+        assert!(laden(&e) && !sweep(&e) && e.exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}

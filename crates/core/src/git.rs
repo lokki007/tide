@@ -98,23 +98,9 @@ pub fn branch(root: &Path) -> Option<String> {
 
 /// The folder of the project that `root` lies in, and its `.git`.
 fn project(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    if !local(root) || root.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) { return None; }
+    if !dir::on_this_pc(root) || root.components().any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) { return None; }
     let top = root.ancestors().find(|a| dir::here(&a.join(".git")))?;
     Some((top.to_path_buf(), top.join(".git")))
-}
-/// Whether a path begins with a drive of this PC and no part of the way leads to another one. What is not there
-/// counts as local: nobody has to be asked for it.
-fn local(p: &Path) -> bool {
-    let mut c = p.components();
-    let Some(Component::Prefix(d)) = c.next() else { return false };
-    let std::path::Prefix::Disk(d) = d.kind() else { return false };
-    if c.next() != Some(Component::RootDir) || c.any(|c| !matches!(c, Component::Normal(_))) { return false; }
-    let name = [d as u16, 58, 92, 0];
-    // 2 for sticks, 3 for disks, 6 for memory. 4 is another computer.
-    if !matches!(unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(name.as_ptr()) }, 2 | 3 | 6) { return false; }
-    let v: Vec<&Path> = p.ancestors().collect();
-    for a in v.into_iter().rev().skip(1) { if !dir::here(a) { return !a.to_string_lossy().ends_with(['.', ' ']); } if dir::leads_out(a) { return false; } }
-    true
 }
 /// A path written in one of git's files, seen from `base`. Only ways that stay on this PC.
 fn way(base: &Path, s: &str) -> Result<PathBuf, ()> {
@@ -125,7 +111,7 @@ fn way(base: &Path, s: &str) -> Result<PathBuf, ()> {
     if b.is_empty() || b[0] == b'\\' || s[if full { 2 } else { 0 }..].contains([':', '\u{fffd}', '"']) || s.chars().any(char::is_control) { return Err(()); }
     let mut out = PathBuf::new();
     for c in base.join(&s).components() { match c { Component::ParentDir => { if out.parent().is_some() { out.pop(); } } Component::CurDir => {} c => out.push(c) } }
-    if local(&out) { Ok(out) } else { Err(()) }
+    if dir::on_this_pc(&out) { Ok(out) } else { Err(()) }
 }
 /// Whether a link ends on this PC. One whose end is gone does as well, as long as it was here.
 fn stays(p: &Path) -> bool {
@@ -146,7 +132,7 @@ fn small(p: &Path, most: u64) -> Result<Option<String>, ()> {
 }
 /// The folder behind a `.git`, which is that folder itself or a file that names it. `Ok(None)`: neither.
 fn folder(at: &Path) -> Result<Option<PathBuf>, ()> {
-    if !local(at) { return Err(()); }
+    if !dir::on_this_pc(at) { return Err(()); }
     let Ok(m) = std::fs::metadata(dir::exact(at)) else { return Ok(None) };
     if m.is_dir() { return Ok(Some(at.to_path_buf())); }
     let Some(t) = small(at, 64 << 10)? else { return Ok(None) };
@@ -227,7 +213,8 @@ impl<'a> Walk<'a> {
             // Git may read any file to compare it, and that would fetch this one.
             bad |= r.attrs & AWAY != 0;
             let git = r.name.first() == Some(&46) && r.name.len() < 16 && r.name.get(1).is_some_and(|c| matches!(c, 71 | 103));
-            if !r.is_dir() && !git { return; }
+            // Git reads through a link to a file, wherever that leads.
+            if !r.is_dir() && !git { if r.is_link() { let full = p.join(<OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name)); bad |= dir::is_link(&full) && !stays(&full); } return; }
             let name = String::from_utf16_lossy(r.name).to_lowercase();
             let full = p.join(<OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name));
             if name == ".git" { if p != self.run.top { bad |= sound(&full).is_err(); } return; }
@@ -260,7 +247,7 @@ fn junction(p: &Path) -> bool {
 fn git() -> Option<&'static Path> {
     static G: OnceLock<Option<PathBuf>> = OnceLock::new();
     G.get_or_init(|| {
-        let p = std::env::split_paths(&std::env::var_os("PATH")?).filter(|d| local(d)).map(|d| d.join("git.exe")).find(|p| p.is_file())?;
+        let p = std::env::split_paths(&std::env::var_os("PATH")?).filter(|d| dir::on_this_pc(d)).map(|d| d.join("git.exe")).find(|p| p.is_file())?;
         // The one in PATH often only starts the real one, which would then go on when the first is stopped.
         let real = p.parent().filter(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("cmd") || n.eq_ignore_ascii_case("bin"))).and_then(Path::parent).and_then(|d| ["ucrt64", "mingw64", "clangarm64", "mingw32"].iter().map(|m| d.join(m).join("bin\\git.exe")).find(|p| p.is_file()));
         Some(real.unwrap_or(p))

@@ -207,13 +207,14 @@ impl Work {
                 unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
                 match j {
                     Job::Op(o) => { let again = match &o { shell::Op::Undo(d) if d.stays() => Some(d.clone()), _ => None };
-                        let back = if let shell::Op::Undo(d) = &o { (d.back(), d.paths()) } else { Default::default() };
+                        let returned = if let shell::Op::Undo(d) = &o { d.returns() } else { vec![] };
                         let r = shell::run_op(id, o);
                         // Known by name at once, not a second later: the list is read again right after this.
-                        let (moved, paths) = match &r { Ok((Some(d), _)) => (d.went(), d.paths()), Ok((None, _)) => back, Err(_) => Default::default() };
+                        let (moved, paths) = match &r { Ok((Some(d), _)) => (d.went(), d.paths()), _ => Default::default() };
                         w.notice(&paths);
                         if !moved.is_empty() || !paths.is_empty() {
-                            { let mut m = w.marks.lock().unwrap(); m.moved(&moved, now()); let there: Vec<PathBuf> = if m.is_empty() { vec![] } else { paths.iter().filter(|p| dir::here(p)).cloned().collect() }; m.came(&there); }
+                            let there: Vec<PathBuf> = returned.into_iter().filter(|p| r.is_ok() && dir::here(p)).collect();
+                            { let mut m = w.marks.lock().unwrap(); m.moved(&moved, now()); m.came(&there); }
                             let _ = marks::save(&w.marks);
                         }
                         if !moved.is_empty() { w.all(|| News::Moved(moved.clone())); }
@@ -440,7 +441,7 @@ impl Work {
     fn keep(self: Arc<Self>, i: usize, live: bool) {
         let s = &self.slots[i];
         let file = store().join(format!("{}.idx", &s.root[..1]));
-        *s.vol.write().unwrap() = Volume::load(&file);
+        *s.vol.write().unwrap() = Volume::load(&file, &s.root);
         self.all(|| News::Index);
         if !live { return; }
         let missed: Arc<Mutex<Vec<String>>> = Default::default();

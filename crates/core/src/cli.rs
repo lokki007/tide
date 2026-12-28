@@ -8,7 +8,7 @@ fn main() {
     let vols: Vec<index::Volume> = std::thread::scope(|sc| {
         let jobs: Vec<_> = walk::drives().into_iter().filter(|d| d.fixed).map(|d| { let f = dir.join(format!("{}.idx", &d.root[..1])); sc.spawn(move || {
             let t = Instant::now();
-            match index::Volume::load(&f) {
+            match index::Volume::load(&f, &d.root) {
                 Some(v) => { println!("{} loaded {} in {:?}", d.root, v.len(), t.elapsed()); v }
                 None => { let v = walk::scan(&d.root, if d.spins { 4 } else { 12 }, &AtomicUsize::new(0), &AtomicBool::new(false)).unwrap(); println!("{} spins={} scanned {} in {:?}", d.root, d.spins, v.len(), t.elapsed()); v.save(&f).unwrap(); v }
             }

@@ -346,7 +346,7 @@ fn a_changed_list_never_breaks_anything() {
         let mut b = good.clone();
         for _ in 0..1 + next(3) { let i = next(b.len()); b[i] = next(256) as u8; }
         std::fs::write(&t, &b).unwrap();
-        if let Some(v) = Volume::load(&t) {
+        if let Some(v) = Volume::load(&t, "Z:\\") {
             taken += 1;
             find(&[&v], &asks, 5, MID);
             for a in &asks { v.search(a, 3, 0); }
@@ -477,7 +477,7 @@ fn letters_with_marks_are_found_without_them() {
     f(&m);
     let p = std::env::temp_dir().join(format!("tide-odd-{}", std::process::id()));
     m.0.save(&p).unwrap();
-    let again = Made(Volume::load(&p).unwrap());
+    let again = Made(Volume::load(&p, "Z:\\").unwrap());
     std::fs::remove_file(&p).unwrap();
     f(&again);
 }

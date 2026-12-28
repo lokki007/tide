@@ -1,5 +1,5 @@
 //! New names for many files at once, worked out before anything is touched.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Why this can't be a file name, in words for a person.
@@ -154,20 +154,37 @@ fn swap(s: &str, find: &str, with: &str) -> String {
     }
     out
 }
-/// The steps that lead to all new names without one file ever standing in another's way. Names are
-/// compared as Windows does. A file whose new name another one of them still has goes aside first.
-pub fn steps(moves: &[(String, String)]) -> Vec<(String, String)> {
-    let low = |s: &str| s.to_lowercase();
-    let old: HashSet<String> = moves.iter().map(|m| low(&m.0)).collect();
-    let clash = |m: &(String, String)| low(&m.0) != low(&m.1) && old.contains(&low(&m.1));
-    if !moves.iter().any(clash) { return moves.iter().filter(|m| m.0 != m.1).cloned().collect(); }
-    let mut out = vec![];
-    let mut then = vec![];
-    for (i, m) in moves.iter().enumerate().filter(|(_, m)| m.0 != m.1) {
-        let aside = format!("{}.tide-{i}", m.0);
-        out.push((m.0.clone(), aside.clone()));
-        then.push((aside, m.1.clone()));
+/// The steps that lead to all new names without one file ever standing in another's way. Names are compared as Windows
+/// does. Of files that change places in a circle one goes aside first; every other one goes straight to its new name.
+pub fn steps(moves: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {
+    let low = |p: &Path| p.to_string_lossy().to_lowercase();
+    let held: HashMap<String, usize> = moves.iter().enumerate().map(|(i, m)| (low(&m.0), i)).collect();
+    let (mut out, mut done) = (vec![], vec![false; moves.len()]);
+    for first in 0..moves.len() {
+        // Whoever has the name that is wanted goes before, and before that whoever has theirs.
+        let (mut line, mut at) = (vec![], Some(first).filter(|&i| !done[i]));
+        while let Some(i) = at { done[i] = true; line.push(i); at = held.get(&low(&moves[i].1)).copied().filter(|&n| !done[n]); }
+        let Some(&last) = line.last() else { continue };
+        let round = line.len() > 1 && low(&moves[last].1) == low(&moves[first].0);
+        let aside = round.then(|| aside(&moves[first].0, first));
+        if let Some(a) = &aside { out.push((moves[first].0.clone(), a.clone())); }
+        for &i in line.iter().rev() {
+            let from = if i == first { aside.clone().unwrap_or_else(|| moves[i].0.clone()) } else { moves[i].0.clone() };
+            if from != moves[i].1 { out.push((from, moves[i].1.clone())); }
+        }
     }
-    out.extend(then);
+    out
+}
+/// A name for a moment, beside the old one and still like it, should the power fail right then. Never longer than Windows allows.
+fn aside(p: &Path, i: usize) -> PathBuf { let n: String = p.file_name().unwrap_or_default().to_string_lossy().chars().take(100).collect(); p.with_file_name(format!("{}.tide-{}-{i}", n.trim_end_matches([' ', '.']), std::process::id())) }
+/// Where each of them ends up when folders among them get a new name as well, the deepest first.
+pub fn settled(v: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {
+    let new: HashMap<&Path, &Path> = v.iter().map(|m| (m.0.as_path(), m.1.as_path())).collect();
+    let mut out: Vec<(PathBuf, PathBuf)> = v.iter().map(|(from, _)| {
+        let (mut old, mut now) = (PathBuf::new(), PathBuf::new());
+        for c in from.components() { old.push(c); now.push(new.get(old.as_path()).and_then(|n| n.file_name()).unwrap_or(c.as_os_str())); }
+        (from.clone(), now)
+    }).collect();
+    out.sort_by_key(|m| std::cmp::Reverse(m.0.components().count()));
     out
 }

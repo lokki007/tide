@@ -810,7 +810,7 @@ impl App {
                 if can && !redone { self.redo.borrow_mut().clear(); }
                 if let Some(d) = &d { self.rejoin(&d.went()); }
                 if self.swap.take().is_some_and(|v| d.is_some() && v == self.chosen()) { self.sel.clear(); self.cur = None; }
-                match &d {
+                match d.as_ref().map(Done::bare) {
                     Some(Done::Binned(v)) => { let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { h.retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
                     Some(d) => {
                         if let Some(p) = d.shows() { self.want = Some(p) }

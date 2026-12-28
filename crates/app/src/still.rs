@@ -30,8 +30,9 @@ pub fn run(args: &[String]) -> Result<()> {
         r
     };
     let settle = |a: &mut App, ms: u64| -> Result<()> {
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_millis(ms) { a.news(); a.tick(); paint(a)?; std::thread::sleep(Duration::from_millis(8)); }
+        // The time begins when the folder is there: a busy PC takes longer to read it, and a check must not press keys before.
+        let (first, mut t) = (Instant::now(), Instant::now());
+        while t.elapsed() < Duration::from_millis(ms) { a.news(); a.tick(); paint(a)?; std::thread::sleep(Duration::from_millis(8)); if a.loading.is_some() && first.elapsed().as_secs() < 10 { t = Instant::now(); } }
         Ok(())
     };
     let mut i = 2;
