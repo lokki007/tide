@@ -1,10 +1,10 @@
-//! Measures the engine without a window.
+//! Measures the engine without a window. Made only when asked for: `--features cli`.
 use tide_core::*;
 use std::sync::atomic::*;
 use std::time::Instant;
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let Some(dir) = a.first().map(std::path::PathBuf::from).filter(|d| d.is_dir()) else { println!("tide-cli <folder with the drive lists> [find|locate|projects|landed|clear ...]"); return };
+    let Some(dir) = a.first().map(std::path::PathBuf::from).filter(|d| d.is_dir()) else { println!("tide-cli <folder with the drive lists> [find|locate|projects|landed|heavy|clear ...]"); return };
     let vols: Vec<index::Volume> = std::thread::scope(|sc| {
         let jobs: Vec<_> = walk::drives().into_iter().filter(|d| d.fixed).map(|d| { let f = dir.join(format!("{}.idx", &d.root[..1])); sc.spawn(move || {
             let t = Instant::now();
@@ -29,7 +29,7 @@ fn main() {
             let mut n: Vec<_> = n.into_iter().collect(); n.sort_by_key(|x| std::cmp::Reverse(x.1));
             for (i, c) in n.iter().take(45) { println!("{c:>9} {}", v.path(*i).display()) }
         },
-        Some("clear") => { let d = [std::path::PathBuf::from(&a[2]), std::path::PathBuf::from(&a[3])]; let t = Instant::now(); for (n, v) in [("installers", clear::installers(&d, now())), ("twins", clear::twins(&d)), ("logs", clear::logs(&["G:\\".into()], now()))] { println!("{n}: {} files, {}, {:?}", v.len(), dir::size_words(v.iter().map(|i| i.size).sum()), t.elapsed()); } }
+        Some("clear") if a.len() > 3 => { let d = [std::path::PathBuf::from(&a[2]), std::path::PathBuf::from(&a[3])]; let t = Instant::now(); for (n, v) in [("installers", clear::installers(&d, now())), ("twins", clear::twins(&d)), ("logs", clear::logs(&walk::drives().into_iter().filter(|d| d.fixed).map(|d| d.root.into()).collect::<Vec<_>>(), now()))] { println!("{n}: {} files, {}, {:?}", v.len(), dir::size_words(v.iter().map(|i| i.size).sum()), t.elapsed()); } }
         _ => {}
     }
 }

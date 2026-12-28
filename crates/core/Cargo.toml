@@ -9,6 +9,10 @@ miniz_oxide = "0.9"
 [dependencies.windows-sys]
 version = "0.61"
 features = ["Win32_Foundation","Win32_Security","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Ioctl","Win32_System_JobObjects","Win32_System_SystemInformation","Win32_System_Threading","Win32_System_Time"]
+# Only for measuring, so it is not made along with Tide: cargo run --release -p tide-core --features cli -- <folder>
+[features]
+cli = []
 [[bin]]
 name = "tide-cli"
 path = "src/cli.rs"
+required-features = ["cli"]
