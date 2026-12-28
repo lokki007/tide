@@ -25,14 +25,9 @@ pub struct Way { pub find: String, pub with: String, /// Where `{n}` begins.
     pub start: usize }
 impl Default for Way { fn default() -> Way { Way { find: String::new(), with: String::new(), start: 1 } } }
 
-/// `names`: the folder, the name, and whether it is a folder itself.
 /// With something to find: that is swapped in every name. Without: `with` is the whole new name, where
 /// `{n}` is a running number and `{name}` the old name; the ending stays. Every result is a name or a reason.
-pub fn plan(names: &[(String, String, bool)], find: &str, with: &str) -> Vec<Result<String, String>> {
-    let old: Vec<Old> = names.iter().map(|(f, n, d)| Old { folder: f.clone(), name: n.clone(), dir: *d, ..Default::default() }).collect();
-    plan_all(&old, &Way { find: find.into(), with: with.into(), ..Default::default() })
-}
-/// The same with dates, letters and a first number. Fast: 10 000 names take a few milliseconds.
+/// Fast: 10 000 names take a few milliseconds.
 pub fn plan_all(names: &[Old], way: &Way) -> Vec<Result<String, String>> {
     let (find, with) = (way.find.as_str(), way.with.as_str());
     let signs = signs(with);

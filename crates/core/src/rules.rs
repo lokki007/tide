@@ -36,7 +36,7 @@ impl Plan {
 /// The folders for "Sort by kind", as they are called on the disk.
 pub const NAMES: [&str; 7] = ["Pictures", "Videos", "Documents", "Music", "Programs", "Zips", "Other"];
 /// Every file into a folder for its kind, beside where it lies now. The number says which of `NAMES`.
-/// What lies in such a folder already stays there. For a worker, like `plan`.
+/// What lies in such a folder already stays there. For a worker.
 pub fn by_kind(items: &[Item]) -> Vec<(PathBuf, PathBuf, usize)> {
     let mut plan = Plan::new(items);
     for it in items {

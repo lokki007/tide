@@ -143,7 +143,7 @@ fn plain_speech_stays() {
     assert_eq!((a.words.join(" "), a.kind, a.since, a.until), ("signed".into(), Some(Kind::Pdf), MID - 13 * DAY, MID));
     assert_eq!((ask("music").said().len(), ask("video").kind, ask("video -draft").kind, ask("pictures tag:red").kind), (0, None, None, Some(Kind::Picture)));
     assert_eq!(ask("Smith, John").words, ["Smith", "John"]);
-    assert_eq!(Ask::speech("review notes", MID), None);
+    assert!(ask("review notes").heard.is_empty());
     let mut v = Made::new();
     v.file(NONE, "clip.mp4", 1, 1000);
     v.file(NONE, "beach.mp4", 1, 1000);

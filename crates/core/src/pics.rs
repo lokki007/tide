@@ -1,4 +1,4 @@
-//! What a picture file says about itself, turning one without touching its pixels, 
+//! What a picture file says about itself, turning one without touching its pixels,
 //! and the steps of moving ones. All of it is read by this file alone, from files that strangers made.
 use crate::dir;
 use std::io::{Read, Seek, SeekFrom};

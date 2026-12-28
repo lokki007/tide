@@ -95,12 +95,13 @@ fn walks_and_follows_a_real_folder() {
 }
 #[test]
 fn understands_plain_words() {
+    let speech = |q: &str, m| Some(Ask::parse(q, m, m)).filter(|a| !a.heard.is_empty());
     let m = 10_000 * 86_400;
-    let a = Ask::speech("the signed PDF from last week", m).unwrap();
+    let a = speech("the signed PDF from last week", m).unwrap();
     assert_eq!((a.words, a.kind, a.since), (vec!["signed".to_string()], Some(kind::Kind::Pdf), m - 13 * 86_400));
-    let a = Ask::speech("videos today", m).unwrap();
+    let a = speech("videos today", m).unwrap();
     assert!(a.words.is_empty() && a.kind == Some(kind::Kind::Video) && a.since == m);
-    for q in ["music", "video", "week plan", "review notes"] { assert_eq!(Ask::speech(q, m), None, "{q}"); }
+    for q in ["music", "video", "week plan", "review notes"] { assert_eq!(speech(q, m), None, "{q}"); }
 }
 #[test]
 fn twins_only_when_every_byte_matches() {
@@ -239,6 +240,10 @@ fn a_changed_index_never_breaks_anything() {
 fn many_new_names_at_once() {
     use tide_core::rename::*;
     let f = |v: &[&str]| v.iter().map(|s| ("C:\\x".to_string(), s.to_string(), false)).collect::<Vec<_>>();
+    let plan = |names: &[(String, String, bool)], find: &str, with: &str| {
+        let old: Vec<Old> = names.iter().map(|(f, n, d)| Old { folder: f.clone(), name: n.clone(), dir: *d, ..Default::default() }).collect();
+        plan_all(&old, &Way { find: find.into(), with: with.into(), ..Default::default() })
+    };
     let all = |v: Vec<Result<String, String>>| v.into_iter().map(|r| r.unwrap_or_else(|_| "-".into())).collect::<Vec<_>>();
     assert_eq!(all(plan(&f(&["a.txt", "b.JPG"]), "", "trip {n}")), ["trip 01.txt", "trip 02.JPG"]);
     assert_eq!(all(plan(&f(&["a.txt", "b.jpg"]), "", "trip")), ["trip 01.txt", "trip 02.jpg"], "one name for two files gets numbers");

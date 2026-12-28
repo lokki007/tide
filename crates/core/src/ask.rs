@@ -243,8 +243,6 @@ enum Role { Name, Meant, Kind, Small }
 impl Ask {
     /// Nothing but names.
     pub fn plain(q: &str) -> Ask { Ask { words: q.split_whitespace().map(String::from).collect(), ..Default::default() } }
-    /// As `parse`, but `None` when there is nothing but names in it.
-    pub fn speech(q: &str, midnight: u32) -> Option<Ask> { Some(Ask::parse(q, midnight, midnight)).filter(|a| !a.heard.is_empty()) }
     /// Everything that was typed. `midnight`: when today began here. Fast.
     pub fn parse(q: &str, midnight: u32, now: u32) -> Ask { Ask::parse_in(q, midnight, now, &windows) }
     /// `zone` says when a day (year, month, day) begins here, for a clock other than that of this PC.
@@ -331,8 +329,6 @@ impl Ask {
     }
     /// Short words for what was understood, in the order it was typed: "over 1 GB", "March 2025", "not draft".
     pub fn said(&self) -> Vec<String> { self.heard.clone() }
-    /// The reading a find belongs to: 0 is this one, the rest are in `also`.
-    pub fn reading(&self, n: usize) -> &Ask { if n == 0 { self } else { self.also.get(n - 1).unwrap_or(self) } }
 }
 
 /// `*` stands for anything, `?` for one letter, and the whole name has to fit. Both in the lower case of the list.
