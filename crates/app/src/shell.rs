@@ -271,7 +271,7 @@ pub fn run_op(owner: isize, op: Op) -> std::result::Result<(Option<Done>, String
         match op {
             Op::Bin(mut paths) => {
                 if paths.iter().any(|p| slips(p)) { return Err(SLIPS.into()); }
-                paths.retain(|p| p.symlink_metadata().is_ok());
+                paths.retain(|p| tide_core::dir::here(p));
                 if paths.is_empty() { return Err("It is not there any more".into()); }
                 let n = paths.len();
                 let f: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(plain)?;

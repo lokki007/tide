@@ -61,7 +61,7 @@ fn fold(name: &str) -> (Vec<u8>, Vec<usize>) {
 /// A path below the root, and what is there now.
 pub type Seen = (String, Option<std::fs::Metadata>);
 /// Asks the disk, which may be slow, so do it before taking hold of the volume.
-pub fn seen(root: &str, rels: Vec<String>) -> Vec<Seen> { rels.into_iter().map(|r| { let m = std::fs::symlink_metadata(Path::new(root).join(&r)).ok(); (r, m) }).collect() }
+pub fn seen(root: &str, rels: Vec<String>) -> Vec<Seen> { rels.into_iter().map(|r| { let m = crate::dir::itself(&Path::new(root).join(&r)).ok(); (r, m) }).collect() }
 pub struct New<'a> { pub name: &'a str, pub flags: u8, pub size: u64, pub landed: u32 }
 
 impl Volume {
@@ -171,7 +171,7 @@ impl Volume {
         let Ok(items) = crate::dir::list(p) else { return };
         for it in items {
             let child = self.add(id, New { name: &it.name, flags: flags_for(&it.name, it.dir, if it.hidden { 2 } else { 0 }), size: it.size, landed: it.landed });
-            if it.dir && child != NONE && !it.path.is_symlink() { self.fill(child, &it.path, depth + 1); }
+            if it.dir && child != NONE && !crate::dir::is_link(&it.path) { self.fill(child, &it.path, depth + 1); }
         }
     }
     /// Files below a deleted folder keep their entry, so ask the whole chain.

@@ -488,7 +488,7 @@ impl Work {
         for d in want.into_iter().filter(|d| !self.slots.iter().any(|s| d.to_string_lossy().to_lowercase().starts_with(&s.root.to_lowercase()))) {
             let w = self.clone();
             std::thread::spawn(move || {
-                let when = || std::fs::metadata(&d).and_then(|m| m.modified()).ok();
+                let when = || std::fs::metadata(dir::exact(&d)).and_then(|m| m.modified()).ok();
                 let mut last = when();
                 while !w.stop.load(Relaxed) && w.desks.lock().unwrap().get(&id).is_some_and(|d| d.no == no) {
                     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -508,7 +508,7 @@ fn worth(p: &str) -> bool {
 fn walk_in(d: &Path, depth: u32, most: usize, out: &mut Vec<Item>) {
     let mut subs = vec![];
     for i in dir::list(d).unwrap_or_default() { if out.len() >= most { return; } if i.hidden { continue; } if i.dir { subs.push(i.path) } else { out.push(i) } }
-    if depth > 0 { for s in subs { if !s.is_symlink() { walk_in(&s, depth - 1, most, out); } } }
+    if depth > 0 { for s in subs { if !dir::is_link(&s) { walk_in(&s, depth - 1, most, out); } } }
 }
 /// Adds up what a folder holds, for a few seconds at most. Links are not followed.
 fn weigh(p: &Path, wanted: impl Fn() -> bool) -> (u64, u64, bool) {

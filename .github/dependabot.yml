@@ -3,7 +3,8 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: monthly }
-    groups: { all: { patterns: ["*"] } }
+    # Only what closes a known problem. New versions of the Windows bindings change names, so they are taken by hand.
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }

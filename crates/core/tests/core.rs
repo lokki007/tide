@@ -277,6 +277,19 @@ fn a_link_is_only_read_never_followed() {
     std::fs::create_dir_all(d.join("real")).unwrap();
     assert!(!leads_out(&d.join("real")));
     assert!(leads_out(&d.join("not there")));
+    // `x` and `x.` are two folders, and a question about one must not be answered with the other.
+    use tide_core::dir::{exact, here, is_link};
+    std::fs::create_dir(d.join("x")).unwrap();
+    assert!(here(&d.join("x")) && !here(&d.join("x.")) && !here(&d.join("x ")) && !leads_out(&d.join("x")));
+    std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join("j")).arg(d.join("real")).output().unwrap();
+    std::fs::rename(exact(&d.join("j")), exact(&d.join("x."))).unwrap();
+    assert!(is_link(&d.join("x.")) && !is_link(&d.join("x")));
+    // Nothing gets opened by itself at such a name, nor below it.
+    std::fs::write(d.join("real").join("f"), "a").unwrap();
+    assert!(leads_out(&d.join("x.")) && leads_out(&d.join("x.").join("f")) && !leads_out(&d.join("real").join("f")));
+    assert_eq!(tide_core::dir::note(&d.join("x.").join("f")), None);
+    assert_eq!(exact(std::path::Path::new(r"C:\a\..\b/c.")).to_str(), Some(r"\\?\C:\b\c."));
+    std::fs::remove_dir(exact(&d.join("x."))).unwrap();
     // Making links needs a right that not every account has.
     use std::os::windows::fs::symlink_dir;
     if symlink_dir(d.join("real"), d.join("near")).is_ok() {

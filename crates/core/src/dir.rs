@@ -33,6 +33,22 @@ pub fn wide(p: &Path, tail: &str) -> Vec<u16> {
     w.push(0);
     w
 }
+/// The path spelled so that Windows changes nothing about it. Otherwise it drops a dot or a space at the end of a
+/// name, and a question about `x.` gets the answer for `x`.
+pub fn exact(p: &Path) -> PathBuf {
+    if !p.is_absolute() { return p.to_path_buf(); }
+    let mut clean = PathBuf::new();
+    for c in p.components() { if c == std::path::Component::ParentDir { if clean.parent().is_some() { clean.pop(); } } else { clean.push(c) } }
+    let mut w = wide(&clean, "");
+    w.pop();
+    PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&w))
+}
+/// What Windows notes about the name itself, without going where a link leads.
+pub fn itself(p: &Path) -> std::io::Result<std::fs::Metadata> { std::fs::symlink_metadata(exact(p)) }
+pub fn is_link(p: &Path) -> bool { itself(p).is_ok_and(|m| m.file_type().is_symlink()) }
+/// Whether some part of it ends in a dot or a space. One part of Windows reads such a name as it is and another
+/// without its end, so what was looked at may not be what gets opened.
+fn slippery(p: &Path) -> bool { p.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().ends_with(['.', ' ']))) }
 pub fn each(p: &Path, mut f: impl FnMut(Raw)) -> std::io::Result<()> {
     unsafe {
         let w = wide(p, "*");
@@ -75,7 +91,7 @@ impl Item {
     pub fn at(path: PathBuf) -> Option<Item> {
         use std::os::windows::fs::MetadataExt;
         // What a link points at says more than the link, unless another computer had to be asked for it.
-        let m = if leads_out(&path) && !path.starts_with(r"\\") { std::fs::symlink_metadata(&path) } else { std::fs::metadata(&path) }.ok()?;
+        let m = if leads_out(&path) && !path.starts_with(r"\\") { itself(&path) } else { std::fs::metadata(exact(&path)) }.ok()?;
         let dir = m.file_attributes() & 0x10 != 0;
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string_lossy().into_owned());
         let u = |t: std::io::Result<std::time::SystemTime>| t.ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
@@ -145,9 +161,9 @@ pub fn age_words(t: u32, now: u32) -> String {
     match s { 0..=59 => "now".into(), 60..=3599 => format!("{} min", s / 60), 3600..=86_399 => format!("{} h", s / 3600), 86_400..=172_799 => "yesterday".into(), 172_800..=1_209_599 => format!("{} days", s / 86_400), 1_209_600..=5_183_999 => format!("{} weeks", s / 604_800), 5_184_000..=63_071_999 => format!("{} months", s / 2_592_000), _ => format!("{} years", s / 31_536_000) }
 }
 /// Kept by a cloud service, with nothing but its name on this PC.
-pub fn online(p: &Path) -> bool { use std::os::windows::fs::MetadataExt; std::fs::symlink_metadata(p).is_ok_and(|m| m.file_attributes() & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0) }
+pub fn online(p: &Path) -> bool { use std::os::windows::fs::MetadataExt; itself(p).is_ok_and(|m| m.file_attributes() & (0x0040_0000 | 0x0004_0000 | 0x1000) != 0) }
 /// Whether something has this name. A link counts as itself, whatever it points at.
-pub fn here(p: &Path) -> bool { std::fs::symlink_metadata(p).is_ok() }
+pub fn here(p: &Path) -> bool { itself(p).is_ok() }
 /// `rel` inside `base`, if it is there and no part of the way leads to another computer.
 pub fn within(base: &Path, rel: &Path) -> Option<PathBuf> {
     let mut at = base.to_path_buf();
@@ -160,18 +176,19 @@ pub fn note(p: &Path) -> Option<String> {
     use std::io::Read;
     if leads_out(p) || online(p) { return None; }
     let mut b = Vec::new();
-    std::fs::File::open(p).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
+    std::fs::File::open(exact(p)).ok()?.take(64 << 10).read_to_end(&mut b).ok()?;
     Some(String::from_utf8_lossy(&b).into_owned())
 }
 /// Whether this is a link whose other end is on another computer. Only links themselves are read, step by
 /// step from the drive down, and never what they point at. One that can't be followed counts as well.
-/// Where `p` itself lies does not matter: somebody went there on purpose.
+/// So does a name that could be taken for another one. Where `p` itself lies does not matter: somebody went there on purpose.
 pub fn leads_out(p: &Path) -> bool {
-    let link = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink());
+    if slippery(p) { return true; }
+    let link = |p: &Path| itself(p).map(|m| m.file_type().is_symlink());
     // The part that is a link, and what comes after it.
     let (mut at, mut rest) = match link(p) { Ok(true) => (p.to_path_buf(), PathBuf::new()), Ok(false) => return false, Err(_) => return true };
     for _ in 0..24 {
-        let Ok(to) = std::fs::read_link(&at) else { return true };
+        let Ok(to) = std::fs::read_link(exact(&at)) else { return true };
         let full = at.parent().unwrap_or(&at).join(to).join(&rest);
         let t = full.to_string_lossy().replace('/', "\\");
         let local = |t: &str| t.as_bytes().get(1) == Some(&b':') && t.as_bytes().get(2) == Some(&b'\\');

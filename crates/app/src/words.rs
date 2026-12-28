@@ -30,7 +30,7 @@ impl Words {
     pub fn forget(&self) { let mut m = self.map.write().unwrap(); m.clear(); let _ = std::fs::remove_file(file()); }
     /// The text of a picture that was deleted goes, too.
     pub fn tidy(&self) {
-        let gone: Vec<PathBuf> = self.map.read().unwrap().keys().filter(|p| matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).cloned().collect();
+        let gone: Vec<PathBuf> = self.map.read().unwrap().keys().filter(|p| matches!(tide_core::dir::itself(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).cloned().collect();
         if gone.is_empty() { return; }
         let mut m = self.map.write().unwrap();
         for p in gone { m.remove(&p); }
@@ -114,4 +114,4 @@ pub fn agent(p: &Path, landed: u32) -> Option<String> {
     }
     None
 }
-fn created(p: &Path) -> u32 { std::fs::symlink_metadata(p).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as u32) }
+fn created(p: &Path) -> u32 { tide_core::dir::itself(p).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as u32) }
