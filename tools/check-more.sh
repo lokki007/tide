@@ -24,12 +24,12 @@ sizes() { part sizes
     O=$(T "go $W\\a" "wait 250" "drag $((X)),$Y 5,$Y" "wait 100" "get side" "drag 160,$Y 1290,$Y" "wait 100" "get side"); not "the side bar never gets lost" "side=0" "$O"
     O=$(T "set side 9999" "get side" "set zoom 1" "get zoom" "set rows NaN" "get rows"); says "senseless sizes are not taken" "side=460" "$O"; says "nor a zoom nobody can read" "zoom=70" "$O"; not "nor what is no number" "NaN" "$O"
     O=$(T "setup sizes" "wait 200" "press Do(\"widths\")" "get side"); says "all lines go back with one button" "side=216" "$O"
-    O=$(T "go $W\\a" "wait 250" "view 2" "wait 200" "grips"); Q=$(grip Size "$O"); O=$(T "go $W\\a" "wait 250" "view 2" "wait 200" "get wsize" "drag ${Q%,*},${Q#*,} $((${Q%,*} - 40)),${Q#*,}" "get wsize"); [ "$(grep -c wsize <<<"$O")" = 2 ] && [ "$(sed -n 1p <<<"$O")" != "$(sed -n 2p <<<"$O")" ] && ok "columns can be made wider" || bad "columns" "$O"
+    O=$(T "go $W\\a" "wait 250" "view 2" "wait 200" "grips"); Q=$(grip "Wide(Size)" "$O"); O=$(T "go $W\\a" "wait 250" "view 2" "wait 200" "get wsize" "drag ${Q%,*},${Q#*,} $((${Q%,*} - 40)),${Q#*,}" "get wsize"); [ "$(grep -c wsize <<<"$O")" = 2 ] && [ "$(sed -n 1p <<<"$O")" != "$(sed -n 2p <<<"$O")" ] && ok "columns can be made wider" || bad "columns" "$O"
     O=$(T "set zoom 100" "go $W\\a" "wait 250" "view 1" "wait 100" "pick one.txt" "wait 300" "get print" "over 1150,200" "wheel ctrl 1" "get print"); [ "$(sort -u <<<"$O" | grep -c print)" = 2 ] && ok "Ctrl and the wheel make the text in the preview larger" || bad "text size" "$O"
 }
 settings() { part settings
     for s in look sizes files colls windows privacy keys about; do O=$(T "setup $s" "wait 60" "shot $(cygpath -w "$D/x.bmp")"); [ -z "$O" ] && [ -s "$D/x.bmp" ] && ok "settings: $s opens" || bad "settings: $s" "$O"; rm -f "$D/x.bmp"; done
-    O=$(T "setup files" "wait 200" "get hidden" "press Set(\"hidden\"" "get hidden" "press Set(\"single\"" "get single"); says "a switch switches" "hidden=yes" "$O"; says "and another" "single=yes" "$O"
+    O=$(T "setup files" "wait 200" "get hidden" "press Set(\"hidden\"" "get hidden" "wheel -30" "wait 250" "press Set(\"single\"" "get single"); says "a switch switches" "hidden=yes" "$O"; says "and another" "single=yes" "$O"
     O=$(T "get hidden" "get single"); says "both are remembered" "hidden=yes" "$O"; says "really both" "single=yes" "$O"
     O=$(T "go $W\\a" "wait 250" "click 500,133" "wait 100" "say x"); says "one click opens now" "a\\sub" "$O"; T "set single no" >/dev/null
     O=$(T "setup look" "wait 100" "press Set(\"look\", \"paper\"" "get look" "over 1100,400" "wheel -20" "wait 600" "press Do(\"reset-look\")" "get look"); says "a theme can be chosen" "look=paper" "$O"; says "and everything put back" "look=tint" "$O"

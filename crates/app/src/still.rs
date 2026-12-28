@@ -73,6 +73,8 @@ pub fn run(args: &[String]) -> Result<()> {
             "cuts" => println!("cuts {:?}", crate::shell::cut_now()),
             // Everything somebody hears who has the screen read out.
             "reader" => { a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); for n in &s.nodes { println!("reads {}{:?} {:?} {:?}{}", if s.focus == Some(n.id) { "* " } else { "" }, n.kind, n.name, n.key, if n.inner { " in the list" } else { "" }) } println!("news {:?}", s.news); }
+            // Asks through the reader for something that stood on screen before the next command came.
+            "late" => { let (x, then) = v.split_once(" | ").unwrap(); a.listens = true; paint(&mut a)?; let s = crate::reader::Snap::of(&a); let Some(n) = s.nodes.iter().find(|n| n.name.starts_with(x)) else { println!("late: not there"); i += 1; continue }; let w = crate::reader::Wish::Press(n.act.clone().unwrap(), n.mine.clone()); a.go(work::Place::Dir(then.into()), None); settle(&mut a, 400)?; paint(&mut a)?; let r = a.wish(w); println!("late {r:?} {:?}", a.place); settle(&mut a, 200)?; }
             "missed" => for m in crate::lang::missed() { println!("missed {m}") },
             "sec" => { let s = crate::set::Sec::ALL[v.parse::<usize>().unwrap()]; a.setting = None; a.setup(Some(s)) }
             "looks" => println!("looks {:?} {:?}", a.view(), a.sheet()),

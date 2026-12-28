@@ -92,7 +92,9 @@ auto.AddNotificationEventHandler(root, A.TreeScope_Subtree, None, ears.QueryInte
 
 # Nobody clicks into a window on a hidden desktop, and one without the keyboard has nothing to tell about it.
 him, me = u.GetWindowThreadProcessId(win[0], None), k.GetCurrentThreadId()
-u.AttachThreadInput(me, him, True); u.SetFocus(win[0]); u.AttachThreadInput(me, him, False)
+def front():
+    u.AttachThreadInput(me, him, True); u.SetFocus(None); time.sleep(.1); u.SetFocus(win[0]); got = u.GetFocus(); u.AttachThreadInput(me, him, False); return got == win[0]
+print("     the window has the keyboard:", until(front))
 ok("the window has the name of the folder", until(lambda: root.CurrentName == "files"), root.CurrentName)
 rows = until(lambda: [e for e in things() if e.CurrentControlType == L]) or []
 ok("the files are in a list", len(rows) > 10 and rows[0].CurrentName.startswith("Letters, Folder"), [r.CurrentName for r in rows[:3]])
@@ -111,7 +113,7 @@ def whole(where):
 whole("a folder")
 
 r = find("paper 03", L, False)
-way(r, A.UIA_SelectionItemPatternId, A.IUIAutomationSelectionItemPattern).Select()
+until(front); way(r, A.UIA_SelectionItemPatternId, A.IUIAutomationSelectionItemPattern).Select()
 ok("a file can be chosen", until(lambda: find("paper 03", L, False).CurrentHasKeyboardFocus))
 ok("moving to a file is told", until(lambda: any(h[0] == "focus" and h[1].startswith("paper 03") for h in heard)), heard)
 page = until(lambda: next((e for e in things() if e.CurrentControlType == D), None))

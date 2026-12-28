@@ -24,13 +24,17 @@ pub const DO: u32 = WM_APP + 3;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind { Button, Switch(bool), Slider(f64, f64, f64), Row { on: bool, at: i32, of: i32 }, Words, Edit(String), List, Page(String) }
 #[derive(Clone, Debug)]
-pub struct Node { pub id: i32, pub kind: Kind, pub name: String, pub key: String, pub r: Rect, pub act: Option<Act>, /// It is one of the files in the list.
+pub struct Node { pub id: i32, /// See `Mine`.
+    pub mine: Mine, pub kind: Kind, pub name: String, pub key: String, pub r: Rect, pub act: Option<Act>, /// It is one of the files in the list.
     pub inner: bool }
 #[derive(Default, Debug)]
 pub struct Snap { pub nodes: Vec<Node>, pub focus: Option<i32>, /// Said once when it changes: a message, a question, what a search found.
     pub news: Vec<String> }
-/// What somebody asked for through such a program.
-pub enum Wish { Press(Act), Pick(usize, u8), Slide(&'static str, f64), Write(String), Go(Act, f32, f32) }
+/// What somebody asked for through such a program. By the time it is done the screen may show something else, so each
+/// wish says what stood there: only when that is still so does anything happen.
+pub enum Wish { Press(Act, Mine), Pick(usize, Mine, u8), Slide(&'static str, f64), Write(String), Go(Act, Mine, f32, f32) }
+/// The path of a file, or the name of anything else and the question it belongs to.
+pub type Mine = String;
 
 thread_local! {
     static WISHES: RefCell<Vec<(isize, Wish)>> = const { RefCell::new(vec![]) };
@@ -51,12 +55,13 @@ impl Snap {
         let mut list = None;
         for h in &a.hot[from..] {
             if h.r.w <= 1.0 || h.r.h <= 1.0 || matches!(h.act, Act::Drag | Act::Take(_) | Act::Nothing | Act::Grip(_) | Act::Pan | Act::Peek(Peek::Text | Peek::Side) | Act::Panel(On::Shade | On::Body)) { continue; }
-            let key = match &h.act { Act::Slide(k, ..) => format!("slide {k}"), Act::Set(k, _) if h.role != Role::Button => format!("set {k} {}", h.name), x => format!("{x:?}") };
-            let mut n = Node { id: id(key), kind: Kind::Button, name: h.name.clone(), key: String::new(), r: h.r, act: Some(h.act.clone()), inner: false };
+            let key = match &h.act { Act::Slide(k, ..) => format!("slide {k}"), Act::Set(k, _) if h.role != Role::Button => format!("set {k} {}", h.name), Act::Item(i) => format!("file {}", a.rows().get(*i).map_or("".into(), |r| r.path.to_string_lossy())), x => format!("{x:?}") };
+            let mine = match &h.act { Act::Item(i) => a.rows().get(*i).map_or(String::new(), |r| r.path.to_string_lossy().into_owned()), _ => a.asked_of(h) };
+            let mut n = Node { id: id(key), mine, kind: Kind::Button, name: h.name.clone(), key: String::new(), r: h.r, act: Some(h.act.clone()), inner: false };
             match (&h.act, h.role) {
                 (Act::Item(i), _) => {
                     let Some(it) = a.rows().get(*i) else { continue };
-                    if list.is_none() { list = Some(s.nodes.len()); s.nodes.push(Node { id: number("list", 0), kind: Kind::List, name: a.called(), key: String::new(), r: h.r, act: None, inner: false }); }
+                    if list.is_none() { list = Some(s.nodes.len()); s.nodes.push(Node { id: number("list", 0), mine: String::new(), kind: Kind::List, name: a.called(), key: String::new(), r: h.r, act: None, inner: false }); }
                     n.name = a.row_words(it);
                     n.kind = Kind::Row { on: a.sel.contains(i), at: *i as i32 + 1, of };
                     n.inner = true;
@@ -74,11 +79,11 @@ impl Snap {
             covered.push(h.r);
             s.nodes.push(n);
         }
-        if list.is_none() && from == 0 && a.setting.is_none() && a.look_at != Rect::default() { s.nodes.push(Node { id: number("list", 0), kind: Kind::List, name: a.called(), key: String::new(), r: a.area, act: None, inner: false }); }
+        if list.is_none() && from == 0 && a.setting.is_none() && a.look_at != Rect::default() { s.nodes.push(Node { id: number("list", 0), mine: String::new(), kind: Kind::List, name: a.called(), key: String::new(), r: a.area, act: None, inner: false }); }
         if let Some(g) = &a.g { if let Some(w) = &*g.heard.borrow() {
             for (r, t) in &w.edits {
                 let name = a.field_name();
-                let mut n = Node { id: number("edit", 0), kind: Kind::Edit(t.clone()), name, key: String::new(), r: *r, act: None, inner: false };
+                let mut n = Node { id: number("edit", 0), mine: String::new(), kind: Kind::Edit(t.clone()), name, key: String::new(), r: *r, act: None, inner: false };
                 if from > 0 && body.is_some_and(|b| !b.has(r.x + 2.0, r.y + r.h / 2.0)) { continue; }
                 // Only one field is written in at a time, and the button around it leads nowhere else.
                 s.nodes.retain(|x| x.id != n.id && !(x.act == Some(Act::Field) && x.r.has(r.x + 2.0, r.y + r.h / 2.0)));
@@ -90,13 +95,13 @@ impl Snap {
                 if a.wordy() && from == 0 && a.setting.is_none() && a.look_at.has(x, y) { continue; }
                 if t.trim().is_empty() || !t.chars().any(char::is_alphanumeric) || body.is_some_and(|b| !b.has(x, y)) || from > 0 && body.is_none() { continue; }
                 if covered.iter().any(|c| c.has(x, y)) || w.edits.iter().any(|e| e.0.has(x, y)) { continue; }
-                s.nodes.push(Node { id: id(format!("words {t}")), kind: Kind::Words, name: t.clone(), key: String::new(), r: *r, act: None, inner: false });
+                s.nodes.push(Node { id: id(format!("words {t}")), mine: String::new(), kind: Kind::Words, name: t.clone(), key: String::new(), r: *r, act: None, inner: false });
             }
         } }
         if from == 0 && a.setting.is_none() && a.wordy() && a.look_at.w > 1.0 {
             let mut t = String::new();
             for p in &a.read.paras { if t.len() > 200_000 { break; } t += &p.text; t.push('\n'); }
-            s.nodes.push(Node { id: number("page", 0), kind: Kind::Page(t), name: tr("Preview").into_owned(), key: String::new(), r: a.look_at, act: None, inner: false });
+            s.nodes.push(Node { id: number("page", 0), mine: String::new(), kind: Kind::Page(t), name: tr("Preview").into_owned(), key: String::new(), r: a.look_at, act: None, inner: false });
         }
         s.focus = s.on(a);
         if let Some(t) = &a.toast { s.news.push(tr(&t.0).into_owned()) }
@@ -153,16 +158,26 @@ impl App {
         match &self.panel { Some(Panel::Ask(q)) => return format!("{} {}", tr(&q.title), tr(&q.help)).trim().into(), Some(Panel::List(l)) => return tr(l.heading()).into_owned(), _ => {} }
         tr(if self.rename.is_some() { "Rename" } else if self.naming.is_some() { "Another name" } else if self.setting.is_none() && self.read.find.is_some() { "Find in this file" } else { "Search, or go to a path" }).into_owned()
     }
+    /// What can be clicked now: what a question or a list covers can't.
+    fn top_most(&self) -> impl Iterator<Item = &Hot> { self.hot[self.hot_from.min(self.hot.len())..].iter() }
+    /// Whether it is still on screen and still what it was when somebody heard of it.
+    fn same(&self, x: &Act, mine: &str) -> bool {
+        match x { Act::Item(i) if self.rows().get(*i).is_none_or(|r| r.path.to_string_lossy() != mine) => false, Act::Item(_) => self.top_most().any(|h| h.act == *x), _ => self.top_most().any(|h| h.act == *x && self.asked_of(h) == mine) }
+    }
+    /// The name of a control, and what it answers: "Go on" under one question is not the one under the next.
+    fn asked_of(&self, h: &Hot) -> Mine {
+        match &self.panel { Some(Panel::Ask(q)) => format!("{}\n{}\n{}", h.name, q.title, q.help), Some(Panel::List(l)) => format!("{}\n{}", h.name, l.heading()), Some(Panel::Sheet(_)) => format!("{}\n{}", h.name, self.panel_words()), None => h.name.clone() }
+    }
     /// Does what was asked for, as if it had been clicked.
     pub fn wish(&mut self, w: Wish) -> After {
         match w {
-            Wish::Press(Act::Item(i)) => { self.pick(i, false, false); return self.act(Act::Open, false, false) }
-            Wish::Press(x) => { if let Some(h) = self.hot.iter().find(|h| h.act == x) { self.mouse = (h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) } return self.act(x, false, false) }
-            Wish::Pick(i, how) => match how { 0 => self.pick(i, false, false), _ => if (how == 1) != self.sel.contains(&i) { self.pick(i, true, false) } },
-            Wish::Slide(k, v) => self.set(k, &format!("{v:.0}"), true),
+            Wish::Press(Act::Item(i), p) => if self.same(&Act::Item(i), &p) { self.pick(i, false, false); return self.act(Act::Open, false, false) },
+            Wish::Press(x, n) => if self.same(&x, &n) { if let Some(h) = self.hot.iter().rev().find(|h| h.act == x) { self.mouse = (h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) } return self.act(x, false, false) },
+            Wish::Pick(i, p, how) => if self.same(&Act::Item(i), &p) { match how { 0 => self.pick(i, false, false), _ => if (how == 1) != self.sel.contains(&i) { self.pick(i, true, false) } } },
+            Wish::Slide(k, v) => if self.top_most().any(|h| matches!(h.act, Act::Slide(x, ..) if x == k)) { self.set(k, &format!("{v:.0}"), true) },
             Wish::Write(t) => { if self.panel.is_none() && self.rename.is_none() && self.naming.is_none() && self.batch.is_none() { self.seek(&t) } else { self.key(0x41, true, false, false); for c in t.chars().filter(|c| !c.is_control()) { self.char(c) } } }
-            Wish::Go(Act::Item(i), ..) => self.pick(i, false, false),
-            Wish::Go(x, a, b) => self.focus = Some((x, a, b)),
+            Wish::Go(Act::Item(i), p, ..) => if self.same(&Act::Item(i), &p) { self.pick(i, false, false) },
+            Wish::Go(x, n, a, b) => if self.same(&x, &n) { self.focus = Some((x, a, b)) },
         }
         After::None
     }
@@ -191,8 +206,8 @@ impl Thing {
     fn new(hwnd: isize, id: i32) -> IRawElementProviderFragment { Thing { hwnd, id }.into() }
     fn node(&self) -> Result<(Snapped, usize)> { let s = snap(self.hwnd); let i = s.nodes.iter().position(|n| n.id == self.id).ok_or_else(gone)?; Ok((s, i)) }
     fn kind(&self) -> Result<Kind> { let (s, i) = self.node()?; Ok(s.nodes[i].kind.clone()) }
-    fn act(&self) -> Result<Act> { let (s, i) = self.node()?; s.nodes[i].act.clone().ok_or_else(gone) }
-    fn pick(&self, how: u8) -> Result<()> { match self.act()? { Act::Item(i) => ask(self.hwnd, Wish::Pick(i, how)), x => ask(self.hwnd, Wish::Press(x)) } }
+    fn act(&self) -> Result<(Act, Mine)> { let (s, i) = self.node()?; let n = &s.nodes[i]; Ok((n.act.clone().ok_or_else(gone)?, n.mine.clone())) }
+    fn pick(&self, how: u8) -> Result<()> { match self.act()? { (Act::Item(i), p) => ask(self.hwnd, Wish::Pick(i, p, how)), (x, n) => ask(self.hwnd, Wish::Press(x, n)) } }
 }
 impl IRawElementProviderSimple_Impl for Thing_Impl {
     fn ProviderOptions(&self) -> Result<ProviderOptions> { Ok(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading) }
@@ -258,7 +273,7 @@ impl IRawElementProviderFragment_Impl for Thing_Impl {
         Ok(UiaRect { left: p.x as f64 + r.x as f64 * k, top: p.y as f64 + r.y as f64 * k, width: r.w as f64 * k, height: r.h as f64 * k })
     }
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> { none() }
-    fn SetFocus(&self) -> Result<()> { if self.id == 0 { return Ok(()); } let (s, i) = self.node()?; let n = &s.nodes[i]; match &n.act { Some(x) => ask(self.hwnd, Wish::Go(x.clone(), n.r.x, n.r.y)), None => Ok(()) } }
+    fn SetFocus(&self) -> Result<()> { if self.id == 0 { return Ok(()); } let (s, i) = self.node()?; let n = &s.nodes[i]; match &n.act { Some(x) => ask(self.hwnd, Wish::Go(x.clone(), n.mine.clone(), n.r.x, n.r.y)), None => Ok(()) } }
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> { Thing::new(self.hwnd, 0).cast() }
 }
 impl IRawElementProviderFragmentRoot_Impl for Thing_Impl {
@@ -273,13 +288,13 @@ impl IRawElementProviderFragmentRoot_Impl for Thing_Impl {
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> { snap(self.hwnd).focus.map(|i| Thing::new(self.hwnd, i)).ok_or_else(Error::empty) }
 }
-impl IInvokeProvider_Impl for Thing_Impl { fn Invoke(&self) -> Result<()> { ask(self.hwnd, Wish::Press(self.act()?)) } }
+impl IInvokeProvider_Impl for Thing_Impl { fn Invoke(&self) -> Result<()> { let (x, n) = self.act()?; ask(self.hwnd, Wish::Press(x, n)) } }
 impl IToggleProvider_Impl for Thing_Impl {
-    fn Toggle(&self) -> Result<()> { ask(self.hwnd, Wish::Press(self.act()?)) }
+    fn Toggle(&self) -> Result<()> { let (x, n) = self.act()?; ask(self.hwnd, Wish::Press(x, n)) }
     fn ToggleState(&self) -> Result<ToggleState> { Ok(if self.kind()? == Kind::Switch(true) { ToggleState_On } else { ToggleState_Off }) }
 }
 impl IRangeValueProvider_Impl for Thing_Impl {
-    fn SetValue(&self, v: f64) -> Result<()> { match (self.act()?, self.kind()?) { (Act::Slide(k, ..), Kind::Slider(a, b, _)) if v.is_finite() => ask(self.hwnd, Wish::Slide(k, v.clamp(a.min(b), b.max(a)))), _ => Err(gone()) } }
+    fn SetValue(&self, v: f64) -> Result<()> { match (self.act()?, self.kind()?) { ((Act::Slide(k, ..), _), Kind::Slider(a, b, _)) if v.is_finite() => ask(self.hwnd, Wish::Slide(k, v.clamp(a.min(b), b.max(a)))), _ => Err(gone()) } }
     fn Value(&self) -> Result<f64> { match self.kind()? { Kind::Slider(_, _, v) => Ok(v), _ => Err(gone()) } }
     fn IsReadOnly(&self) -> Result<BOOL> { Ok(false.into()) }
     fn Maximum(&self) -> Result<f64> { match self.kind()? { Kind::Slider(_, b, _) => Ok(b), _ => Err(gone()) } }

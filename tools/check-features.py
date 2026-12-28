@@ -474,6 +474,13 @@ def _(t):
 @f(98)
 def _(t):
     t.put("a.txt"); o = t.go("pick a.txt", "wait 300", *["key 09", "focus"] * 45); v = re.findall(r"focus Some\(\(\"(.*?)\", ", o); t.ok("Tab goes to all buttons and round again", len(set(v)) >= 12 and any(v.count(x) > 1 for x in v), (len(set(v)), o[:1500]))
+@f(96)
+def _(t):
+    # What a real program for it hears is in check-reader.py.
+    for d in ("one/inner", "two/other"): os.makedirs(t.at(d))
+    o = t.run(f"go {t.at('one')}", "wait 900", "reader"); t.has("files, buttons and where the keyboard is are read out", o, '"inner, Folder', 'Button "Back', "reads * ")
+    o = t.run(f"go {t.at('one')}", "wait 900", f"late inner | {t.at('two')}", "wait 300", "say x"); t.ok("a wish that comes too late opens nothing else", "late None Dir" in o and '["other"]' in o, o)
+    o = t.run(f"go {t.at('one')}", "wait 900", f"late inner | {t.at('one')}", "wait 300", "say x"); t.has("one that comes in time does", o, "inner |")
 @f(99)
 def _(t):
     a = t.run("set lang de", "wait 100", "hot Setup", "setup look", "wait 200", "hot Setup"); t.ok("in German", "Einstellungen" in a, a)
@@ -483,7 +490,7 @@ def _(t):
 
 # A disk that sleeps takes seconds to answer the first question about its bin.
 for c in "CDEFGHIJKLMNOPQRSTUVWXYZ": os.path.exists(c + ":\\$Recycle.Bin")
-LETTER = next(c for c in "QRUVWNOPXYZ" if not os.path.exists(c + ":\\")); subprocess.run(["subst", LETTER + ":", ROOT], check=True, creationflags=0x08000000)
+LETTER = next(c for c in "QRUVWNOPXYZ" if not os.path.exists(c + ":\\") and not subprocess.run(["subst", c + ":", ROOT], capture_output=True, creationflags=0x08000000).returncode)
 began = time.time()
 def one(n):
     t = T(n)
