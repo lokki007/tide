@@ -478,12 +478,16 @@ fn swap(p: &Path, new: &[u8], was: &std::fs::Metadata) -> Said<()> {
     let same = dir::itself(p).is_ok_and(|m| m.len() == was.len() && m.last_write_time() == was.last_write_time());
     let r = if !same { Err("The picture was changed by another program just now. Try again".to_string()) } else {
         let (a, b) = (HSTRING::from(own.as_os_str()), HSTRING::from(t.as_os_str()));
-        match unsafe { ReplaceFileW(&a, &b, None, REPLACE_FILE_FLAGS(0), None, None) } {
+        // The old one gets a name of our own for that moment, so that it can be brought back whatever happens.
+        let old = PathBuf::from(format!("{}.old", t.display()));
+        match unsafe { ReplaceFileW(&a, &b, &HSTRING::from(old.as_os_str()), REPLACE_FILE_FLAGS(0), None, None) } {
             Ok(()) => {
+                let _ = std::fs::remove_file(&old);
                 // Bringing along where it was downloaded from counted as a change.
                 if let Ok(f) = std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES.0).open(&own) { let _ = times(was).and_then(|t| f.set_times(t)); }
                 Ok(())
             }
+            Err(_) if dir::here(&old) => Err(if !dir::here(&own) && over(&old, &own) { "The picture could not be replaced, so it stays as it was".into() } else { lost(&old) }),
             Err(e) if [ERROR_SHARING_VIOLATION, ERROR_ACCESS_DENIED, ERROR_UNABLE_TO_REMOVE_REPLACED].iter().any(|x| e.code() == x.to_hresult()) => Err("This picture is in use by another program, or can't be changed".into()),
             // Some sticks and cards don't know how to do that in one step. They also know nothing of who may read a file or where
             // it came from; a disk that does would lose it that way.
@@ -491,9 +495,12 @@ fn swap(p: &Path, new: &[u8], was: &std::fs::Metadata) -> Said<()> {
             Err(_) => aside(&own, &t),
         }
     };
-    if r.is_err() { let _ = std::fs::remove_file(&t); }
+    // Should even the old one be gone, the new one is all there is.
+    if r.is_err() && dir::here(&own) { let _ = std::fs::remove_file(&t); }
     r
 }
+fn over(a: &Path, b: &Path) -> bool { unsafe { MoveFileExW(&HSTRING::from(a.as_os_str()), &HSTRING::from(b.as_os_str()), MOVE_FILE_FLAGS(0)) }.is_ok() }
+fn lost(old: &Path) -> String { format!("The picture could not be replaced. It is unharmed and is called {} now", old.file_name().unwrap_or_default().to_string_lossy()) }
 /// Whether the disk keeps rights and marks beside a file. One that does not say is taken for one that does.
 fn knows(p: &Path) -> bool {
     use windows::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
@@ -509,9 +516,8 @@ fn knows(p: &Path) -> bool {
 fn aside(own: &Path, new: &Path) -> Said<()> {
     let no = "This picture is in use by another program, or can't be changed";
     let old = PathBuf::from(format!("{}.old", new.display()));
-    let go = |a: &Path, b: &Path| unsafe { MoveFileExW(&HSTRING::from(a.as_os_str()), &HSTRING::from(b.as_os_str()), MOVE_FILE_FLAGS(0)) };
-    go(own, &old).map_err(told(no))?;
-    if go(new, own).is_err() { let _ = go(&old, own); return Err(no.into()); }
+    if !over(own, &old) { return Err(no.into()); }
+    if !over(new, own) { return Err(if over(&old, own) { no.into() } else { lost(&old) }); }
     let _ = std::fs::remove_file(&old);
     Ok(())
 }

@@ -11,12 +11,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WIN_E: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// Where Windows writes down that a person switched the start off in its own settings.
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-fn put(key: &str, name: &str, v: &str) -> Result<()> {
+pub fn put(key: &str, name: &str, v: &str) -> Result<()> {
     let u: Vec<u16> = v.encode_utf16().chain([0]).collect();
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name), REG_SZ.0, Some(u.as_ptr() as _), (u.len() * 2) as u32).ok() }
 }
-fn get(key: &str, name: &str) -> Option<String> {
+pub fn get(key: &str, name: &str) -> Option<String> {
     let (kind, b) = raw(key, name)?;
     let w: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
     (kind == REG_SZ || kind == REG_EXPAND_SZ).then(|| String::from_utf16_lossy(&w))
@@ -46,8 +48,19 @@ fn copy(key: &str, name: &str, to: &str, as_: &str) -> Result<bool> {
 fn ours(v: &str) -> bool {
     v.strip_prefix('"').and_then(|v| v.strip_suffix("\" --home")).and_then(|p| Path::new(p).file_name()).is_some_and(|n| n.eq_ignore_ascii_case("tide.exe"))
 }
-fn drop_key(key: &str) { unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)); } }
-fn drop_value(key: &str, name: &str) { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)); } }
+pub fn drop_key(key: &str) { unsafe { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key)); } }
+/// The names of the keys right below this one.
+pub fn below(key: &str) -> Vec<String> {
+    let mut v = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(key), None, KEY_READ, &mut k).is_err() { return v; }
+        loop { let (mut b, mut n) = ([0u16; 256], 256); if RegEnumKeyExW(k, v.len() as u32, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_err() { break; } v.push(String::from_utf16_lossy(&b[..n as usize])); }
+        let _ = RegCloseKey(k);
+    }
+    v
+}
+pub fn drop_value(key: &str, name: &str) { unsafe { let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from(name)); } }
 /// Removes a key that holds nothing at all.
 fn sweep(key: &str) {
     unsafe {
@@ -60,50 +73,71 @@ fn sweep(key: &str) {
 }
 fn shells() -> [String; 2] { ["Directory", "Drive"].map(|c| format!(r"Software\Classes\{c}\shell")) }
 
-pub fn on() -> bool { get(&shells()[0], "").as_deref() == Some("tide") }
+/// Whether a command is one that Tide wrote for folders.
+fn opens(v: &str) -> bool { v.strip_prefix('"').and_then(|v| v.strip_suffix("\" \"%1\"")).and_then(|p| Path::new(p).file_name()).is_some_and(|n| n.eq_ignore_ascii_case("tide.exe")) }
+fn win_e() -> String { format!(r"{WIN_E}\shell\opennewwindow\command") }
+/// All of it, not only a part.
+pub fn on() -> bool { shells().iter().all(|s| get(s, "").as_deref() == Some("tide")) && get(&win_e(), "").is_some_and(|v| ours(&v)) }
+/// All of it or nothing: when Windows refuses one step, those before it are taken back.
 pub fn take(exe: &Path) -> Result<()> {
+    let r = took(exe).and_then(|_| if on() { Ok(()) } else { Err(E_ACCESSDENIED.into()) });
+    if r.is_err() { let _ = give_back(); }
+    changed();
+    r
+}
+fn took(exe: &Path) -> Result<()> {
     let exe = exe.display();
     for s in shells() {
         // What was there before is kept beside our own entry, so it can be put back.
-        if get(&s, "").as_deref() != Some("tide") { copy(&s, "", &format!(r"{s}\tide"), "Before")?; }
+        if get(&s, "").as_deref() != Some("tide") { let to = format!(r"{s}\tide"); if !copy(&s, "", &to, "Before")? { drop_value(&to, "Before") } }
         put(&format!(r"{s}\tide"), "", "Open in Tide")?;
         put(&format!(r"{s}\tide"), "Icon", &format!("\"{exe}\",0"))?;
         put(&format!(r"{s}\tide\command"), "", &format!("\"{exe}\" \"%1\""))?;
         put(&s, "", "tide")?;
     }
-    let e = format!(r"{WIN_E}\shell\opennewwindow\command");
+    let e = win_e();
     if !get(&e, "").is_some_and(|v| ours(&v)) {
         // Either of the two may be there without the other.
         for (name, kept) in [("", "TideBefore"), ("DelegateExecute", "TideBeforeExecute")] { if !copy(&e, name, &e, kept)? { drop_value(&e, kept) } }
     }
     put(&e, "", &format!("\"{exe}\" --home"))?;
-    put(&e, "DelegateExecute", "")?;
-    changed();
-    Ok(())
+    put(&e, "DelegateExecute", "")
 }
-pub fn give_back() {
+/// Everything as it was. What another program wrote there in the meantime is its own and stays.
+pub fn give_back() -> Result<()> {
+    let mut r = Ok(());
+    // A value of somebody else is only let go once it stands in its place again.
+    let mut back = |from: &str, kept: &str, to: &str, name: &str| match copy(from, kept, to, name) { Ok(true) => drop_value(from, kept), Ok(false) => drop_value(to, name), Err(e) => r = Err(e) };
     for s in shells() {
-        if get(&s, "").as_deref() == Some("tide") {
-            if !copy(&format!(r"{s}\tide"), "Before", &s, "").unwrap_or(false) { drop_value(&s, "") }
-        }
-        drop_key(&format!(r"{s}\tide"));
+        let own = format!(r"{s}\tide");
+        if get(&s, "").as_deref() == Some("tide") { back(&own, "Before", &s, "") }
+        if get(&own, "Before").is_none() && get(&format!(r"{own}\command"), "").is_none_or(|v| opens(&v)) { drop_key(&own) } else if get(&s, "").as_deref() != Some("tide") { drop_key(&own) }
         // Nor an empty key where there was none.
         sweep(&s);
         sweep(s.trim_end_matches(r"\shell"));
     }
-    // Only what Tide made: another program may have had this key before, and gets it back.
-    let e = format!(r"{WIN_E}\shell\opennewwindow\command");
+    let e = win_e();
     if get(&e, "").is_some_and(|v| ours(&v)) {
-        for (name, kept) in [("", "TideBefore"), ("DelegateExecute", "TideBeforeExecute")] { if !copy(&e, kept, &e, name).unwrap_or(false) { drop_value(&e, name) } drop_value(&e, kept); }
-        let mut k = e.as_str();
-        while k.len() >= WIN_E.len() { sweep(k); k = &k[..k.rfind('\\').unwrap_or(0)]; }
+        back(&e, "TideBefore", &e, "");
+        if get(&e, "DelegateExecute").is_none_or(|v| v.is_empty()) { back(&e, "TideBeforeExecute", &e, "DelegateExecute") }
     }
+    if get(&e, "").is_none_or(|v| !ours(&v)) { for n in ["TideBefore", "TideBeforeExecute"] { drop_value(&e, n) } }
+    let mut k = e.as_str();
+    while k.len() >= WIN_E.len() { sweep(k); k = &k[..k.rfind('\\').unwrap_or(0)]; }
     changed();
+    if r.is_ok() && (shells().iter().any(|s| get(s, "").as_deref() == Some("tide")) || get(&e, "").is_some_and(|v| ours(&v))) { r = Err(E_ACCESSDENIED.into()) }
+    r
 }
-/// Ready from the moment Windows starts.
-pub fn starts() -> bool { get(RUN, "Tide").is_some() }
-pub fn start_with(exe: &Path) { let _ = put(RUN, "Tide", &format!("\"{}\" --quiet", exe.display())); }
-pub fn forget_start() { drop_value(RUN, "Tide"); }
+/// Ready from the moment Windows starts, unless that was switched off in Windows itself.
+pub fn starts() -> bool { quietly() && raw(APPROVED, "Tide").is_none_or(|(_, b)| b.first().is_none_or(|b| b & 1 == 0)) }
+fn quietly() -> bool { get(RUN, "Tide").and_then(|v| Some(Path::new(v.strip_prefix('"')?.strip_suffix("\" --quiet")?).file_name()?.eq_ignore_ascii_case("tide.exe"))).unwrap_or(false) }
+pub fn start_with(exe: &Path) -> Result<()> {
+    // Another program of that name keeps its place.
+    if get(RUN, "Tide").is_some() && !quietly() { return Err(E_ACCESSDENIED.into()); }
+    drop_value(APPROVED, "Tide");
+    put(RUN, "Tide", &format!("\"{}\" --quiet", exe.display()))
+}
+pub fn forget_start() { if quietly() { drop_value(RUN, "Tide"); drop_value(APPROVED, "Tide"); } }
 fn changed() { unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) } }
 
 /// Hands text to the running Tide. False when it is not answering.
@@ -208,69 +242,31 @@ fn view_of(h: HWND) -> Option<(IFolderView, String)> {
     }
 }
 
-/// The copy that folders are pointed at, made if it is missing. Never a build that may be gone tomorrow.
-pub fn installed() -> std::io::Result<PathBuf> {
-    let to = place();
-    if !to.exists() { std::fs::create_dir_all(to.parent().unwrap())?; settle(&std::env::current_exe()?, &to)?; }
-    Ok(to)
-}
-/// Puts a whole new program in place of the old one. Folders open with this file, so there is never half of it.
-fn settle(me: &Path, to: &Path) -> std::io::Result<()> {
-    let new = to.with_extension("new");
-    std::fs::copy(me, &new)?;
-    let mut n = 0;
-    while let Err(e) = std::fs::rename(&new, to) {
-        n += 1;
-        // Windows keeps a running program from being replaced, but not from being called something else.
-        if n > 15 { let old = to.with_extension(format!("old{}", n - 15)); let _ = std::fs::remove_file(&old); if std::fs::rename(to, &old).is_ok() { return std::fs::rename(&new, to).inspect_err(|_| { let _ = std::fs::rename(&old, to); }); } }
-        if n > 24 { let _ = std::fs::remove_file(&new); return Err(e); }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    Ok(())
-}
-/// What the last update had to leave behind.
-pub fn sweep_old() { for n in 1..10 { let f = place().with_extension(format!("old{n}")); if f.exists() { let _ = std::fs::remove_file(f); } } }
-fn place() -> PathBuf { PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join(r"Programs\Tide\tide.exe") }
-/// The number a program carries in its file.
-fn version(p: &Path) -> Option<(u32, u32)> {
-    use windows::Win32::Storage::FileSystem::*;
-    let p = HSTRING::from(p.as_os_str());
-    unsafe {
-        let n = GetFileVersionInfoSizeW(&p, None);
-        if n == 0 { return None; }
-        let mut b = vec![0u8; n as usize];
-        GetFileVersionInfoW(&p, None, n, b.as_mut_ptr() as _).ok()?;
-        let (mut at, mut len) = (std::ptr::null_mut(), 0);
-        if !VerQueryValueW(b.as_ptr() as _, w!("\\"), &mut at, &mut len).as_bool() || (len as usize) < size_of::<VS_FIXEDFILEINFO>() { return None; }
-        let v = std::ptr::read_unaligned(at as *const VS_FIXEDFILEINFO);
-        Some((v.dwFileVersionMS, v.dwFileVersionLS))
-    }
-}
-/// Whether this is a newer Tide than the one folders are pointed at. Opening it is then the update.
-pub fn update() -> bool {
-    let (Ok(me), to) = (std::env::current_exe(), place()) else { return false };
-    // Builds and checks with a store of their own leave the one in use alone.
-    std::env::var_os("TIDE_STORE").is_none() && me != to && matches!((version(&me), version(&to)), (Some(a), Some(b)) if a > b)
-}
-/// Copies the program to its own place, so rebuilding or moving the source never breaks folders.
-pub fn install() -> std::io::Result<PathBuf> {
-    let to = place();
-    std::fs::create_dir_all(to.parent().unwrap())?;
-    let me = std::env::current_exe()?;
-    if me != to {
-        // A running program can't be replaced, so ask it to stop. It finishes any copying first.
-        for _ in 0..100 {
-            let Ok(w) = (unsafe { FindWindowW(w!("TideWindow"), None) }) else { break };
-            unsafe { let _ = PostMessageW(Some(w), WM_CLOSE, WPARAM(7), LPARAM(0)); }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-        }
-        settle(&me, &to)?;
-    }
-    Ok(to)
-}
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A key that can't be written to for as long as this is held.
+    struct Shut(HKEY);
+    impl Drop for Shut { fn drop(&mut self) { unsafe { rights(self.0, "D:(A;OICI;KA;;;WD)"); let _ = RegCloseKey(self.0); } } }
+    fn rights(k: HKEY, s: &str) {
+        use windows::Win32::Security::{Authorization::*, *};
+        unsafe {
+            let mut d = PSECURITY_DESCRIPTOR::default();
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(&HSTRING::from(s), SDDL_REVISION_1, &mut d, None).unwrap();
+            RegSetKeySecurity(k, DACL_SECURITY_INFORMATION, d).ok().unwrap();
+        }
+    }
+    fn shut_off(key: &str) -> Shut {
+        unsafe {
+            let mut k = HKEY::default();
+            RegCreateKeyW(HKEY_CURRENT_USER, &HSTRING::from(key), &mut k).ok().unwrap();
+            let mut own = HKEY::default();
+            RegOpenKeyExW(k, None, None, KEY_ALL_ACCESS, &mut own).ok().unwrap();
+            let _ = RegDeleteTreeW(k, w!("opennewwindow"));
+            rights(own, "D:P(A;OICI;KRWD;;;WD)");
+            Shut(own)
+        }
+    }
     /// All of it in a corner of the registry that is made for this and removed again.
     #[test]
     fn everything_is_handed_back_as_it_was() {
@@ -288,7 +284,7 @@ mod tests {
         take(exe).unwrap();
         take(exe).unwrap();
         let (was_on, key) = (on(), get(&e, ""));
-        give_back();
+        give_back().unwrap();
         let clean = get(&shells()[0], "").is_none() && get(&e, "").is_none() && get(&e, "DelegateExecute").is_none();
         // Other programs were there.
         put(&shells()[0], "", "other").unwrap();
@@ -296,10 +292,10 @@ mod tests {
         put(&e, "DelegateExecute", "{1}").unwrap();
         take(exe).unwrap();
         take(exe).unwrap();
-        give_back();
+        give_back().unwrap();
         let kept = (get(&shells()[0], ""), get(&e, ""), get(&e, "DelegateExecute"), get(&e, "TideBefore"));
         // And when Tide was never chosen, handing back touches nothing.
-        give_back();
+        give_back().unwrap();
         let still = get(&e, "");
         // Only half of it was there, in its own kind and very long; and somebody whose name only ends like ours.
         drop_value(&e, "");
@@ -308,38 +304,46 @@ mod tests {
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(&e), w!("DelegateExecute"), REG_EXPAND_SZ.0, Some(wide.as_ptr() as _), wide.len() as u32).ok().unwrap(); }
         take(exe).unwrap();
         take(exe).unwrap();
-        give_back();
+        give_back().unwrap();
         let half = (raw(&e, ""), raw(&e, "DelegateExecute"));
         put(&e, "", "\"C:\\riptide.exe\" --home").unwrap();
         take(exe).unwrap();
-        give_back();
+        give_back().unwrap();
         let name_like = get(&e, "");
+        // Somebody else took the place after Tide did: that is theirs now, and nothing of ours stays beside it.
+        take(exe).unwrap();
+        put(&e, "", r"C:\late.exe").unwrap();
+        put(&e, "DelegateExecute", "{2}").unwrap();
+        put(&shells()[0], "", "late").unwrap();
+        let part = on();
+        give_back().unwrap();
+        let late = (part, get(&shells()[0], ""), get(&e, ""), get(&e, "DelegateExecute"), get(&e, "TideBefore"), get(&format!(r"{}\tide\command", shells()[0]), ""));
+        // The start: switched off in Windows it is off, and switched on here it is on again.
+        start_with(exe).unwrap();
+        let a = starts();
+        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(APPROVED), w!("Tide"), REG_BINARY.0, Some([3u8, 0, 0, 0].as_ptr() as _), 4).ok().unwrap(); }
+        let b = starts();
+        start_with(exe).unwrap();
+        let start = (a, b, starts());
+        forget_start();
+        let rest = (get(RUN, "Tide"), raw(APPROVED, "Tide"));
+        put(RUN, "Tide", "C:\\other\\washing.exe").unwrap();
+        let other = (starts(), start_with(exe).is_err(), { forget_start(); get(RUN, "Tide") });
+        // A step that Windows refuses: nothing of the others stays.
+        let refuse = shut_off(&format!(r"{}\shell", WIN_E));
+        let refused = take(exe).is_err();
+        let none = (on(), get(&shells()[0], ""), get(&shells()[1], ""), get(&format!(r"{}\tide", shells()[1]), ""));
+        drop(refuse);
         unsafe { let _ = RegOverridePredefKey(HKEY_CURRENT_USER, None); let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(CORNER)); }
         assert!(was_on && key.unwrap().contains("tide.exe") && clean);
         assert_eq!(kept, (Some("other".into()), Some(r"C:\other.exe".into()), Some("{1}".into()), None));
         assert_eq!(still.as_deref(), Some(r"C:\other.exe"));
         assert!(half == (None, Some((REG_EXPAND_SZ, wide))), "half of it: {:?}", half.1.map(|h| (h.0, h.1.len())));
         assert_eq!(name_like.as_deref(), Some("\"C:\\riptide.exe\" --home"));
-    }
-    #[test]
-    fn a_new_program_takes_the_place_of_the_old_one() {
-        let _alone = crate::shell::tests::alone();
-        let d = std::env::temp_dir().join(format!("tide-settle-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let (me, to) = (d.join("me.exe"), d.join("tide.exe"));
-        std::fs::write(&me, "new").unwrap();
-        std::fs::write(&to, "old").unwrap();
-        settle(&me, &to).unwrap();
-        assert_eq!(std::fs::read(&to).unwrap(), b"new");
-        // One that is running: Windows lets it be renamed, not replaced.
-        std::fs::copy(r"C:\Windows\System32\ping.exe", &to).unwrap();
-        let mut run = std::process::Command::new(&to).args(["-n", "9", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
-        settle(&me, &to).unwrap();
-        let got = std::fs::read(&to).unwrap();
-        let _ = run.kill();
-        let _ = run.wait();
-        let _ = std::fs::remove_dir_all(&d);
-        assert_eq!(got, b"new");
-        assert!(!d.exists());
+        assert_eq!(late, (false, Some("late".into()), Some(r"C:\late.exe".into()), Some("{2}".into()), None, None));
+        assert_eq!((start, rest), ((true, false, true), (None, None)));
+        assert_eq!(other, (false, true, Some("C:\\other\\washing.exe".into())));
+        assert!(refused, "the refusal did not work");
+        assert_eq!(none, (false, Some("late".into()), None, None));
     }
 }

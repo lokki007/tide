@@ -8,8 +8,10 @@ pub fn ext(name: &str) -> &str {
 /// Whether opening it may start something. Everything counts whose kind is not known, and what is known to.
 pub fn starts(name: &str) -> bool {
     let name = name.trim_end_matches(['.', ' ']);
-    let x = ext(name).to_ascii_lowercase();
-    !x.is_empty() && (matches!(of(name), Kind::Program | Kind::Other) || matches!(x.as_str(), "exe" | "com" | "scr" | "pif" | "bat" | "cmd" | "ps1" | "psm1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "wsc" | "sct" | "hta" | "msi" | "msp" | "msu" | "msix" | "msixbundle" | "appx" | "appxbundle" | "appinstaller" | "application" | "appref-ms" | "lnk" | "url" | "website" | "scf" | "reg" | "inf" | "cpl" | "msc" | "jar" | "jnlp" | "py" | "pyw" | "pyz" | "chm" | "hlp" | "diagcab" | "settingcontent-ms" | "library-ms" | "search-ms" | "searchconnector-ms" | "theme" | "themepack" | "deskthemepack" | "rdp" | "gadget" | "sh" | "ahk" | "xll" | "xlam" | "iqy" | "slk" | "iso" | "img" | "vhd" | "vhdx" | "docm" | "dotm" | "xlsm" | "xltm" | "pptm" | "ppam"))
+    // Windows goes by what stands behind the last dot, also when nothing stands before it.
+    let Some(at) = name.rfind('.') else { return false };
+    let x = name[at + 1..].to_ascii_lowercase();
+    !x.is_empty() && (at > 0 && matches!(of(name), Kind::Program | Kind::Other) || matches!(x.as_str(), "exe" | "com" | "scr" | "pif" | "bat" | "cmd" | "ps1" | "psm1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh" | "wsc" | "sct" | "hta" | "msi" | "msp" | "msu" | "msix" | "msixbundle" | "appx" | "appxbundle" | "appinstaller" | "application" | "appref-ms" | "lnk" | "url" | "website" | "scf" | "reg" | "inf" | "cpl" | "msc" | "jar" | "jnlp" | "py" | "pyw" | "pyz" | "rb" | "php" | "lua" | "contact" | "group" | "chm" | "hlp" | "diagcab" | "settingcontent-ms" | "library-ms" | "search-ms" | "searchconnector-ms" | "theme" | "themepack" | "deskthemepack" | "rdp" | "gadget" | "sh" | "ahk" | "xll" | "xlam" | "iqy" | "slk" | "iso" | "img" | "vhd" | "vhdx" | "docm" | "dotm" | "xlsm" | "xltm" | "pptm" | "ppam"))
 }
 pub fn of(name: &str) -> Kind {
     use Kind::*;
@@ -42,6 +44,8 @@ impl Kind {
         !matches!(self, Folder | Code | Data | Log | Other)
     }
 }
+/// A sign that turns the direction of writing: with one, `exe.gpj` reads as `jpg.exe`. The two marks that Hebrew and Arabic need are none.
+pub fn turns(c: char) -> bool { matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') }
 /// What a collection or a search is narrowed to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub enum Group { #[default] All, Folders, Pictures, Videos, Documents, Music, Programs }

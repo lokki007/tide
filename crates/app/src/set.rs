@@ -435,14 +435,17 @@ fn collections(a: &mut App, v: &mut V, p: &mut Pen) {
     opt(a, v, p, "Look again", "Finds Downloads, Screenshots and Pictures on all drives and adds what is missing.", Ctl::Buttons(&[("Find them", Act::Coll(CollDo::Back))]));
 }
 fn windows(a: &mut App, v: &mut V, p: &mut Pen) {
-    let (on, starts) = a.win;
+    let (on, starts, here) = a.win;
+    head(v, p, "Tide on this PC");
+    if here { opt(a, v, p, "Installed", "In the Start menu and the list of installed apps. Removing it gives Windows everything back, and asks what to do with your settings.", Ctl::Buttons(&[("Remove Tide", Act::Do("remove"))])); }
+    else { opt(a, v, p, "Only opened, not installed", "Installing puts it into the Start menu and the list of installed apps, where it can be removed again. No administrator is needed.", Ctl::Buttons(&[("Install", Act::Do("install"))])); }
     head(v, p, "Instead of Windows Explorer");
     say(v, p, "Tide changes nothing in Windows until you switch it on here. Each switch takes its change back completely.");
     opt(a, v, p, "Every folder opens in Tide", "Folders from the desktop, other programs, \u{201C}show in folder\u{201D}, and the Windows key with E.", Ctl::Toggle(on, Act::Do(if on { "give" } else { "take" })));
     opt(a, v, p, "Start with Windows", "Waits out of sight, so the first window is there at once.", Ctl::Toggle(starts, Act::Do(if starts { "start-off" } else { "start-on" })));
     opt(a, v, p, "Stay ready after the last window closes", "Tide keeps its icon by the clock and follows new files. The key below needs this.", Ctl::Switch("stay"));
     opt(a, v, p, "Slide down with a key", "A window comes down from the top of the screen, and goes up again.", Ctl::Pick("hotkey", &[("Off", "off"), ("Alt and `", "alt"), ("Ctrl and `", "ctrl"), ("Ctrl+Alt+E", "ctrlalt")]));
-    opt(a, v, p, "Leave no trace", "Folders, the start and the key go back to how Windows had them. After that Tide can simply be deleted.", Ctl::Buttons(&[("Give everything back", Act::Do("everything"))]));
+    opt(a, v, p, "Leave no trace", "Folders, the start and the key go back to how Windows had them. Tide itself stays.", Ctl::Buttons(&[("Give everything back", Act::Do("everything"))]));
 }
 fn privacy(a: &mut App, v: &mut V, p: &mut Pen) {
     head(v, p, "Everything stays on this PC");

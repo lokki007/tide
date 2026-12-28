@@ -302,7 +302,7 @@ fn a_link_is_only_read_never_followed() {
     std::fs::remove_dir(exact(&d.join("x."))).unwrap();
     // Making links needs a right that not every account has.
     use std::os::windows::fs::symlink_dir;
-    if symlink_dir(d.join("real"), d.join("near")).is_ok() {
+    if symlink_dir(d.join("real"), d.join("near")).is_err() { eprintln!("SKIPPED: no links may be made on this account"); } else {
         assert!(!leads_out(&d.join("near")));
         symlink_dir(r"\\no-such-pc-here\x", d.join("far")).unwrap();
         symlink_dir(d.join("far"), d.join("round")).unwrap();
@@ -337,4 +337,12 @@ fn a_list_of_names_holds_names_only() {
     let at = good.windows(6).position(|w| w == b"review").unwrap();
     for bad in [&b"..\\..\\"[..], b"a/b/cd", b"rev\0ew"] { let mut b = good.clone(); b[at..at + 6].copy_from_slice(bad); std::fs::write(&t, &b).unwrap(); assert!(Volume::load(&t, &vol().root).is_none()); }
     std::fs::remove_file(&t).unwrap();
+}
+
+#[test]
+fn what_starts_something() {
+    use tide_core::kind::{starts, turns};
+    for n in [".exe", ".bat", ".lnk", "a.exe", "a.php", "a.rb", "a.lua", "a.unheard", "a.exe. ."] { assert!(starts(n), "{n}"); }
+    for n in [".gitignore", ".env", "a.txt", "a.png", "none", ""] { assert!(!starts(n), "{n}"); }
+    assert!("\u{202e}\u{2066}\u{202a}\u{2069}".chars().all(turns) && !"\u{200e}\u{200f}aא".chars().any(turns));
 }

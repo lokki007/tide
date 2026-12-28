@@ -17,6 +17,8 @@ use windows_numerics::{Vector2, Vector3};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+/// A text as Windows wants it. A sign that turns the direction of writing would make a name read as another one, so something else is drawn for it.
+fn units(s: &str) -> Vec<u16> { let mut u: Vec<u16> = s.encode_utf16().collect(); for c in &mut u { if matches!(*c, 0x202a..=0x202e | 0x2066..=0x2069) { *c = 0xfffd } } u }
 pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
 impl Rect {
     pub fn has(&self, x: f32, y: f32) -> bool { x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h }
@@ -271,7 +273,7 @@ impl Gfx {
         let k = (s.to_string(), f, w.to_bits());
         if let Some(l) = self.layouts.borrow().get(&k) { return Some(l.clone()); }
         let made = unsafe {
-            let u: Vec<u16> = s.encode_utf16().collect();
+            let u = units(s);
             let l = self.dw.CreateTextLayout(&u, &self.fonts[&f], w.max(0.0), 20.0).ok()?;
             l.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 }, &self.dots).ok()?;
             let mut m = DWRITE_TEXT_METRICS::default();
@@ -282,6 +284,19 @@ impl Gfx {
         if c.len() > 3000 { c.clear(); }
         c.insert(k, made.clone());
         Some(made)
+    }
+    /// The name of a file. What is too long for its place keeps its ending in sight when opening it would start something.
+    pub fn name(&self, s: &str, f: Font, r: Rect, side: Side, c: Col) -> f32 {
+        if r.w > 60.0 && self.width(s, f) > r.w && tide_core::kind::starts(s) {
+            let all: Vec<char> = s.chars().collect();
+            let end: String = all[all.len().saturating_sub(12)..].iter().collect();
+            let room = r.w - self.width(&end, f) - self.width("…", f);
+            let (mut a, mut b) = (0, all.len().saturating_sub(12));
+            while a < b { let m = (a + b).div_ceil(2); if self.width(&all[..m].iter().collect::<String>(), f) <= room { a = m } else { b = m - 1 } }
+            let short = all[..a].iter().collect::<String>().trim_end().to_string() + "…" + end.trim_start();
+            return self.text(&short, f, r, side, c);
+        }
+        self.text(s, f, r, side, c)
     }
     fn hear(&self, r: Rect, s: &str) { if let Some(h) = &mut *self.heard.borrow_mut() { if let Some(r) = h.cut(r) { h.words.push((r, s.into())) } } }
     pub fn width(&self, s: &str, f: Font) -> f32 { self.layout(s, f, 100_000.0).map_or(0.0, |l| l.1) }
@@ -311,7 +326,7 @@ impl Gfx {
         let k = (format!("\u{1}{s}"), f, w.to_bits());
         let had = self.layouts.borrow().get(&k).cloned();
         had.or_else(|| unsafe {
-            let u: Vec<u16> = s.encode_utf16().collect();
+            let u = units(s);
             let l = self.dw.CreateTextLayout(&u, &self.fonts[&f], w.max(1.0), 10_000.0).ok()?;
             l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()?;
             l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR).ok()?;
@@ -324,7 +339,7 @@ impl Gfx {
     /// A line or a paragraph in several colours and weights, ready to be drawn, pointed into and marked. Keep it: making one costs.
     pub fn rich(&self, s: &str, f: Font, k: f32, w: Option<f32>, inks: &[Ink]) -> Option<Rich> {
         unsafe {
-            let u: Vec<u16> = s.encode_utf16().collect();
+            let u = units(s);
             let l = self.dw.CreateTextLayout(&u, &self.fonts[&f], w.unwrap_or(100_000.0).max(1.0), 100_000.0).ok()?;
             l.SetWordWrapping(if w.is_some() { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP }).ok()?;
             l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR).ok()?;

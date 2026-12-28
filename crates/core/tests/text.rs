@@ -385,3 +385,17 @@ fn git_is_not_led_away() {
     d.put("n.txt", "");
     assert_eq!(marks(&d.0).unwrap().get(&d.0.join("n.txt")), Some(&git::Mark::New));
 }
+
+#[test]
+fn a_link_of_any_name_that_leads_away_ends_it() {
+    let Some(d) = project() else { return };
+    for n in [".gitmodules", ".gx", "plain.txt"] {
+        let at = d.0.join(n);
+        if std::os::windows::fs::symlink_file(r"\\no-such-pc-here\x\y", &at).is_err() { eprintln!("SKIPPED: no links may be made on this account"); return; }
+        let t = Instant::now();
+        assert!(git::marks(&d.0, &NO).is_none(), "{n}");
+        assert!(t.elapsed() < Duration::from_secs(3), "nobody was asked");
+        std::fs::remove_file(&at).unwrap();
+    }
+    assert!(marks(&d.0).is_some());
+}

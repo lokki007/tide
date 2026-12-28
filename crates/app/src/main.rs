@@ -6,6 +6,7 @@ mod cmds;
 mod colls;
 mod faces;
 mod gfx;
+mod install;
 mod keep;
 mod lang;
 mod locks;
@@ -115,14 +116,23 @@ fn main() -> Result<()> {
     makers();
     if args.first().is_some_and(|a| a == "--still") { return still::run(&args[1..]); }
     match args.first().map(|a| a.as_str()) {
-        // Puts the program in its own folder and lets it stand in for Explorer.
-        Some("--install") => { let to = takeover::install().expect("copy"); takeover::take(&to)?; takeover::start_with(&to); let _ = std::process::Command::new(&to).arg("--quiet").spawn(); return Ok(()); }
-        Some("--give-back") => { takeover::give_back(); takeover::forget_start(); return Ok(()); }
+        // Its own folder, the Start menu and the list of installed apps. Folders stay with Explorer until somebody says so,
+        // here with --folders: then they open with Tide, and it starts with Windows.
+        Some("--install") => { unsafe { let _ = OleInitialize(None); } install::keep_to_the_corner(); let mut r = install::install(); if let (true, Ok(to)) = (args.iter().any(|a| a == "--folders"), r.clone()) { r = takeover::take(&to).and_then(|_| takeover::start_with(&to)).map_err(|e| e.message()).and_then(|_| std::process::Command::new(&to).arg("--quiet").spawn().map(|_| to).map_err(|e| shell::words(&e))); } if let Err(e) = &r { eprintln!("{e}"); } std::process::exit(r.is_err() as i32); }
+        Some("--uninstall") => { install::keep_to_the_corner(); let has = |n: &str| args.iter().any(|a| a == n); std::process::exit(install::remove(has("--quiet"), has("--all"))); }
+        Some("--swept") => { install::swept(); return Ok(()); }
+        Some("--give-back") => { install::keep_to_the_corner(); takeover::forget_start(); return takeover::give_back(); }
         _ => {}
     }
     let path = args.first().cloned().unwrap_or_default();
-    if takeover::update() { if let Ok(to) = takeover::install() { if std::process::Command::new(to).args(&args).spawn().is_ok() { return Ok(()); } } }
-    std::panic::set_hook(Box::new(|p| { takeover::let_go(); let _ = std::fs::write(work::store().join("last-crash.txt"), format!("Tide {}\n{p}\n", env!("CARGO_PKG_VERSION"))); }));
+    if install::elsewhere() && std::process::Command::new(install::place()).args(&args).spawn().is_ok() { return Ok(()); }
+    if install::update() { unsafe { let _ = OleInitialize(None); } if let Ok(to) = install::install() { if std::process::Command::new(to).args(&args).spawn().is_ok() { return Ok(()); } } }
+    // A mistake in a window ends the program. After more than a moment of work a new one takes its place.
+    let (here, since) = (std::thread::current().id(), std::time::Instant::now());
+    std::panic::set_hook(Box::new(move |p| {
+        if std::thread::current().id() == here && since.elapsed().as_secs() > 60 { if let Ok(me) = std::env::current_exe() { let _ = std::process::Command::new(me).arg("--again").current_dir(tools::system()).spawn(); } }
+        takeover::let_go(); let _ = std::fs::write(work::store().join("last-crash.txt"), format!("Tide {}\n{p}\n", env!("CARGO_PKG_VERSION")));
+    }));
     // The folder a program was started from can't be renamed or removed while it runs.
     if let Some(d) = std::env::var_os("SystemRoot") { let _ = std::env::set_current_dir(d); }
     let r = std::panic::catch_unwind(|| start(&path)).unwrap_or_else(|_| Err(E_FAIL.into()));
@@ -130,8 +140,28 @@ fn main() -> Result<()> {
     if r.is_err() { let p = PathBuf::from(&path); if path != "--quiet" { takeover::explorer(p.is_dir().then_some(p.as_path())); } }
     r
 }
+/// Whether this is the first Tide for this person. The mark stays until the program ends. It closes the gap between
+/// looking for another one and having a window of its own that others can find.
+fn first() -> bool {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    work::store().to_string_lossy().to_lowercase().hash(&mut h);
+    unsafe { let m = windows::Win32::System::Threading::CreateMutexW(None, false, &HSTRING::from(format!("Local\\Tide-{:x}", h.finish()))); let e = GetLastError(); std::mem::forget(m); e != ERROR_ALREADY_EXISTS }
+}
+/// Stops this Tide once its copying is done, as a person does from the icon by the clock.
+pub fn leave() { unsafe { let _ = PostMessageW(Some(host()), WM_CLOSE, WPARAM(8), LPARAM(0)); } }
+/// Says that the windows of the last Tide are wanted again, whatever the settings say about that.
+fn resume() -> PathBuf { work::store().join("resume.txt") }
 fn start(path: &str) -> Result<()> {
     unsafe {
+        // The one that was only opened makes room for the installed one.
+        let again = path == "--again";
+        let path = if again || path == "--after" {
+            for _ in 0..6000 { if FindWindowW(w!("TideWindow"), None).is_err() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
+            "--home"
+        } else { path };
+        // Another one that began a moment ago has no window yet.
+        if !first() { for _ in 0..40 { if FindWindowW(w!("TideWindow"), None).is_ok() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); } }
         // One Tide is enough: a second start brings the first forward, with the folder it was given.
         if let Ok(w) = FindWindowW(w!("TideWindow"), None) {
             let mut id = 0;
@@ -152,7 +182,8 @@ fn start(path: &str) -> Result<()> {
         let icon = LoadIconW(Some(inst.into()), PCWSTR(1 as *const u16)).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(wndproc), hInstance: inst.into(), hCursor: LoadCursorW(None, IDC_ARROW)?, lpszClassName: w!("TideFolder"), hIcon: icon, ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hostproc), hInstance: inst.into(), lpszClassName: w!("TideWindow"), hIcon: icon, ..Default::default() });
-        takeover::sweep_old();
+        install::sweep_old();
+        if std::env::current_exe().is_ok_and(|me| tide_core::dir::same(&me, &install::place())) { install::enter(&install::place()); }
         let work = work::Work::start(true);
         WORK.with(|w| *w.borrow_mut() = Some(work));
         let host = CreateWindowExW(WS_EX_TOOLWINDOW, w!("TideWindow"), w!("Tide"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst.into()), None)?;
@@ -163,7 +194,12 @@ fn start(path: &str) -> Result<()> {
         takeover::watch(host.0 as isize);
         // A folder somebody asked for comes alone. Otherwise what was open before the restart comes back, if that was chosen.
         let quiet = path == "--quiet";
-        if !(quiet || path.is_empty()) || !reopen() && !quiet { come(if path.is_empty() { "--home" } else { path }); }
+        let back = std::fs::remove_file(resume()).is_ok();
+        if !(quiet || path.is_empty() || back) || !reopen(back) && !quiet { come(if path.is_empty() { "--home" } else { path }); }
+        if back && !matches!(path, "" | "--home" | "--quiet") { come(path); }
+        if again { if let Some(&h) = windows().last() { with(h, |a| a.say("Tide stopped by a mistake of its own, and is back", false)); } }
+        // The switch still stands, but the program was deleted by hand: folders would open with nothing.
+        if std::env::var_os("TIDE_STORE").is_none() && takeover::on() && !install::place().exists() { let _ = install::installed(); }
         let mut msg = MSG::default();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -180,8 +216,8 @@ fn start(path: &str) -> Result<()> {
     }
 }
 /// Opens the windows that were open when Tide stopped. Folders that are gone are skipped.
-fn reopen() -> bool {
-    let Some(v) = windows().first().and_then(|&h| with(h, |a| if a.prefs.start == "all" { a.prefs.shown.clone() } else { vec![] })) else { return false };
+fn reopen(back: bool) -> bool {
+    let Some(v) = windows().first().and_then(|&h| with(h, |a| { let all = a.prefs.start == "all"; let v = if all || back { a.prefs.shown.clone() } else { vec![] }; if !all && !a.prefs.shown.is_empty() { a.prefs.shown.clear(); a.prefs.save(); } v })) else { return false };
     let mut any = false;
     for s in v.into_iter().take(20) {
         let Some(p) = work::Place::read(&s.path) else { continue };
@@ -201,7 +237,7 @@ fn reopen() -> bool {
 /// Writes down which windows are open, for the next start.
 fn remember(but: Option<HWND>) {
     if ENDING.get() { return; }
-    let Some((true, stay)) = windows().first().and_then(|&h| with(h, |a| (a.prefs.start == "all" && a.prefs.remember, a.prefs.stay))) else { return };
+    let Some((true, stay)) = windows().first().and_then(|&h| with(h, |a| (resume().exists() || a.prefs.start == "all" && a.prefs.remember, a.prefs.stay))) else { return };
     let one = |h: HWND| -> Option<prefs::Shown> { unsafe {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         GetWindowPlacement(h, &mut p).ok()?;
@@ -333,6 +369,8 @@ fn beside(base: [i32; 4], taken: &[[i32; 4]], work: [i32; 4]) -> [i32; 4] {
 /// A folder from another program, a second start, or Win+E. What is open already comes forward; the rest gets a window.
 fn come(t: &str) -> bool {
     use work::Place;
+    // Somebody still wants it, so it doesn't stop after its last copy.
+    if ENDING.replace(false) { unsafe { let _ = KillTimer(Some(host()), 3); } }
     let home = t.is_empty() || t == "--home";
     let want = PathBuf::from(t.strip_prefix("select:").unwrap_or(t));
     let dir = if t.starts_with("select:") { want.parent().map(|p| p.to_path_buf()).unwrap_or(want) } else { want };
@@ -501,19 +539,24 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_TIMER => { if w.0 == 1 { for h in windows() { if h == hwnd || IsWindowVisible(h).as_bool() { frame(h); } } } else { let _ = KillTimer(Some(hwnd), 2); } return LRESULT(0); }
             WM_SIZE => { frame(hwnd); return LRESULT(0); }
             WM_ACTIVATE => { let on = w.0 & 0xffff != 0; with(hwnd, |a| a.active = on); if on { used(hwnd); } return LRESULT(0); }
-            WM_GETMINMAXINFO => {
+            WM_GETMINMAXINFO if l.0 != 0 => {
                 let m = &mut *(l.0 as *mut MINMAXINFO);
                 let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
                 let _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
                 m.ptMaxPosition = POINT { x: mi.rcWork.left - mi.rcMonitor.left, y: mi.rcWork.top - mi.rcMonitor.top };
                 m.ptMaxSize = POINT { x: mi.rcWork.right - mi.rcWork.left, y: mi.rcWork.bottom - mi.rcWork.top };
+                // A taskbar that hides itself comes up when the pointer touches its edge, so one line of dots is left to it.
+                for (edge, dx, dy, side) in [(0, 1, 0, true), (1, 0, 1, true), (2, 1, 0, false), (3, 0, 1, false)] {
+                    let mut b = windows::Win32::UI::Shell::APPBARDATA { cbSize: size_of::<windows::Win32::UI::Shell::APPBARDATA>() as u32, uEdge: edge, rc: mi.rcMonitor, ..Default::default() };
+                    if windows::Win32::UI::Shell::SHAppBarMessage(windows::Win32::UI::Shell::ABM_GETAUTOHIDEBAREX, &mut b) != 0 { m.ptMaxSize.x -= dx; m.ptMaxSize.y -= dy; if side { m.ptMaxPosition.x += dx; m.ptMaxPosition.y += dy; } }
+                }
                 // Small, but never so small that the buttons lie on each other, and never larger than the screen.
                 let s = dpi(hwnd) * prefs::zoom().min(1.0);
                 let (w, h) = if with(hwnd, |a| a.shape == prefs::View::Pill).unwrap_or(true) { (520.0, 40.0) } else { (520.0, 340.0) };
                 m.ptMinTrackSize = POINT { x: ((w * s) as i32).min(m.ptMaxSize.x), y: ((h * s) as i32).min(m.ptMaxSize.y) };
                 return LRESULT(0);
             }
-            WM_DPICHANGED => {
+            WM_DPICHANGED if l.0 != 0 => {
                 let r = &*(l.0 as *const RECT);
                 with(hwnd, |a| if let Some(g) = &mut a.g { g.set_scale(scale(hwnd)) });
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -604,11 +647,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 if !with(hwnd, |a| a.prefs.stay).unwrap_or(true) && !windows().into_iter().any(seen) { let _ = PostMessageW(Some(host()), WM_CLOSE, WPARAM(7), LPARAM(0)); }
                 return LRESULT(0);
             }
-            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(true); } return LRESULT(0); }
+            WM_QUERYENDSESSION => return LRESULT(may_end(hwnd) as isize),
+            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(l.0 & 1 == 0); } ending(hwnd, w.0 != 0); return LRESULT(0); }
             _ => {}
         }
         DefWindowProcW(hwnd, msg, w, l)
     }
+}
+/// Windows wants to stop. While files are being copied it shows why that should wait, and the person decides.
+fn may_end(h: HWND) -> bool {
+    let busy = busy_now();
+    if busy { unsafe { let _ = windows::Win32::System::Shutdown::ShutdownBlockReasonCreate(h, &HSTRING::from(&*lang::tr("Tide is still copying files"))); } }
+    !busy
+}
+/// The person did not wait: whatever is on its way ends at the last whole file, and nothing half stays behind.
+fn ending(h: HWND, yes: bool) {
+    unsafe { let _ = windows::Win32::System::Shutdown::ShutdownBlockReasonDestroy(h); }
+    if !yes { return; }
+    for f in shell::flows() { shell::cancel(f.id); }
+    for _ in 0..40 { if !WORK.with(|w| w.borrow().as_ref().is_some_and(|w| w.busy.load(std::sync::atomic::Ordering::SeqCst) > 0)) { break; } let mut m = MSG::default(); unsafe { let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); } std::thread::sleep(std::time::Duration::from_millis(100)); }
 }
 fn host() -> HWND { HWND(HOST.get() as _) }
 extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -616,16 +673,20 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
         if msg != 0 && msg == TASKBAR.get() { tray(hwnd, NIM_ADD); return LRESULT(0); }
         match msg {
             WM_HOTKEY => { toggle(); LRESULT(0) }
+            WM_QUERYENDSESSION => LRESULT(may_end(hwnd) as isize),
+            WM_ENDSESSION => { ending(hwnd, w.0 != 0); if w.0 != 0 && l.0 & 1 != 0 { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(8), LPARAM(0)); } LRESULT(0) }
             TRAY => { match l.0 as u32 & 0xffff { WM_LBUTTONUP => all_forward(), WM_RBUTTONUP => tray_menu(hwnd), _ => {} } LRESULT(0) }
             WM_COPYDATA => {
+                if l.0 == 0 { return LRESULT(0); }
                 let c = &*(l.0 as *const COPYDATASTRUCT);
-                if c.dwData == 1 && c.cbData > 0 && c.cbData < 65_536 { let t = String::from_utf16_lossy(std::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2)); return LRESULT(come(&t) as isize); }
+                if c.dwData == 1 && !c.lpData.is_null() && c.cbData > 1 && c.cbData < 65_536 { let t = String::from_utf16_lossy(std::slice::from_raw_parts(c.lpData as *const u16, c.cbData as usize / 2)); return LRESULT(come(&t) as isize); }
                 LRESULT(1)
             }
-            WM_TIMER => { let _ = KillTimer(Some(hwnd), w.0); let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(7), LPARAM(0)); LRESULT(0) }
+            WM_TIMER if w.0 == 3 => { let _ = KillTimer(Some(hwnd), 3); let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(7), LPARAM(0)); LRESULT(0) }
+            WM_CLOSE if w.0 == 8 => { let _ = tide_core::store::save(&resume(), b""); hostproc(hwnd, msg, WPARAM(7), l) }
             WM_CLOSE if w.0 != 7 => LRESULT(0),
             // Quitting in the middle of a copy would cut a file in half: go out of sight, finish, then stop.
-            WM_CLOSE if busy() => { remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
+            WM_CLOSE if busy() => { for f in shell::flows() { if f.paused { shell::hold(f.id, false) } } remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
             WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
@@ -661,7 +722,7 @@ fn tray_menu(hwnd: HWND) {
             1 => all_forward(),
             2 => { fresh(None, |_| {}); }
             3 => { takeover::leave_be(); takeover::explorer(None) }
-            4 => { if on { takeover::give_back() } else if let Ok(e) = takeover::installed() { let _ = takeover::take(&e); } let t = if on { "Folders open in Windows Explorer again" } else { "Every folder opens in Tide" }; all_forward(); if let Some(&h) = windows().last() { with(h, |a| a.say(t, false)); dirty(h); } }
+            4 => { all_forward(); if let Some(&h) = windows().last() { with(h, |a| a.stand_in(!on)); dirty(h); } }
             5 => { all_forward(); if let Some(&h) = windows().last() { with(h, |a| { a.setting = None; a.setup(Some(set::Sec::Look)) }); dirty(h); } }
             6 => { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(7), LPARAM(0)); }
             _ => {}
@@ -830,7 +891,7 @@ impl IDropTarget_Impl for Drop_Impl {
             // Plain files are moved and copied by us, so it can be undone. The rest (a picture out of
             // a browser, a mail attachment, a right-button drag) is left to the folder itself. So is what lies
             // in the temporary folder: an archive program removes it again as soon as the drop returns.
-            if !v.is_empty() && v.iter().all(|p| tide_core::dir::here(p)) && !v.iter().any(|p| p.starts_with(std::env::temp_dir())) && k.0 & 2 == 0 && !self.right.get() && matches!(what, DROPEFFECT_COPY | DROPEFFECT_MOVE) {
+            if !v.is_empty() && v.iter().all(|p| tide_core::dir::here(p)) && !v.iter().any(|p| shell::passing(p)) && k.0 & 2 == 0 && !self.right.get() && matches!(what, DROPEFFECT_COPY | DROPEFFECT_MOVE) {
                 unsafe { let _ = c.1.DragLeave(); *e = DROPEFFECT_NONE; }
                 with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Put(v, c.0, what == DROPEFFECT_MOVE))));
                 Ok(())

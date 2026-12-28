@@ -397,7 +397,7 @@ fn words_inside_files() {
     assert!(look(vec![d.0.clone(), d.0.join("nowhere"), PathBuf::new(), PathBuf::from(r"\\.\pipe\x"), PathBuf::from("a:b:c")], "needle").is_empty());
     // Links to another PC, for the file or a folder on the way. Making them needs a right not everybody has.
     use std::os::windows::fs::{symlink_dir, symlink_file};
-    if symlink_file(r"\\no-such-pc-here\x\y", d.0.join("far.txt")).is_ok() {
+    if symlink_file(r"\\no-such-pc-here\x\y", d.0.join("far.txt")).is_err() { eprintln!("SKIPPED: no links may be made on this account"); } else {
         symlink_dir(r"\\no-such-pc-here\x", d.0.join("far")).unwrap();
         let t = std::time::Instant::now();
         assert!(look(vec![d.0.join("far.txt"), d.0.join("far/a/b.txt"), d.0.join("far/c.txt")], "needle").is_empty());

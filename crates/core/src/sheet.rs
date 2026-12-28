@@ -29,9 +29,7 @@ pub struct Grid {
 type Res<T> = Result<T, String>;
 const BROKEN: &str = "The spreadsheet is damaged";
 
-/// The names of the sheets, without the hidden ones.
-pub fn sheets(p: &Path) -> Res<Vec<String>> { Ok(match open(p)? { Book::Xlsx(b) => b.sheets.into_iter().map(|s| s.0).collect(), Book::Ods(x) => ods(&x, usize::MAX).sheets }) }
-/// One sheet, counted from 0 in the order of `sheets`. Numbers come out as they are, dates as 2025-03-14, with the time after it where there is one.
+/// One sheet, counted from 0 in the order of `Grid::sheets`, which leaves out the hidden ones. Numbers come out as they are, dates as 2025-03-14, with the time after it where there is one.
 pub fn read(p: &Path, sheet: usize) -> Res<Grid> {
     let g = match open(p)? { Book::Xlsx(b) => xlsx(&b, sheet)?, Book::Ods(x) => ods(&x, sheet) };
     if sheet >= g.sheets.len() { return Err(if g.sheets.is_empty() { BROKEN } else { "There is no such sheet" }.into()); }
@@ -88,9 +86,14 @@ fn to(up: &str, target: &str) -> String {
     v.join("\\").to_lowercase()
 }
 fn part(p: &Pack, i: usize, most: usize) -> Res<String> {
-    let b = p.read(i, most)?;
-    let wide = |f: fn([u8; 2]) -> u16| String::from_utf16_lossy(&b[2..].chunks_exact(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>());
-    Ok(if b.starts_with(&[0xff, 0xfe]) { wide(u16::from_le_bytes) } else if b.starts_with(&[0xfe, 0xff]) { wide(u16::from_be_bytes) } else { String::from_utf8(b).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()) })
+    let mut b = p.read(i, most)?;
+    let wide = |f: fn([u8; 2]) -> u16| char::decode_utf16(b[2..].chunks_exact(2).map(|c| f([c[0], c[1]]))).map(|c| c.unwrap_or('?')).collect();
+    Ok(if b.starts_with(&[0xff, 0xfe]) { wide(u16::from_le_bytes) } else if b.starts_with(&[0xfe, 0xff]) { wide(u16::from_be_bytes) } else {
+        // Broken letters are mended where they stand: a copy of a large part would take several times its memory.
+        let mut at = 0;
+        while let Err(e) = std::str::from_utf8(&b[at..]) { let i = at + e.valid_up_to(); let n = e.error_len().unwrap_or(b.len() - i); b[i..i + n].fill(b'?'); at = i + n; }
+        String::from_utf8(b).map_err(|_| BROKEN)?
+    })
 }
 
 // ---- XML

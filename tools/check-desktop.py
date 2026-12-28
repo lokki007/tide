@@ -87,7 +87,7 @@ try:
     u.PostMessageW(w, 0x8002, 0, 0x205); m = until(lambda: shown("#32768"), 8); time.sleep(.4); shot("4-clock"); ok("its menu opens", bool(m)); key(0x1B); until(lambda: not shown("#32768"), 5)
     ok("it stops when asked", bool(stop()))
     # Standing in for Explorer.
-    subprocess.run([built, "--install"], env=env, timeout=30, check=True); ok("it starts by itself after it is switched on", bool(until(lambda: u.FindWindowW("TideWindow", None)))); time.sleep(3)
+    subprocess.run([built, "--install", "--folders"], env=env, timeout=30, check=True); ok("it starts by itself after it is switched on", bool(until(lambda: u.FindWindowW("TideWindow", None)))); time.sleep(3)
     subprocess.Popen(["explorer.exe", files]); got = until(lambda: [h for h in shown("TideFolder") if title(h) == "files"], 20); time.sleep(2); shot("5-folder")
     ok("a folder opened through Explorer comes up in Tide", bool(got)); ok("and no Explorer window stays", not shown("CabinetWClass")); close("TideFolder")
     key(0x5B, 0x45); got = until(lambda: shown("TideFolder"), 20); time.sleep(2); shot("6-win-e"); ok("Win+E opens Tide", bool(got)); ok("and no Explorer window stays", not shown("CabinetWClass")); close("TideFolder")

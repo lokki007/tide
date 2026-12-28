@@ -217,7 +217,7 @@ pub struct App {
     pub naming: Option<(String, Edit)>,
     pub batch: Option<Batch>,
     /// Whether every folder opens in Tide, and whether Tide starts with Windows.
-    pub win: (bool, bool),
+    pub win: (bool, bool, bool),
     pub widths: Widths,
     /// While a line is dragged: how wide it was, where the pointer took hold, and how one goes with the other.
     pull: (f32, f32, f32),
@@ -301,7 +301,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
+            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
             query: Edit::default(), field: false, rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: walk::drives(), open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -545,38 +545,57 @@ impl App {
         After::None
     }
     fn name_done(&mut self) { if let Some((id, e)) = self.naming.take() { let t = e.text().trim().to_string(); if let (false, Some(c)) = (t.is_empty(), self.prefs.colls.iter_mut().find(|c| c.id == id)) { c.name = t; self.prefs.save(); } } }
+    fn refused(&mut self, e: &str) { self.say(&format!("Windows did not allow that: {e}"), false) }
+    /// Folders open here, or in Explorer again. It is only said when it is so.
+    pub fn stand_in(&mut self, on: bool) {
+        use crate::takeover::{give_back, take};
+        let r = if on { crate::install::installed().and_then(|e| take(&e).map_err(|e| e.message())) } else { give_back().map_err(|e| e.message()) };
+        match r {
+            Ok(()) if on => { self.set("stay", "yes", true); self.say("Every folder opens in Tide now. The same switch gives them back", false) }
+            Ok(()) => self.say("Folders open in Windows Explorer again", false),
+            Err(e) => self.refused(&e),
+        }
+        self.win = (crate::takeover::on(), crate::takeover::starts(), crate::install::is_in());
+    }
+    /// Into its own folder, the Start menu and the list of installed apps. The Tide that lies there goes on from here.
+    pub fn settle_in(&mut self) {
+        match crate::install::installed() {
+            Ok(to) => if std::process::Command::new(to).arg("--after").current_dir(crate::tools::system()).spawn().is_ok() { crate::leave() } else { self.say("Tide is in the Start menu now", false) },
+            Err(e) => self.refused(&e),
+        }
+    }
     fn do_it(&mut self, what: &str) {
         use crate::{takeover, tools};
         match what {
             "reset-look" => self.reset(&["look", "accent", "glass", "round", "gap", "feel"]),
             "reset-sizes" => self.reset(&["zoom", "rows", "thumb", "print"]),
             "widths" => { self.reset(&["side", "prev", "col", "split", "wsize", "wdate", "wkind"]); self.say("Everything has its usual width again", false) }
-            "take" => match takeover::installed().map_err(|e| shell::words(&e)).and_then(|e| takeover::take(&e).map_err(|e| e.message())) {
-                Ok(()) => { self.set("stay", "yes", true); self.say("Every folder opens in Tide now. The same switch gives them back", false) }
-                Err(e) => self.say(&format!("Windows did not allow that: {e}"), false),
-            },
-            "give" => { takeover::give_back(); self.say("Folders open in Windows Explorer again", false) }
-            "start-on" => if let Ok(e) = takeover::installed() { takeover::start_with(&e); self.set("stay", "yes", true) },
+            "take" => self.stand_in(true),
+            "give" => self.stand_in(false),
+            "start-on" => match crate::install::installed().and_then(|e| takeover::start_with(&e).map_err(|e| e.message())) { Ok(()) => self.set("stay", "yes", true), Err(e) => self.refused(&e) },
             "start-off" => takeover::forget_start(),
+            "everything" => { takeover::forget_start(); self.set("stay", "no", false); self.set("hotkey", "off", true); match takeover::give_back() { Ok(()) => self.say("Windows is as it was before Tide", false), Err(e) => self.refused(&e.message()) } }
+            "install" => self.settle_in(),
+            // Windows' own list of installed apps does the same. It asks first, and stops this Tide by itself.
+            "remove" => if std::process::Command::new(crate::install::place()).arg("--uninstall").current_dir(tools::system()).spawn().is_err() { self.say("The program itself could not be removed. It can be deleted by hand", false) },
             "forget-words" => { self.set("words", "no", true); self.say("Everything that was read is forgotten, and reading is off", false) }
             "forget-recent" => { self.prefs.recent.clear(); self.prefs.asked.clear(); self.prefs.shown.clear(); self.prefs.second = None; self.prefs.kept.clear(); self.prefs.save(); self.say("Forgotten", false) }
             "this-coll" => if let Place::Coll(id) = self.place.clone() { self.setting = None; self.setup(Some(Sec::Colls)); self.opened = Some(id) },
             "data" => self.go(Place::Dir(crate::work::store()), None),
-            "everything" => { takeover::give_back(); takeover::forget_start(); self.set("stay", "no", false); self.set("hotkey", "off", true); self.say("Windows is as it was before Tide", false) }
             "hit-order" => { let from = Some((self.mouse.0 - 120.0, self.mouse.1 + 16.0)); self.list("hit-order", "In which order", "", from, |a, _| [(None, "What fits best"), (Some(Sort::Newest), "Newest first"), (Some(Sort::Largest), "Largest first"), (Some(Sort::Name), "By name")].into_iter().map(|(s, t)| { let mut l = panel::Line::new("", t, move |a| { a.hit_order = s; a.asks(); After::None }); l.on = Some(a.hit_order == s); l }).collect()) }
             "reset-keys" => { self.prefs.binds.clear(); self.prefs.save(); self.say("Every key is as it came", false) }
             "reset-blocks" => self.reset(&["blocks", "parts", "folded"]),
             "tour" => self.tour(),
             w => tools::page(w),
         }
-        self.win = (takeover::on(), takeover::starts());
+        self.win = (takeover::on(), takeover::starts(), crate::install::is_in());
     }
     pub fn setup(&mut self, s: Option<Sec>) {
         self.name_done();
         self.setting = if s.is_some() && self.setting != s { s } else { None };
         self.pane = Spring::default();
         self.picking = false;
-        if self.setting.is_some() { self.big = false; self.win = (crate::takeover::on(), crate::takeover::starts()); }
+        if self.setting.is_some() { self.big = false; self.win = (crate::takeover::on(), crate::takeover::starts(), crate::install::is_in()); }
     }
     /// Takes hold of a line between two pieces.
     fn grab(&mut self, g: Grip, x: f32) {

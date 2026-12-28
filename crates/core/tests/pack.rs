@@ -366,7 +366,6 @@ fn stopping_leaves_nothing() {
         assert_eq!(unpack(&r.at(n), &o, None, &|a, _| if a > 0 { stop.store(true, Relaxed) }, &stop).unwrap_err(), STOPPED, "{n}");
         assert_eq!(std::fs::read_dir(&o).unwrap().count(), 0, "{n}");
     }
-    assert_eq!(Pack::open_until(&r.at("t.txz"), &stop).err().unwrap(), STOPPED);
 }
 #[test]
 fn where_it_came_from_goes_along() {
@@ -514,10 +513,50 @@ fn what_was_made_to_fill_a_drive() {
 #[test]
 fn names_that_are_free() {
     let r = Room::new("free");
-    assert_eq!(free_name(&r.0, "a.txt"), r.at("a.txt"));
-    for (n, m) in [("a.txt", "a (2).txt"), ("a (2).txt", "a (2) (2).txt"), ("x.tar.gz", "x (2).tar.gz"), (".env", ".env (2)"), ("none", "none (2)")] { r.put(n, ""); assert_eq!(free_name(&r.0, n), r.at(m)); }
-    assert_eq!(free_name(&r.0, "a.txt"), r.at("a (3).txt"));
+    // The number stands before the whole ending, and two archives in one folder never write into each other.
+    for (n, m) in [("a.txt", "a (2).txt"), ("a (2).txt", "a (2) (2).txt"), ("x.tar.gz", "x (2).tar.gz"), (".env", ".env (2)"), ("none", "none (2)")] {
+        let v = made(&[f(n, b"1"), f(n, b"2")]);
+        assert_eq!(Pack::open(&r.put("z.zip", v)).unwrap().entries()[1].name, m);
+    }
     assert!(opens("A.ZIP") && opens("a.tar.gz") && !opens("a.docx") && !opens("zip"));
+}
+#[test]
+fn nothing_is_left_out_of_a_zip() {
+    let r = Room::new("alike");
+    use std::os::windows::ffi::OsStringExt;
+    let half = |n: u16| std::ffi::OsString::from_wide(&[n, 122]);
+    for n in ["k.txt", "\u{212a}.txt", "å.txt", "\u{212b}.txt"] { r.put(&format!("in/{n}"), n); }
+    for n in [0xd800, 0xd801] { std::fs::write(r.at("in").join(half(n)), "half").unwrap(); }
+    // The folder and one that lies in it were both chosen: that one goes in once.
+    zip(&[r.at("in"), r.at("in\\k.txt")], &r.at("z.zip")).unwrap();
+    let p = Pack::open(&r.at("z.zip")).unwrap();
+    assert_eq!(p.entries().iter().filter(|e| !e.dir).count(), 6);
+    let o = r.dir("o");
+    un(&r.at("z.zip"), &o).unwrap();
+    assert_eq!(below(&o).iter().filter(|n| n.contains('\\') || n.contains('.')).count(), 6, "{:?}", below(&o));
+}
+#[test]
+fn small_files_that_cost_nothing_much() {
+    let r = Room::new("cheap");
+    // Thousands of second names, each of which asks for the sum of a long first one.
+    let mut e = f(&"n".repeat(60_000), b"x");
+    for _ in 0..6000 { e.extra.extend([0x75, 0x70, 6, 0, 1, 1, 2, 3, 4, 65]); }
+    let mut many = vec![];
+    for i in 0..32 { let mut e = e.clone(); e.name[0] = 65 + i; many.push(e); }
+    let p = r.put("names.zip", made(&many));
+    let t = std::time::Instant::now();
+    let _ = Pack::open(&p);
+    assert!(t.elapsed().as_millis() < 900, "{:?}", t.elapsed());
+    // Two long names that are the same but for capitals.
+    let (a, b) = (format!("{}.txt", "a".repeat(235)), format!("{}.txt", "A".repeat(235)));
+    let o = r.dir("long");
+    un(&r.put("long.zip", made(&[f(&a, b"1"), f(&b, b"2")])), &o).unwrap();
+    assert_eq!(below(&o).iter().filter(|n| n.ends_with(".txt")).count(), 2);
+    // Letters that are none, in a table: they don't grow.
+    let mut s = xlsx("<c t=\"s\"><v>0</v></c>", &[]);
+    assert!(sheet::read(&r.put("s.xlsx", &s), 0).is_ok());
+    s.truncate(s.len() / 2);
+    assert!(sheet::read(&r.put("s.xlsx", &s), 0).is_err());
 }
 
 // ---- Spreadsheets
@@ -543,7 +582,7 @@ fn spreadsheets() {
 <row r="3"><c r="A3"><v>0.30000000000000004</v></c><c r="B3" s="1"><v>45730</v></c><c r="C3" s="2"><v>45730.396</v></c><c r="D3" s="3"><v>2.5</v></c><c r="E3" s="4"><v>0.155</v></c><c r="F3" s="5"><v>1.5</v></c><c r="G3" s="6"><v>0.25</v></c><c r="H3" s="1"><v>59</v></c></row>
 <row><c t="b"><v>1</v></c><c t="inlineStr"><is><t>in &lt;line&gt;</t></is></c><c t="str"><f>A1&amp;B1</f><v>made</v></c><c t="e"><v>#DIV/0!</v></c><c/><c t="s"><v>99</v></c><c><v>1E+25</v></c></row></sheetData></worksheet>"#;
     let p = r.put("a.xlsx", xlsx(s, &[]));
-    assert_eq!(sheet::sheets(&p).unwrap(), ["A & B", "Two"], "neither the hidden one nor the one that lies elsewhere");
+    assert_eq!(sheet::read(&p, 0).unwrap().sheets, ["A & B", "Two"], "neither the hidden one nor the one that lies elsewhere");
     let g = sheet::read(&p, 0).unwrap();
     assert_eq!(g.rows, [vec!["one", "", "two parts A", "<raw> &amp;"], vec![], vec!["0.3", "2025-03-14", "2025-03-14 09:30:14", "2.5", "15.50%", "36:00", "06:00", "1900-02-28"], vec!["TRUE", "in <line>", "made", "#DIV/0!", "", "", "1e25"]]);
     assert_eq!((g.sheet.as_str(), g.sheets.len()), ("A & B", 2));
@@ -565,7 +604,7 @@ fn spreadsheets() {
     let bomb = r#"<!DOCTYPE x [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;>"><!ENTITY c SYSTEM "file:///c:/x">]><worksheet><sheetData><row><c t="str"><v>&b;&c;&#0;&#x110000;&amp</v></c></row></sheetData></worksheet>"#;
     assert_eq!(sheet::read(&r.put("e.xlsx", xlsx(bomb, &[])), 0).unwrap().rows, [["&b;&c;&#x110000;&amp"]]);
     for (n, b) in [("f.xlsx", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1rest".to_vec()), ("g.xlsx", made(&[f("a.txt", b"x")])), ("h.xlsx", vec![])] { assert!(sheet::read(&r.put(n, b), 0).is_err()); }
-    assert!(sheet::sheets(&r.at("f.xlsx")).unwrap_err().contains("password"));
+    assert!(sheet::read(&r.at("f.xlsx"), 0).unwrap_err().contains("password"));
 }
 #[test]
 fn open_document_sheets() {
@@ -575,7 +614,7 @@ fn open_document_sheets() {
 <table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row><table:table-row table:number-rows-repeated="1048000"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table>
 <table:table table:name="Gone" table:style-name="h"><table:table-row><table:table-cell><text:p>no</text:p></table:table-cell></table:table-row></table:table><table:table table:name="Two"><table:table-row table:number-rows-repeated="18446744073709551615"><table:table-cell table:number-columns-repeated="18446744073709551615"><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#;
     let p = r.put("a.ods", made(&[f("mimetype", b"application/vnd.oasis.opendocument.spreadsheet"), squeezed("content.xml", x.as_bytes())]));
-    assert_eq!(sheet::sheets(&p).unwrap(), ["One", "Two"]);
+    assert_eq!(sheet::read(&p, 0).unwrap().sheets, ["One", "Two"]);
     let g = sheet::read(&p, 0).unwrap();
     assert_eq!(g.rows, [vec!["a  b\nc", "", "", "1,50", "1,50", "2025-03-14 09:30:00"], vec![], vec![], vec!["x"], vec!["x"]]);
     assert!(!g.cut && g.sheet == "One");

@@ -262,7 +262,9 @@ impl Work {
         unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
         loop {
             let (id, j) = { let mut q = self.jobs[lane].lock().unwrap(); loop { if let Some(j) = q.pop_front() { break j; } q = self.bell[lane].wait(q).unwrap(); } };
-            self.clone().doing(id, j);
+            // A file nobody foresaw must not take the worker with it: four of them, and there would be no pictures until a restart.
+            let me = self.clone();
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| me.doing(id, j)));
         }
     }
     fn doing(self: Arc<Self>, id: isize, j: Job) {

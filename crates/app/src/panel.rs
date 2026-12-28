@@ -108,7 +108,13 @@ impl App {
     }
     pub fn plan(&mut self, title: &str, help: &str, rows: Vec<(String, String)>, go: &str, done: impl Fn(&mut App) -> After + 'static) { self.panel = Some(Panel::Sheet(Sheet::Plan { title: title.into(), help: help.into(), rows, go: go.into(), done: Rc::new(done), top: 0 })); }
     pub fn shut(&mut self) -> After {
-        if matches!(self.panel, Some(Panel::Sheet(Sheet::Tour(_)))) && !self.prefs.toured { self.set("toured", "yes", true) }
+        if matches!(self.panel, Some(Panel::Sheet(Sheet::Tour(_)))) && !self.prefs.toured {
+            self.set("toured", "yes", true);
+            if crate::install::passing_by() {
+                self.ask("Keep Tide on this PC?", "It goes into the Start menu and the list of installed apps, where it can be removed again. No administrator is needed, and folders stay with Windows Explorer until you say so.", None, "Install", |a, _| { a.settle_in(); After::None });
+                return After::None;
+            }
+        }
         self.panel = None;
         After::None
     }

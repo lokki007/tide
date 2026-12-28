@@ -93,12 +93,10 @@ pub fn opens(name: &str) -> bool {
 impl Pack {
     /// Looks inside. A zip takes a few ms, one with 200 000 names about a second; what has to be read from the front may take up to 20 s and then gives up.
     pub fn open(p: &Path) -> Res<Pack> { Pack::look(p, &Halt { stop: &NEVER, by: Some(Instant::now() + LOOK) }) }
-    /// The same without a clock, until `stop`.
-    pub fn open_until(p: &Path, stop: &AtomicBool) -> Res<Pack> { Pack::look(p, &Halt { stop, by: None }) }
     fn look(p: &Path, halt: &Halt) -> Res<Pack> {
         let (file, way) = begin(p)?;
         let mut names = Names::default();
-        let inner = if let Way::Zip = way { let (list, recs) = zip_list(&file, &mut names)?; Inner::Zip(list, recs) } else {
+        let inner = if let Way::Zip = way { let (list, recs) = zip_list(&file, &mut names, halt)?; Inner::Zip(list, recs) } else {
             let mut twins = vec![];
             let mut firsts: HashMap<String, usize> = HashMap::new();
             stream(p, &file, way, halt, &AtomicU64::new(0), &mut |h, body| {
@@ -122,7 +120,6 @@ impl Pack {
     pub fn entries(&self) -> &[Entry] { &self.entries }
     /// What is in one file, at most the first `most` bytes. Only a file read to its end can be checked for damage.
     pub fn read(&self, i: usize, most: usize) -> Res<Vec<u8>> { self.take(i, most, &Halt { stop: &NEVER, by: Some(Instant::now() + LOOK) }) }
-    pub fn read_until(&self, i: usize, most: usize, stop: &AtomicBool) -> Res<Vec<u8>> { self.take(i, most, &Halt { stop, by: None }) }
     fn take(&self, i: usize, most: usize, halt: &Halt) -> Res<Vec<u8>> {
         let e = self.entries.get(i).ok_or("That is not in the archive")?;
         if e.dir { return Err("That is a folder".into()); }
@@ -172,7 +169,7 @@ fn said(e: io::Error) -> String {
 /// One part of a path as Windows can keep it, whatever somebody wrote into an archive. Doing it twice changes nothing. Fast.
 pub fn safe(part: &str) -> String {
     // Signs that turn the reading direction round are left out as well: they make `exe.gpj` out of `jpg.exe`.
-    let mut s: String = part.chars().map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { '_' } else { c }).collect();
+    let mut s: String = part.chars().map(|c| if c.is_control() || crate::kind::turns(c) || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c }).collect();
     if s.encode_utf16().count() > 240 {
         let x = crate::kind::ext(&s).to_string();
         let x = if x.is_empty() || x.chars().count() > 20 { String::new() } else { format!(".{x}") };
@@ -192,16 +189,16 @@ fn numbered(name: &str, n: usize, folder: bool) -> String {
     let low = name.to_lowercase();
     let x = if folder { 0 } else if [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"].iter().any(|t| low.ends_with(t) && low.len() == name.len()) { crate::kind::ext(name).len() + 5 } else { match crate::kind::ext(name).len() { 0 => 0, n => n + 1 } };
     let (stem, end) = name.split_at(name.len() - x.min(name.len()));
-    format!("{stem} ({n}){end}")
+    let end = format!(" ({n}){end}");
+    // A long one gives up some of its own letters, or it would be too long for Windows with the number.
+    let mut room = 240usize.saturating_sub(end.encode_utf16().count());
+    stem.chars().take_while(|c| { let k = c.len_utf16(); let ok = k <= room; room = room.saturating_sub(k); ok }).collect::<String>() + &end
 }
 fn free(d: &Path, name: &str, folder: bool) -> PathBuf {
     let p = d.join(name);
     if !dir::here(&p) { return p; }
     (2..100_000).map(|n| d.join(numbered(name, n, folder))).find(|p| !dir::here(p)).unwrap_or(p)
 }
-/// Where a new file called `name` can go in `d`: that name, or "name (2).ext". It asks the disk, and whoever makes the
-/// file still has to refuse to write over one.
-pub fn free_name(d: &Path, name: &str) -> PathBuf { free(d, name, false) }
 /// What the folder is called that an archive is unpacked into.
 fn stem(p: &Path) -> String {
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -314,7 +311,7 @@ fn le(b: &[u8], at: usize, n: usize) -> Res<u64> {
     Ok(v.iter().rev().fold(0, |a, &x| a << 8 | x as u64))
 }
 /// Checks a part of a file as zips do it.
-fn crc(c: u32, b: &[u8]) -> u32 {
+pub(crate) fn crc(c: u32, b: &[u8]) -> u32 {
     const T: [[u32; 256]; 8] = {
         let mut t = [[0u32; 256]; 8];
         let mut i = 0;
@@ -353,7 +350,7 @@ fn ends(f: &File) -> Res<Option<(u64, [u8; 22])>> {
     }
     Ok(loose)
 }
-fn zip_list(f: &File, names: &mut Names) -> Res<(Vec<u8>, Vec<Rec>)> {
+fn zip_list(f: &File, names: &mut Names, halt: &Halt) -> Res<(Vec<u8>, Vec<Rec>)> {
     const CUT: &str = "The zip is damaged or was not saved to its end";
     let (end, e) = ends(f)?.ok_or(CUT)?;
     let (mut count, mut size, mut off, mut stop) = (le(&e, 10, 2)?, le(&e, 12, 4)?, le(&e, 16, 4)?, end);
@@ -391,7 +388,8 @@ fn zip_list(f: &File, names: &mut Names) -> Res<(Vec<u8>, Vec<Rec>)> {
         let (on, clock) = (le(&d, p + 14, 2)? as u32, le(&d, p + 12, 2)? as u32);
         let hour = *hours.entry((on, clock >> 11)).or_insert_with(|| dos(on, clock & !0x7ff));
         let mut time = if hour == 0 { 0 } else { hour.saturating_add((clock >> 5 & 63) * 60 + (clock & 31) * 2) };
-        let mut own = None;
+        // The sum of the name is made once, however many second names there are.
+        let (mut own, mut mine) = (None, None);
         let mut x = extra;
         while x.len() >= 4 {
             let (id, n) = (le(x, 0, 2)?, le(x, 2, 2)? as usize);
@@ -401,7 +399,7 @@ fn zip_list(f: &File, names: &mut Names) -> Res<(Vec<u8>, Vec<Rec>)> {
                 // Exact and in no particular time zone, up to 2038.
                 0x5455 if n >= 5 && v[0] & 1 != 0 && v[4] < 128 => time = le(v, 1, 4)? as u32,
                 // A second name in UTF-8, valid as long as the first one has not been changed since.
-                0x7075 if n > 5 && v[0] == 1 && le(v, 1, 4)? as u32 == crc(0, raw) => own = std::str::from_utf8(&v[5..]).ok(),
+                0x7075 if n > 5 && v[0] == 1 && le(v, 1, 4)? as u32 == *mine.get_or_insert_with(|| crc(0, raw)) => own = std::str::from_utf8(&v[5..]).ok(),
                 _ => {}
             }
             x = &x[4 + n..];
@@ -421,6 +419,7 @@ fn zip_list(f: &File, names: &mut Names) -> Res<(Vec<u8>, Vec<Rec>)> {
         }
         n += 1;
         if n > ENTRIES as u64 { return Err(CUT.into()); }
+        if n % 256 == 0 { halt.ok()?; }
         p += 46 + nl + xl + cl;
         if p > d.len() { return Err(CUT.into()); }
     }
@@ -1075,13 +1074,13 @@ fn unroll(archive: &Path, file: &File, way: Way, into: &Path, pick: &Pick, tell:
     };
     stream(archive, file, way, halt, &seen, &mut |h, body| {
         let dir = matches!(h.what, What::Dir);
-        let (name, _) = names.add(&h.name, Entry { name: String::new(), dir, size: 0, packed: 0, time: h.time, locked: false, link: false })?;
+        let (name, new) = names.add(&h.name, Entry { name: String::new(), dir, size: 0, packed: 0, time: h.time, locked: false, link: false })?;
         // It has its place in the count of names, as when the archive was listed.
         if let What::Other = h.what { return Ok(true); }
         let Some(rel) = pick.place(&name).filter(|r| !r.is_empty()) else { return Ok(true) };
         more(0)?;
         match h.what {
-            What::Dir => { nest.folder(&rel)?; if h.time > 0 { times.push((rel, h.time)); } }
+            What::Dir => if new.is_some() { nest.folder(&rel)?; if h.time > 0 { times.push((rel, h.time)); } }
             What::File => {
                 nest.file(&rel, h.time, &mut |f| loop {
                     let n = body.read(&mut buf).map_err(said)?;
@@ -1142,7 +1141,7 @@ fn common(files: &[PathBuf]) -> Option<usize> {
 }
 fn gather(files: &[PathBuf], halt: &Halt) -> Res<Vec<One>> {
     let base = common(files);
-    let (mut out, mut used, mut tops): (Vec<One>, HashSet<String>, Names) = (vec![], HashSet::new(), Names::default());
+    let (mut out, mut tops): (Vec<One>, Names) = (vec![], Names::default());
     let mut todo: Vec<(PathBuf, String)> = vec![];
     const ONLINE: &str = "is only kept online. Open it once, so that it is on this PC, and try again";
     for f in files {
@@ -1174,7 +1173,16 @@ fn gather(files: &[PathBuf], halt: &Halt) -> Res<Vec<One>> {
         out.push(One { path: p, name: name + "/", dir: true, size: 0, time });
     }
     // A folder and something in it may both have been chosen.
-    out.retain(|o| used.insert(o.name.to_lowercase()));
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    out.retain(|o| seen.insert(o.path.clone()));
+    // Two files whose names only differ in a sign that can't be written both go in, the second with a number.
+    let mut used: HashSet<String> = HashSet::new();
+    for o in &mut out {
+        let (up, last) = o.name.rsplit_once('/').filter(|_| !o.dir).map_or((String::new(), o.name.clone()), |(a, b)| (format!("{a}/"), b.to_string()));
+        let mut n = 2;
+        while !o.dir && used.contains(&o.name) { o.name = up.clone() + &numbered(&last, n, false); n += 1; }
+        used.insert(o.name.clone());
+    }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }

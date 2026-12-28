@@ -613,7 +613,7 @@ fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: O
         v.g.text(&it.note, Font::Small, b, Side::Right, v.d.a(0.85));
         if want > note + 1.0 { v.tips.push((b, it.note.clone(), String::new())); }
     }
-    v.g.text(&it.name, Font::Text, rect(x, r.y, name, r.h), Side::Left, v.t.a(faint));
+    v.g.name(&it.name, Font::Text, rect(x, r.y, name, r.h), Side::Left, v.t.a(faint));
     // A name that had to be cut is there in full when the pointer rests on it.
     if nw > name + 1.0 { v.tips.push((rect(x, r.y, name, r.h), it.name.clone(), String::new())); }
     v.role(r, Act::Item(i), &it.name, Role::Row);
@@ -654,7 +654,7 @@ fn column(a: &mut App, v: &mut V, r: Rect, dir: &PathBuf, on: &PathBuf) {
         let here = &i.path == on;
         if here || v.over(b) { v.g.fill(b, 10.0, v.s.a(if here { 1.25 } else { 0.55 })); }
         if let Some(p) = a.icon(i, 48, false) { v.g.picture(&p, rect(b.x + 8.0, b.y + 6.0, 20.0, 20.0), 0.0, true, false, 1.0); }
-        v.g.text(&i.name, Font::Text, rect(b.x + 36.0, b.y, b.w - 42.0, b.h), Side::Left, if here { v.t } else { v.d });
+        v.g.name(&i.name, Font::Text, rect(b.x + 36.0, b.y, b.w - 42.0, b.h), Side::Left, if here { v.t } else { v.d });
         if v.over(b) && v.g.width(&i.name, Font::Text) > b.w - 41.0 { v.tips.push((b, i.name.clone(), String::new())); }
         v.named(b, Act::Go(Place::Dir(i.path.clone())), &i.name);
     }
@@ -895,7 +895,7 @@ fn picture(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect) {
     if sel || naming || v.over(r) {
         let b = rect(r.x + 8.0, r.bottom() - 36.0, (v.g.width(&it.name, Font::Small) + 20.0).min(r.w - 16.0).max(if naming { r.w - 16.0 } else { 0.0 }), 28.0);
         v.g.fill(b, 9.0, Col(0x0a0c0d, 0.78));
-        if let (true, Some((_, e))) = (naming, &a.rename) { v.edit(e, b.pad(8.0, 0.0), Font::Small); } else { v.g.text(&it.name, Font::Small, b.pad(10.0, 0.0), Side::Left, Col(0xf0eee8, 1.0)); }
+        if let (true, Some((_, e))) = (naming, &a.rename) { v.edit(e, b.pad(8.0, 0.0), Font::Small); } else { v.g.name(&it.name, Font::Small, b.pad(10.0, 0.0), Side::Left, Col(0xf0eee8, 1.0)); }
     }
     if let Some(c) = a.tint(i, it) { spot(v, r.right() - 18.0, r.y + 8.0, c); }
     corner(a, v, it, r);

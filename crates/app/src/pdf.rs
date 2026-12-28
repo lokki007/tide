@@ -97,8 +97,11 @@ fn fit((w, h): (f32, f32), wide: u32) -> (u32, u32) {
 fn shot(page: &PdfPage, w: u32, h: u32) -> std::result::Result<Pixels, Option<Error>> {
     let (s, o) = (InMemoryRandomAccessStream::new().map_err(Some)?, PdfPageRenderOptions::new().map_err(Some)?);
     let set = || -> Result<()> {
-        o.SetDestinationWidth(w)?;
-        o.SetDestinationHeight(h)?;
+        // Windows takes these for dots of a screen of old, and makes them larger where everything is shown larger.
+        let k = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96) as f32 / 96.0;
+        let to = |n: u32| ((n as f32 / k).round() as u32).max(1);
+        o.SetDestinationWidth(to(w))?;
+        o.SetDestinationHeight(to(h))?;
         o.SetBackgroundColor(Color { A: 255, R: 255, G: 255, B: 255 })?;
         // The page as it is, also where Windows is set to white on black.
         o.SetIsIgnoringHighContrast(true)?;

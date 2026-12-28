@@ -212,14 +212,14 @@ impl<'a> Walk<'a> {
         let _ = dir::each(&p, |r| {
             // Git may read any file to compare it, and that would fetch this one.
             bad |= r.attrs & AWAY != 0;
-            let git = r.name.first() == Some(&46) && r.name.len() < 16 && r.name.get(1).is_some_and(|c| matches!(c, 71 | 103));
-            // Git reads through a link to a file, wherever that leads.
-            if !r.is_dir() && !git { if r.is_link() { let full = p.join(<OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name)); bad |= dir::is_link(&full) && !stays(&full); } return; }
+            // Only links, folders and `.git` itself, which may be a file, say where else git will look.
+            if !r.is_dir() && !r.is_link() && r.name.first() != Some(&46) { return; }
             let name = String::from_utf16_lossy(r.name).to_lowercase();
             let full = p.join(<OsString as std::os::windows::ffi::OsStringExt>::from_wide(r.name));
             if name == ".git" { if p != self.run.top { bad |= sound(&full).is_err(); } return; }
             let link = r.is_link() && dir::is_link(&full);
-            if link && (r.is_dir() || matches!(name.as_str(), ".gitignore" | ".gitattributes")) && dir::leads_out(&full) { bad |= !stays(&full); return; }
+            // Git reads through a link to a file, whatever it is called and wherever it leads.
+            if link && dir::leads_out(&full) { bad |= !stays(&full); return; }
             // Git goes through the older kind of link and not through the newer one.
             if r.is_dir() && !(link && !junction(&full)) { dirs.push((full, crate::kind::pruned(&name) || matches!(name.as_str(), "target" | "dist" | "build" | "out" | "vendor" | "bin" | "obj"))); }
         });

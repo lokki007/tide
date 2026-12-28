@@ -822,13 +822,11 @@ pub fn with_notes(mut b: Vec<u8>, notes: &[u8]) -> Vec<u8> {
     b
 }
 fn chunk(out: &mut Vec<u8>, name: &[u8; 4], parts: &[&[u8]]) {
-    static T: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
-    let t = T.get_or_init(|| std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 == 1 { 0xedb8_8320 ^ c >> 1 } else { c >> 1 })));
     out.extend((parts.iter().map(|p| p.len()).sum::<usize>() as u32).to_be_bytes());
     let a = out.len();
     out.extend(name);
     for p in parts { out.extend_from_slice(p); }
-    let c = !out[a..].iter().fold(!0u32, |c, b| t[(c as u8 ^ b) as usize] ^ c >> 8);
+    let c = crate::pack::crc(0, &out[a..]);
     out.extend(c.to_be_bytes());
 }
 

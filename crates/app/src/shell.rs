@@ -18,10 +18,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use tide_core::{rename::settled, seal::{laden, sweep, Seal}};
 
 pub fn wide(p: &Path) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() }
-/// Windows drops a dot or a space at the end of a name before it looks, and would then act on the neighbour
-/// that is really called that.
-/// The same for a name with half a sign in it, which its shell can't be told at all.
-pub fn slips(p: &Path) -> bool { p.to_str().is_none() || p.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().ends_with(['.', ' ']))) }
+/// Windows' shell can't be told this name: it drops a dot or a space at the end and would act on the neighbour that is
+/// really called that, and half a sign it can't take at all.
+pub fn slips(p: &Path) -> bool { p.to_str().is_none() || tide_core::dir::slippery(p) }
 fn plain_names<'a>(v: impl IntoIterator<Item = &'a PathBuf>) -> std::result::Result<(), String> {
     match v.into_iter().find(|p| slips(p)) {
         None => Ok(()),
@@ -74,11 +73,13 @@ fn pixels(hb: HBITMAP) -> Option<Pixels> {
 fn calls_out(p: &Path) -> bool {
     use tide_core::dir;
     if dir::leads_out(p) { return true; }
+    // A stick says in a file of its own what its picture is, and that may be anywhere.
+    if p.parent().is_none() { return dir::here(&p.join("autorun.inf")); }
     let read = || { use std::io::Read; let mut b = vec![]; std::fs::File::open(p).ok()?.take(1 << 20).read_to_end(&mut b).ok()?; (b.len() < 1 << 20).then_some(b) };
     match tide_core::kind::ext(&p.to_string_lossy()).to_lowercase().as_str() {
         "lnk" => read().is_none_or(|b| names_a_server(&b) || leads_on(&b)),
         "url" | "website" => read().is_none_or(|b| !plain_link(&b)),
-        "library-ms" | "searchconnector-ms" | "search-ms" | "scf" | "appref-ms" | "theme" | "themepack" | "deskthemepack" => true,
+        "library-ms" | "searchconnector-ms" | "search-ms" | "scf" | "appref-ms" | "theme" | "themepack" | "deskthemepack" | "pif" | "settingcontent-ms" | "diagcab" | "contact" | "group" => true,
         _ => false,
     }
 }
@@ -99,7 +100,7 @@ fn leads_on(b: &[u8]) -> bool {
 fn plain_link(b: &[u8]) -> bool {
     let Ok(t) = std::str::from_utf8(b) else { return false };
     !t.contains('\0') && t.split(['\r', '\n']).filter_map(|l| l.split_once('=')).all(|(k, v)| match k.trim().to_ascii_lowercase().as_str() {
-        "iconfile" => { let v = v.trim().as_bytes(); v.is_empty() || v.len() > 3 && v[0].is_ascii_alphabetic() && v[1] == b':' && (v[2] == b'\\' || v[2] == b'/') && !v.contains(&b'%') && !names_a_server(v) && !leads_on(v) && [&b".ico"[..], b".exe", b".dll", b".icl"].iter().any(|e| v.to_ascii_lowercase().ends_with(e)) }
+        "iconfile" => { let v = v.trim().as_bytes(); v.is_empty() || v.len() > 3 && v[0].is_ascii_alphabetic() && v[1] == b':' && (v[2] == b'\\' || v[2] == b'/') && !v.contains(&b'%') && !names_a_server(v) && !leads_on(v) && [&b".ico"[..], b".exe", b".dll", b".icl"].iter().any(|e| v.to_ascii_lowercase().ends_with(e)) && std::str::from_utf8(v).is_ok_and(|v| tide_core::dir::on_this_pc(Path::new(v))) }
         "url" | "baseurl" | "workingdirectory" => { let v = v.trim().to_ascii_lowercase(); v.starts_with("http://") || v.starts_with("https://") || k.trim().eq_ignore_ascii_case("workingdirectory") && !names_a_server(v.as_bytes()) && !v.contains('%') }
         _ => true,
     })
@@ -611,6 +612,7 @@ pub mod tests {
 pub fn picture(p: &Path, px: i32, thumb: bool) -> Option<Pixels> {
     if calls_out(p) {
         if thumb { return None; }
+        if p.parent().is_none() { return whole(&PathBuf::from(std::env::var_os("SystemRoot")?).ancestors().last().filter(|d| *d != p)?.to_path_buf(), px, false); }
         // The plain picture for its kind, taken from an empty file of our own.
         let own = blank(&tide_core::kind::ext(&p.to_string_lossy()).to_lowercase())?;
         return whole(&own, px, false);
@@ -649,21 +651,16 @@ fn drawn_from(p: &Path) -> Drawn {
     };
     // Where it leads has to be here as well, whatever its picture is.
     if !to.is_empty() && (names_a_server(to.as_bytes()) || !on_this_pc(Path::new(&to))) { return plain(); }
+    if to.is_empty() { return plain(); }
     if !icon.is_empty() { return if held(&icon) { Drawn::Itself } else { plain() } }
     if held(&to) { return Drawn::Itself; }
-    if to.is_empty() { return plain(); }
-    let e = tide_core::kind::ext(&to).to_ascii_lowercase();
+    let e = tide_core::kind::ext(&file_name(Path::new(&to))).to_ascii_lowercase();
     if Path::new(&to).is_dir() { Drawn::Folder } else if e == "lnk" || e == "url" { plain() } else { Drawn::Kind(e) }
 }
 /// Whether something is there and no part of the way to it, drive included, leads to another computer.
-fn on_this_pc(p: &Path) -> bool {
-    let Some(root) = p.ancestors().last() else { return false };
-    // 4 is a network drive that got a letter.
-    if root.as_os_str().is_empty() || unsafe { windows::Win32::Storage::FileSystem::GetDriveTypeW(&HSTRING::from(root.as_os_str())) } == 4 { return false; }
-    p.strip_prefix(root).is_ok_and(|rest| tide_core::dir::within(root, rest).is_some())
-}
+fn on_this_pc(p: &Path) -> bool { tide_core::dir::on_this_pc(p) && tide_core::dir::here(p) }
 /// What a shortcut points at and where its picture is, as written in it.
-fn shortcut(p: &Path) -> Option<(String, String)> {
+pub fn shortcut(p: &Path) -> Option<(String, String)> {
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
     let full = |b: &[u16]| {
         let n = b.iter().position(|c| *c == 0).unwrap_or(b.len());
@@ -941,7 +938,8 @@ fn engine(owner: isize, live: &Arc<Live>, flags: FILEOPERATION_FLAGS, into: Opti
         let f: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         if owner != 0 { let _ = f.SetOwnerWindow(HWND(owner as _)); }
         // Windows' own window stays away because there is another one that it reports to. Its questions still come.
-        f.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | flags)?;
+        // Exactly what was named: Windows would take the folder of a saved web page along, and undo would know nothing of it.
+        f.SetOperationFlags(FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOF_NO_CONNECTED_ELEMENTS | FOFX_ADDUNDORECORD | flags)?;
         let d: IOperationsProgressDialog = Dial { live: live.clone() }.into();
         f.SetProgressDialog(&d)?;
         let log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>> = Default::default();
@@ -1086,7 +1084,7 @@ fn joined(paths: &[PathBuf], to: &Path, stop: &dyn Fn() -> bool) -> (Vec<(PathBu
     while let Some((p, d)) = todo.pop() {
         let t = d.join(p.file_name().unwrap_or_default());
         // Into itself: Windows says no to that in its own words.
-        let same = alike(&p, &t) || d.starts_with(&p);
+        let same = alike(&p, &t) || tide_core::dir::inside(&d, &p);
         match if !stop() && !same && folder(&p) && folder(&t) { std::fs::read_dir(exact(&p)).ok() } else { None } {
             Some(v) => { todo.extend(v.flatten().map(|e| (p.join(e.file_name()), t.clone()))); empty.push(p); }
             None => out.push((p, d)),
@@ -1101,15 +1099,15 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     // A copy into its own folder gets a new name; anything else that clashes is asked about.
     let same = paths.iter().all(|p| p.parent().is_some_and(|d| alike(d, &to)));
     // Whatever is here already belongs to somebody: merging into it must not make undo carry it off.
-    let there: std::collections::HashSet<String> = std::fs::read_dir(&to).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
+    let there: std::collections::HashSet<String> = std::fs::read_dir(tide_core::dir::exact(&to)).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
     if moving && same { return Ok((None, String::new())); }
-    if paths.iter().any(|p| to.starts_with(p) || alike(&to, p)) { return Err("A folder can't go into itself".into()); }
+    if paths.iter().any(|p| tide_core::dir::inside(&to, p) || alike(&to, p)) { return Err("A folder can't go into itself".into()); }
     let l = going(owner, format!("{} {} to {}", if moving { "Moving" } else { "Copying" }, so_many(paths.iter()), place(&to)), true);
     let (v, empty) = joined(&paths, &to, &|| l.stopped());
     let mut by: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> = Default::default();
     for (p, d) in v { by.entry(d).or_default().push(p); }
     let into: Vec<PathBuf> = by.keys().cloned().collect();
-    let ran = if by.is_empty() { Ran { log: vec![], wrong: None, lost: 0 } } else {
+    let mut ran = if by.is_empty() { Ran { log: vec![], wrong: None, lost: 0 } } else {
         engine(owner, &l, if same { FOF_RENAMEONCOLLISION } else { FILEOPERATION_FLAGS(0) }, (!moving).then(|| into.clone()), |f| unsafe {
             for (d, a) in &by {
                 let a = many(a)?;
@@ -1119,6 +1117,13 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
             Ok(())
         }).map_err(plain)?
     };
+    // Some drives do the work and don't tell. What was asked for and is there now was done.
+    if ran.log.is_empty() && !same && empty.is_empty() {
+        for p in by.values().flatten() {
+            let t = to.join(p.file_name().unwrap_or_default());
+            if !there.contains(&file_name(&t).to_lowercase()) && tide_core::dir::here(&t) && (!moving || !tide_core::dir::here(p)) { ran.log.push((moving.then(|| p.clone()), t)); }
+        }
+    }
     // A folder that still holds something, because that was passed over, stays.
     let swept = if moving { empty.iter().filter(|d| sweep(d)).count() } else { 0 };
     // Only the things that were asked for, not every file inside them.
@@ -1479,8 +1484,8 @@ pub fn clip_files() -> (Vec<PathBuf>, bool) {
         let f = FORMATETC { cfFormat: windows::Win32::System::DataExchange::RegisterClipboardFormatW(w!("Preferred DropEffect")) as u16, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
         let mut cut = false;
         if let Ok(mut m) = d.GetData(&f) {
-            let p = windows::Win32::System::Memory::GlobalLock(m.u.hGlobal) as *const u32;
-            if !p.is_null() { cut = *p & DROPEFFECT_MOVE.0 != 0; let _ = windows::Win32::System::Memory::GlobalUnlock(m.u.hGlobal); }
+            let p = if m.tymed == TYMED_HGLOBAL.0 as u32 { windows::Win32::System::Memory::GlobalLock(m.u.hGlobal) as *const u32 } else { std::ptr::null() };
+            if !p.is_null() { cut = windows::Win32::System::Memory::GlobalSize(m.u.hGlobal) >= 4 && p.read_unaligned() & DROPEFFECT_MOVE.0 != 0; let _ = windows::Win32::System::Memory::GlobalUnlock(m.u.hGlobal); }
             ReleaseStgMedium(&mut m);
         }
         (dropped(&d), cut)
@@ -1544,6 +1549,11 @@ pub fn drag(paths: &[PathBuf], hwnd: HWND) -> Result<()> {
 pub fn receiver(dir: &Path) -> Result<IDropTarget> {
     unsafe { item(dir)?.BindToHandler(None, &BHID_SFUIObject) }
 }
+/// Whether it lies among the temporary files, however that folder is written.
+pub fn passing(p: &Path) -> bool {
+    static TEMP: OnceLock<Vec<PathBuf>> = OnceLock::new();
+    TEMP.get_or_init(|| { let t = std::env::temp_dir(); let long = std::fs::canonicalize(&t).ok().and_then(|p| Some(PathBuf::from(p.to_str()?.strip_prefix(r"\\?\")?))); [Some(t), long].into_iter().flatten().collect() }).iter().any(|t| tide_core::dir::inside(p, t))
+}
 pub fn dropped(d: &IDataObject) -> Vec<PathBuf> {
     unsafe {
         let Ok(a) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(d) else { return vec![] };
@@ -1576,7 +1586,7 @@ pub fn menu(paths: &[PathBuf], background: Option<&Path>, hwnd: HWND, at: POINT)
             None => many(paths)?.BindToHandler(None, &BHID_SFUIObject)?,
         };
         let h = CreatePopupMenu()?;
-        m.QueryContextMenu(h, 0, 1, 0x7fff, CMF_NORMAL | if windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 { CMF_EXTENDEDVERBS } else { 0 }).ok()?;
+        if let Err(e) = m.QueryContextMenu(h, 0, 1, 0x7fff, CMF_NORMAL | if windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0 { CMF_EXTENDEDVERBS } else { 0 }).ok() { let _ = DestroyMenu(h); return Err(e); }
         MENU.with(|c| *c.borrow_mut() = m.cast().ok());
         let id = TrackPopupMenuEx(h, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, hwnd, None).0 as usize;
         MENU.with(|c| *c.borrow_mut() = None);
@@ -1610,11 +1620,15 @@ pub fn clip_text(set: Option<&str>) -> Option<String> {
             if let Some(t) = set {
                 let u: Vec<u16> = t.encode_utf16().chain([0]).collect();
                 let g = GlobalAlloc(GMEM_MOVEABLE, u.len() * 2).ok()?;
-                std::ptr::copy_nonoverlapping(u.as_ptr(), GlobalLock(g) as *mut u16, u.len());
-                let _ = GlobalUnlock(g);
-                EmptyClipboard().ok()?;
-                SetClipboardData(13, Some(HANDLE(g.0))).ok()?;
-                return Some(String::new());
+                let at = GlobalLock(g) as *mut u16;
+                let done = !at.is_null() && {
+                    std::ptr::copy_nonoverlapping(u.as_ptr(), at, u.len());
+                    let _ = GlobalUnlock(g);
+                    EmptyClipboard().is_ok() && SetClipboardData(13, Some(HANDLE(g.0))).is_ok()
+                };
+                // It belongs to Windows only once Windows took it.
+                if !done { let _ = GlobalFree(Some(g)); }
+                return done.then(String::new);
             }
             let g = HGLOBAL(GetClipboardData(13).ok()?.0);
             let p = GlobalLock(g) as *const u16;
@@ -1673,7 +1687,7 @@ pub fn light_apps() -> bool {
 /// Opens a web page in the browser, and nothing that is something else: what a file calls a link may be a program.
 pub fn page(at: &str) -> bool {
     let low = at.to_ascii_lowercase();
-    if !(low.starts_with("https://") || low.starts_with("http://")) || at.len() > 4000 || at.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"') { return false; }
+    if !(low.starts_with("https://") || low.starts_with("http://")) || at.len() > 4000 || at.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"' || tide_core::kind::turns(c)) { return false; }
     unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(at), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
 /// Asks for one file, to write or to read.
@@ -1715,6 +1729,7 @@ pub fn clip_picture() -> Option<Vec<u8>> {
         let get = |f: u32| -> Option<Vec<u8>> {
             let g = HGLOBAL(GetClipboardData(f).ok()?.0);
             let n = GlobalSize(g);
+            if n > 256 << 20 { return None; }
             let p = GlobalLock(g) as *const u8;
             if p.is_null() { return None; }
             let v = std::slice::from_raw_parts(p, n).to_vec();
