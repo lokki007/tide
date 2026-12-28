@@ -84,7 +84,7 @@ impl App {
         self.relist(false);
     }
     /// Makes the lines again, for other words or after one of them changed something.
-    fn relist(&mut self, keep: bool) {
+    pub fn relist(&mut self, keep: bool) {
         let Some(Panel::List(l)) = &self.panel else { return };
         let (make, t) = (l.make.clone(), l.edit.text());
         let all = make(self, &t);
@@ -218,7 +218,7 @@ impl App {
     }
     fn folder_line(p: PathBuf, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> Line { let q = p.clone(); Line::new("\u{E8B7}", file_name(&p), move |a| go(a, q.clone())).note(p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()).own() }
     /// The folders used last that are still there.
-    pub fn recent_now(&self, n: usize) -> Vec<PathBuf> { self.prefs.recent.iter().filter(|p| !self.work.knows(p) || p.is_dir()).take(n).cloned().collect() }
+    pub fn recent_now(&self, n: usize) -> Vec<PathBuf> { self.prefs.recent.iter().filter(|p| self.work.there(p)).take(n).cloned().collect() }
     pub fn recents(&mut self) { self.list("recent", "Recent folders", "Find one", None, |a, _| a.recent_now(20).into_iter().map(|p| App::folder_line(p, |a, p| { a.go(Place::Dir(p), None); After::None })).collect()) }
     pub fn neighbours(&mut self, d: PathBuf) {
         let Some(up) = d.parent().map(Path::to_path_buf) else { return };
@@ -269,7 +269,7 @@ impl App {
             let mut had: Vec<PathBuf> = v.iter().filter_map(|p| p.parent()).map(Path::to_path_buf).collect();
             had.dedup();
             let mut out = vec![];
-            if let Some(p) = paths::read(t).filter(|p| p.is_absolute() && !p.to_string_lossy().starts_with(r"\\") && p.is_dir()) { let p = shell::spelled(&p); had.push(p.clone()); let mut l = App::folder_line(p.clone(), send.clone()); l.note = format!("{t} {}", l.note); out.push(l); }
+            if let Some(p) = paths::read(t).filter(|p| p.is_absolute() && !p.to_string_lossy().starts_with(r"\\") && if dir::own_drive(p) { !dir::abroad(p) && p.is_dir() } else { matches!(a.work.seen(p), Some(Some(i)) if i.dir) }) { let p = shell::spelled(&p); had.push(p.clone()); let mut l = App::folder_line(p.clone(), send.clone()); l.note = format!("{t} {}", l.note); out.push(l); }
             let other = a.over_there(|a| a.here()).flatten();
             let colls: Vec<PathBuf> = a.prefs.colls.iter().flat_map(|c| c.paths()).collect();
             for p in other.into_iter().chain(a.recent_now(20)).chain(a.prefs.pins.clone()).chain(colls) { if had.contains(&p) || v.contains(&p) { continue; } had.push(p.clone()); out.push(App::folder_line(p, send.clone())); }
@@ -288,23 +288,23 @@ impl App {
             out
         });
     }
-    pub fn mark(&self, p: &Path) -> Option<marks::Mark> { self.work.marks.lock().unwrap().get(p).cloned() }
+    pub fn mark(&self, p: &Path) -> Option<marks::Mark> { self.work.marked().get(p).cloned() }
     pub fn tags(&mut self, v: Vec<PathBuf>) {
         let t = many(&v);
         let v = Rc::new(v);
         self.list("tags", &format!("Tags for {t}"), "Find a tag, or write a new one", None, move |a, t| {
             const FIRST: [(&str, u32); 6] = [("Red", 0xe06c60), ("Orange", 0xe3a04c), ("Green", 0x8cbf5f), ("Blue", 0x5fa3e0), ("Purple", 0xb088d8), ("Important", 0xe8c94f)];
-            let mut all: Vec<(String, u32)> = a.work.marks.lock().unwrap().tags().iter().map(|t| (t.name.clone(), t.colour)).collect();
+            let mut all: Vec<(String, u32)> = a.work.marked().tags().iter().map(|t| (t.name.clone(), t.colour)).collect();
             if all.is_empty() { all = FIRST.map(|(n, c)| (tr(n).into_owned(), c)).to_vec(); }
             let known = all.iter().any(|x| x.0.to_lowercase() == t.trim().to_lowercase());
             let mut out: Vec<Line> = all.into_iter().map(|(n, c)| { let on = v.iter().all(|p| a.mark(p).is_some_and(|m| m.has(&n))); let v = v.clone(); let name = n.clone(); Line::new("", n, move |a| { let (v, n) = (v.clone(), name.clone()); a.work.mark(|m| { for p in v.iter() { m.tag(p, &n, !on); } if !on { m.colour(&n, c); } }); After::None }).own().dot(c).on(on) }).collect();
             if !t.trim().is_empty() && !known { let (n, v) = (t.trim().to_string(), v.clone()); let mut l = Line::new("\u{E710}", format!("New tag {n}"), move |a| { let n = n.clone(); a.work.mark(|m| for p in v.iter() { m.tag(p, &n, true); }); After::None }); l.note = t.into(); out.push(l) }
-            if t.is_empty() && !a.work.marks.lock().unwrap().tags().is_empty() { out.push(Line::new("\u{E713}", "Change or remove tags", |a| { a.tag_list(); After::None })) }
+            if t.is_empty() && !a.work.marked().tags().is_empty() { out.push(Line::new("\u{E713}", "Change or remove tags", |a| { a.tag_list(); After::None })) }
             out
         });
     }
     pub fn tag_list(&mut self) {
-        self.list("tag-list", "Change or remove tags", "Find one", None, |a, _| { let v: Vec<marks::Tag> = a.work.marks.lock().unwrap().tags().to_vec(); v.into_iter().map(|t| { let n = t.name.clone(); Line::new("", t.name, move |a| { a.one_tag(n.clone()); After::None }).own().dot(t.colour) }).collect() })
+        self.list("tag-list", "Change or remove tags", "Find one", None, |a, _| { let v: Vec<marks::Tag> = a.work.marked().tags().to_vec(); v.into_iter().map(|t| { let n = t.name.clone(); Line::new("", t.name, move |a| { a.one_tag(n.clone()); After::None }).own().dot(t.colour) }).collect() })
     }
     fn one_tag(&mut self, n: String) {
         self.list("tag", &format!("Tag {n}"), "", None, move |_, _| {
@@ -369,7 +369,7 @@ impl App {
     }
     pub fn zip(&mut self, v: Vec<PathBuf>) {
         let p = if v.len() == 1 { file_name(&v[0]) } else { v[0].parent().map(file_name).unwrap_or_else(|| "Files".into()) };
-        let stem = if v.len() == 1 && !v[0].is_dir() { Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(p.clone()) } else { p };
+        let stem = if v.len() == 1 && !self.is_folder(&v[0]) { Path::new(&p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or(p.clone()) } else { p };
         self.ask(&if v.len() == 1 { "Put it in a zip".to_string() } else { format!("Put {} items in one zip", v.len()) }, "The files stay where they are. The zip lands beside them.", Some(&stem.clone()), "Make the zip", move |a, t| { a.work.push(Job::Op(Op::Pack(v.clone(), Some(if t.is_empty() { stem.clone() } else { t.trim_end_matches(".zip").to_string() })))); After::None });
     }
     pub fn who_holds(&mut self, v: Vec<PathBuf>) {

@@ -127,7 +127,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let th = a.theme.clone();
     g.heard.replace(a.listens.then(Default::default));
     g.wrote.borrow_mut().clear();
-    let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marks.lock().unwrap().is_empty(), cut: shell::cut_now() };
+    let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marked().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
     let (m, gap) = (8.0, th.gap);
     if th.one {
@@ -408,7 +408,7 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let mut main = vec![("\u{E80F}", Place::Home), ("\u{E81C}", Place::Landed)];
     if a.prefs.code { main.push(("\u{E943}", Place::Projects)); }
     // These come up once there is something in them.
-    let (stars, tags) = if v.marks { let m = a.work.marks.lock().unwrap(); (!m.with(|m| m.star).is_empty(), m.tags().to_vec()) } else { (false, vec![]) };
+    let (stars, tags) = if v.marks { let m = a.work.marked(); (!m.with(|m| m.star).is_empty(), m.tags().to_vec()) } else { (false, vec![]) };
     if stars || a.place == Place::Starred { main.push(("\u{E734}", Place::Starred)); }
     let free = a.hits.is_none();
     let place = a.place.clone();
@@ -627,7 +627,7 @@ fn look_of(a: &App, v: &V, it: &Item) -> Marked {
     use tide_core::git::Mark as G;
     let mut m = Marked { faint: if v.cut.contains(&it.path) { 0.45 } else { 1.0 }, ..Default::default() };
     if v.marks {
-        let all = a.work.marks.lock().unwrap();
+        let all = a.work.marked();
         if let Some(k) = all.get(&it.path) { m.star = k.star; m.tags = k.tags.iter().map(|t| (t.clone(), all.tags().iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour))).collect(); }
     }
     if a.prefs.git && !a.gits.is_empty() { if let Some(g) = it.path.parent().and_then(|d| a.gits.get(d)) { match tide_core::git::of(&g.0, &it.path) { Some(G::New) => m.git = Some(("N", "New, not in Git yet", 0x86c06c)), Some(G::Changed) => m.git = Some(("M", "Changed since the last commit", 0xe0a458)), Some(G::Staged) => m.git = Some(("S", "Staged for the next commit", 0x6fa8dc)), Some(G::Conflict) => m.git = Some(("!", "Two versions that don't fit together", 0xe06c60)), Some(G::Ignored) => m.faint *= 0.62, None => {} } } }
@@ -725,6 +725,7 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
         a.room = 0.0;
         let t = if let Some(p) = &a.problem { p.clone() } else if searching { if a.more { "Still looking".into() } else if a.within || a.group != Group::All { "Nothing like that here. Try without the narrowing above".into() } else { "No file or folder has that name".into() } } else if a.loading.is_some_and(|l| l.elapsed().as_millis() > 250) { "Opening".into() } else if a.loading.is_some() { String::new() } else if a.place == Place::Projects && !a.work.status().1 { "No projects here. A folder with a Git repository in it shows up by itself".into() } else if a.place == Place::Landed || a.place == Place::Projects { a.count_words() } else if let Place::Coll(id) = &a.place { if a.prefs.coll(id).is_some_and(|c| c.from.is_empty()) { "No folders in it yet. Add some with the button above".into() } else { "Nothing in these folders".into() } } else { match &a.place { Place::Bin => "The Recycle Bin is empty", Place::Starred => "Nothing has a star yet. Ctrl+B gives one", Place::Tag(_) => "Nothing has this tag", Place::Agents => "Nothing was made by an agent today", Place::Clear(_) => "Nothing to clear out here", _ => "This folder is empty" }.into() };
         v.put(&t, Font::Text, rect(area.x, area.y, area.w, (area.h * 0.7).max(40.0)), Side::Mid, v.d);
+        if a.problem.as_deref() == Some(crate::work::AWAY) { let w = v.g.width(&tr("Open it"), Font::Text) + 40.0; let b = rect(area.x + (area.w - w) / 2.0, area.y + (area.h * 0.35).max(20.0) + 26.0, w, 34.0); v.g.line(b, 12.0, v.rim); v.button(b, "", "Open it", Act::Pass, false, true); }
         return;
     }
     let slide = (1.0 - a.enter.x) * 16.0;
@@ -838,14 +839,14 @@ fn legend(a: &App, v: &mut V, r: Rect) -> f32 {
     let Some(c) = a.prefs.coll(id).filter(|c| c.from.len() > 1) else { return 0.0 };
     let (mut x, mut y) = (r.x, r.y);
     for (n, s) in c.from.iter().enumerate() {
-        let t = c.label(n) + if a.work.knows(&s.path) && !s.path.is_dir() { " (not there)" } else { "" };
+        let t = c.label(n) + if !a.work.there(&s.path) { " (not there)" } else { "" };
         let w = v.g.width(&t, Font::Small) + 36.0;
         if x + w > r.right() && x > r.x { x = r.x; y += 30.0; if y > r.y + 61.0 { y -= 30.0; break; } }
         let b = rect(x, y, w.min(r.w), 28.0);
         let lit = a.only.as_ref() == Some(&s.path);
         if lit || v.over(b) { v.g.fill(b, 9.0, v.s.a(if lit { 1.25 } else { 0.8 })); }
         // Only drives that are always there are asked: one that sleeps would hold up the drawing.
-        let away = a.work.knows(&s.path) && !s.path.is_dir();
+        let away = !a.work.there(&s.path);
         let on = (lit || a.only.is_none()) && !away;
         v.g.fill(rect(b.x + 10.0, b.y + 9.0, 10.0, 10.0), 5.0, Col(s.colour, if on { 1.0 } else { 0.35 }));
         v.g.text(&t, Font::Small, rect(b.x + 26.0, b.y, b.w - 30.0, b.h), Side::Left, if lit { v.t } else { v.d.a(if on { 1.0 } else { 0.7 }) });
@@ -1256,7 +1257,7 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
     v.g.text(&facts.join(", "), Font::Small, rect(r.x + pad + 4.0, y + 24.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
     let place = if a.in_bin() { it.note.clone() } else { it.path.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() };
     v.g.text(&place, Font::Small, rect(r.x + pad + 4.0, y + 44.0, r.w - 2.0 * pad - 8.0, 22.0), Side::Left, v.d);
-    if let Some(m) = &mark { let mut x = r.right() - pad - 4.0; if m.star { v.g.text("\u{E735}", Font::Glyph, rect(x - 18.0, y, 18.0, 26.0), Side::Right, Col(0xe8c04f, 1.0)); x -= 24.0; } let all = a.work.marks.lock().unwrap().tags().to_vec(); for t in m.tags.iter().take(4) { let c = all.iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour); let w = v.g.width(t, Font::Small) + 26.0; let b = rect(x - w, y + 2.0, w, 22.0); v.g.fill(b, 11.0, Col(c, 0.22)); v.g.fill(rect(b.x + 8.0, b.y + 7.0, 8.0, 8.0), 4.0, Col(c, 1.0)); v.g.text(t, Font::Small, rect(b.x + 20.0, b.y, w - 22.0, b.h), Side::Left, v.t); v.named(b, Act::Go(Place::Tag(t.clone())), t); x -= w + 4.0; } }
+    if let Some(m) = &mark { let mut x = r.right() - pad - 4.0; if m.star { v.g.text("\u{E735}", Font::Glyph, rect(x - 18.0, y, 18.0, 26.0), Side::Right, Col(0xe8c04f, 1.0)); x -= 24.0; } let all = a.work.marked().tags().to_vec(); for t in m.tags.iter().take(4) { let c = all.iter().find(|x| x.name.to_lowercase() == t.to_lowercase()).map_or(0x9aa0a6, |x| x.colour); let w = v.g.width(t, Font::Small) + 26.0; let b = rect(x - w, y + 2.0, w, 22.0); v.g.fill(b, 11.0, Col(c, 0.22)); v.g.fill(rect(b.x + 8.0, b.y + 7.0, 8.0, 8.0), 4.0, Col(c, 1.0)); v.g.text(t, Font::Small, rect(b.x + 20.0, b.y, w - 22.0, b.h), Side::Left, v.t); v.named(b, Act::Go(Place::Tag(t.clone())), t); x -= w + 4.0; } }
     let (mut x, mut by) = (r.x + pad - 6.0, y + 74.0);
     for (gl, t, act) in tools {
         let w = if t.is_empty() { 36.0 } else { v.g.width(&tr(t), Font::Text) + 44.0 };
@@ -1287,14 +1288,15 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
             let c = rect(b.x + 12.0 + i as f32 * 46.0, b.y + 9.0, 40.0, 40.0);
             let label = stash[i].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let over = v.over(c.pad(-3.0, -3.0));
-            match Item::at(stash[i].clone()) {
-                Some(it) => {
+            match a.work.seen(&stash[i]) {
+                None => {}
+                Some(Some(it)) => {
                     let thumb = matches!(it.kind, Kind::Picture | Kind::Video);
                     if over { v.g.fill(c.pad(-3.0, -3.0), 10.0, v.s); }
                     if let Some(p) = a.icon(&it, 48, true) { v.g.picture(&p, if thumb { c } else { c.pad(4.0, 4.0) }, if thumb { 8.0 } else { 0.0 }, true, thumb, 1.0); }
                 }
                 // Gone meanwhile, or on a drive that is not there.
-                None => { v.g.text("\u{E783}", Font::Glyph, c, Side::Mid, v.d.a(0.6)); }
+                Some(None) => { v.g.text("\u{E783}", Font::Glyph, c, Side::Mid, v.d.a(0.6)); }
             }
             v.named(c, Act::StashItem(i), &label);
             v.tips.push((c, label, String::new()));

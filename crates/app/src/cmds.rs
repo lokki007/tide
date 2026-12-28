@@ -55,6 +55,12 @@ pub fn chord(k: u16, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
 }
 /// Keys that can't be given away: they are needed for writing and moving, or Windows takes them.
 pub fn taken(k: &str) -> bool { matches!(k, "Ctrl+A" | "Alt+F4" | "Ctrl+Space" | "Alt+Space" | "Ctrl+Left" | "Ctrl+Right" | "Ctrl+Up" | "Ctrl+Down" | "Ctrl+Backspace" | "Ctrl+Delete" | "Ctrl+0" | "Ctrl+Home" | "Ctrl+End") || k.starts_with("Ctrl+Num") }
+/// Whether a file may give this command that key: both are known, and the key is not needed for writing. No key at all is fine.
+pub fn may(id: &str, key: &str) -> bool {
+    if cmd(id).is_none() && !QUIET.iter().any(|q| q.0 == id) { return false; }
+    let (c, a, s) = (key.contains("Ctrl+"), key.contains("Alt+"), key.contains("Shift+"));
+    key.is_empty() || !taken(key) && (8..=0xDE).any(|k| chord(k, c, s, a).as_deref() == Some(key))
+}
 
 impl App {
     /// What the selection is made of, with nothing in it that is no file.

@@ -203,7 +203,7 @@ fn start(path: &str) -> Result<()> {
         let mut msg = MSG::default();
         loop {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                if msg.message == WM_QUIT { return Ok(()); }
+                if msg.message == WM_QUIT { tide_core::store::rest(); return Ok(()); }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -222,7 +222,7 @@ fn reopen(back: bool) -> bool {
     for s in v.into_iter().take(20) {
         let Some(p) = work::Place::read(&s.path) else { continue };
         // A drive that is always there answers at once; any other is left to the window itself.
-        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && !d.is_dir())).unwrap_or(false) { continue; } }
+        if let work::Place::Dir(d) = &p { if windows().first().and_then(|&h| with(h, |a| a.work.knows(d) && !tide_core::dir::abroad(d) && !d.is_dir())).unwrap_or(false) { continue; } }
         if let work::Place::Coll(id) = &p { if !windows().first().and_then(|&h| with(h, |a| a.prefs.coll(id).is_some())).unwrap_or(false) { continue; } }
         let Some(h) = fresh(None, |a| { a.go(p, None); a.back.clear(); a.view_to(s.view); }) else { continue };
         any = true;
@@ -485,7 +485,7 @@ fn after(hwnd: HWND, x: After) {
                 let Some((name, text)) = with(hwnd, |a| if set { ("Tide settings".to_string(), keep::backup(&a.prefs)) } else { let n = a.look_name().unwrap_or("My look".into()); let t = keep::look_file(&n, &a.prefs.own); (n.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect(), t) }) else { return };
                 let mut to = None;
                 modal(&mut || to = shell::choose_file(hwnd, true, &name, &lang::tr(if set { "Settings of Tide" } else { "A look for Tide" }), if set { "tidesettings" } else { "tidelook" }));
-                if let Some(p) = to { let r = std::fs::write(&p, text); with(hwnd, |a| match r { Ok(()) => a.say("Saved", false), Err(e) => a.say(&shell::words(&e), false) }); }
+                if let Some(p) = to { let r = tide_core::store::save(&p, text.as_bytes()); with(hwnd, |a| match r { Ok(()) => a.say("Saved", false), Err(e) => a.say(&shell::words(&e), false) }); }
             }
             After::LoadSettings | After::LoadLook => {
                 let set = x == After::LoadSettings;
@@ -648,7 +648,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 return LRESULT(0);
             }
             WM_QUERYENDSESSION => return LRESULT(may_end(hwnd) as isize),
-            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(l.0 & 1 == 0); } ending(hwnd, w.0 != 0); return LRESULT(0); }
+            WM_ENDSESSION => { if w.0 != 0 { keep(hwnd); remember(None); ENDING.set(l.0 & 1 == 0); tide_core::store::rest(); } ending(hwnd, w.0 != 0); return LRESULT(0); }
             _ => {}
         }
         DefWindowProcW(hwnd, msg, w, l)
@@ -687,7 +687,7 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_CLOSE if w.0 != 7 => LRESULT(0),
             // Quitting in the middle of a copy would cut a file in half: go out of sight, finish, then stop.
             WM_CLOSE if busy() => { for f in shell::flows() { if f.paused { shell::hold(f.id, false) } } remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
-            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
+            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); tide_core::store::rest(); let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); LRESULT(0) }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }

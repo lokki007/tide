@@ -1,7 +1,8 @@
 //! Tide's own small files: read only when they can be one, and written so that there is always a whole one.
 use std::io::{Error, ErrorKind, Read, Result, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 /// All of a file, unless it is larger than it can be. Asks the file itself, so nobody can swap it in between.
 pub fn read(p: &Path, most: u64) -> Result<Vec<u8>> {
@@ -29,6 +30,27 @@ fn replace(new: &Path, p: &Path) -> Result<()> {
         match std::fs::rename(new, p) { Err(e) if n < 10 && matches!(e.raw_os_error(), Some(5 | 32)) => { n += 1; std::thread::sleep(std::time::Duration::from_millis(20 * n)) } r => return r }
     }
 }
+/// What is to be written, only the newest of each file, and whether somebody is at it.
+static DUE: Mutex<(Vec<(PathBuf, Vec<u8>)>, bool)> = Mutex::new((vec![], false));
+static DONE: Condvar = Condvar::new();
+/// Who hears of it when a file could not be written after all.
+pub static FAILED: OnceLock<Box<dyn Fn(&Path, &Error) + Send + Sync>> = OnceLock::new();
+fn due() -> std::sync::MutexGuard<'static, (Vec<(PathBuf, Vec<u8>)>, bool)> { DUE.lock().unwrap_or_else(|e| e.into_inner()) }
+/// The same as `save`, but nobody waits for the disk. What comes for the same file meanwhile takes the place of the older one.
+pub fn later(p: PathBuf, b: Vec<u8>) {
+    let mut d = due();
+    d.0.retain(|x| x.0 != p);
+    d.0.push((p, b));
+    if std::mem::replace(&mut d.1, true) { return; }
+    let work = || loop {
+        let Some((p, b)) = ({ let mut d = due(); let n = (!d.0.is_empty()).then(|| d.0.remove(0)); d.1 = n.is_some(); n }) else { DONE.notify_all(); return };
+        if let (Err(e), Some(f)) = (save(&p, &b), FAILED.get()) { f(&p, &e) }
+    };
+    drop(d);
+    if std::thread::Builder::new().name("writes".into()).spawn(work).is_err() { work() }
+}
+/// Waits until all of it is written. For the end of the program, and before anything is read again.
+pub fn rest() { let _ = DONE.wait_timeout_while(due(), std::time::Duration::from_secs(5), |d| d.1); }
 /// Takes away what a program that was stopped in the middle left beside its files. For the start.
 pub fn sweep(d: &Path) {
     for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
@@ -41,6 +63,15 @@ pub fn sweep(d: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nobody_waits_and_the_newest_is_kept() {
+        let d = std::env::temp_dir().join(format!("tide-later-{}", std::process::id()));
+        for n in 0..500 { for f in ["a.txt", "b.txt"] { later(d.join(f), format!("{f} {n}").into_bytes()); } }
+        rest();
+        for f in ["a.txt", "b.txt"] { assert_eq!(read(&d.join(f), 99).unwrap(), format!("{f} 499").as_bytes()); }
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn there_is_always_a_whole_file() {
         let d = std::env::temp_dir().join(format!("tide-store-{}", std::process::id()));

@@ -108,12 +108,14 @@ const MORE: &str = "\u{E712}";
 fn last(whole: bool) -> Vec<Entry> { if whole { vec![Entry::gap(), Entry::new("\u{E946}", "Properties", Own::Props).key("Alt+Enter"), Entry::new("\u{E71D}", "More from Windows", Own::Windows)] } else { vec![] } }
 
 impl App {
+    /// The list knows, and only for what is not in it the disk is asked.
+    pub fn is_folder(&self, p: &Path) -> bool { self.cur.and_then(|c| self.rows().get(c)).filter(|i| i.path == p).map_or_else(|| p.is_dir(), |i| i.dir) }
     /// One or more files or folders.
     fn about_files(&self, v: &[PathBuf]) -> (Vec<Entry>, Vec<Entry>) {
         let chosen = v == self.chosen();
         let m = Maker { a: self, chosen };
         let one = (v.len() == 1).then(|| v[0].as_path());
-        let folders = v.iter().filter(|p| p.is_dir()).count();
+        let folders = if chosen { self.sel.iter().filter(|&&i| self.rows().get(i).is_some_and(|i| i.dir)).count() } else { v.iter().filter(|p| self.is_folder(p)).count() };
         let folder = one.filter(|_| folders == 1);
         let of = |k: Kind| folders == 0 && v.iter().all(|p| kind::of(&file_name(p)) == k);
         let (pics, drive) = (of(Kind::Picture), v.iter().any(|p| p.parent().is_none()));
@@ -279,7 +281,7 @@ impl App {
             (Own::Folders(id), _) => { self.setting = None; self.setup(Some(Sec::Colls)); self.opened = Some(id) }
             (Own::Act(a), _) => return self.act(a, false, false),
             (Own::Cmd(id @ ("empty-bin" | "put-back")), _) => return self.run(id),
-            (Own::Open, Some(p)) => if let (true, Some(i)) = (chosen, self.sel.first().copied()) { self.open_at(i) } else if p.is_dir() { self.go(Place::Dir(p), None) } else { self.work.push(Job::Open(p)) },
+            (Own::Open, Some(p)) => if let (true, Some(i)) = (chosen, self.sel.first().copied()) { self.open_at(i) } else if self.is_folder(&p) { self.go(Place::Dir(p), None) } else { self.work.push(Job::Open(p)) },
             (Own::With, Some(p)) => return After::With(p),
             (Own::Props, Some(p)) => return After::Props(if v.is_empty() { vec![p] } else { v }),
             (Own::Side(cut), _) => self.send(v, cut),

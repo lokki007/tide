@@ -398,7 +398,7 @@ fn collections(a: &mut App, v: &mut V, p: &mut Pen) {
                 v.g.fill(rect(dot.x + 8.0, dot.y + 8.0, 16.0, 16.0), 8.0, Col(s.colour, 1.0));
                 v.named(dot, Act::Coll(CollDo::Colour(id(), i)), &format!("{}, {}", tr("Another colour"), s.path.display()));
                 // Asking a drive that sleeps would hold up the drawing, so only drives that are always there are asked.
-                let away = a.work.knows(&s.path) && !s.path.is_dir();
+                let away = !a.work.there(&s.path);
                 let mut room = l.w - 84.0;
                 if away { let n = v.g.width(&tr("not there now"), Font::Small); v.put("not there now", Font::Small, rect(l.x + 40.0 + room - n, l.y, n, l.h), Side::Right, v.acc); room -= n + 12.0; }
                 v.g.text(&middle(v, &s.path.to_string_lossy(), room), Font::Text, rect(l.x + 40.0, l.y, room, l.h), Side::Left, if away { v.d } else { v.t });

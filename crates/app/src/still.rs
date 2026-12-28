@@ -114,6 +114,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
         i += 1;
     }
+    tide_core::store::rest();
     std::process::exit(0)
 }
 /// As the window does it, with whatever clipboard this session has.

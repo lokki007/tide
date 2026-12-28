@@ -23,7 +23,8 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 mod hands;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Act { Go(Place), Item(usize), Order(Sort), Views, View(View), Across(bool), NewWindow, Reach(PathBuf), /// The file that is looked at: dragging takes it along.
+pub enum Act { /// Into a folder that leads to another computer, although it does.
+    Pass, Go(Place), Item(usize), Order(Sort), Views, View(View), Across(bool), NewWindow, Reach(PathBuf), /// The file that is looked at: dragging takes it along.
     Take(PathBuf), /// Something lies here and a click does nothing.
     Nothing, Grip(Grip), Setup(Option<Sec>), Set(&'static str, String), Slide(&'static str, f32, f32, f32, f32), Do(&'static str), Coll(CollDo), Only(Option<PathBuf>), Narrow(bool, Group), Batch(bool), BatchField(bool), Pan, In(&'static str, PathBuf), OpenIn(&'static str), Back, Forward, Up, Close, Min, Max, Field, Grid, NewFolder, Undo, Open, CopyPath, Terminal, Stash, StashItem(usize), StashClear, Big, Drag,
     /// Something from the table of commands.
@@ -116,6 +117,12 @@ impl Edit {
 
 /// Everything that belongs to one list of files. A window showing two folders keeps the one in use in
 /// the `App` itself and the other here, and swaps them when the other side is used.
+/// Where a path is after these moves: through itself or a folder it lies in. The outer `None`: nothing happened to it.
+fn moves(v: &[(PathBuf, Option<PathBuf>)]) -> impl Fn(&Path) -> Option<Option<PathBuf>> + use<> {
+    let key = |p: &Path| p.to_string_lossy().to_lowercase();
+    let to: HashMap<String, Option<PathBuf>> = v.iter().map(|m| (key(&m.0), m.1.clone())).collect();
+    move |p| p.ancestors().find_map(|a| to.get(&key(a)).map(|t| t.as_ref().map(|t| { let r = p.strip_prefix(a).unwrap(); if r.as_os_str().is_empty() { t.clone() } else { t.join(r) } })))
+}
 macro_rules! half { ($($f:ident: $t:ty),* $(,)?) => {
     #[derive(Default)]
     pub struct Half { $(pub $f: $t),* }
@@ -339,6 +346,7 @@ impl App {
         a.paint(false);
         a.work.refresh_home();
         a.fetch_stash();
+        if let Some(t) = crate::prefs::TROUBLE.get() { a.say(t, false); }
         a
     }
     /// Another window beside this one, which starts with everything already fetched here.
@@ -707,7 +715,7 @@ impl App {
         match &self.place { Place::Dir(d) => Some(d.clone()), Place::Coll(id) => self.prefs.coll(id).and_then(|c| {
             let v: Vec<&PathBuf> = c.from.iter().map(|s| &s.path).filter(|p| self.only.as_ref().is_none_or(|o| o == *p)).collect();
             // This is asked while drawing, and a place on the network may take a minute to answer. So it is not asked.
-            v.iter().find(|p| self.work.knows(p) && p.is_dir()).or_else(|| v.iter().find(|p| !self.work.knows(p))).map(|p| p.to_path_buf())
+            v.iter().find(|p| self.work.knows(p) && self.work.there(p)).or_else(|| v.iter().find(|p| !self.work.knows(p))).map(|p| p.to_path_buf())
         }), _ => None }
     }
     /// Whether a collection holds more than is shown at once.
@@ -787,7 +795,7 @@ impl App {
         let mut any = false;
         while let Ok(n) = self.rx.try_recv() {
             any = true;
-            let theirs = self.other.as_ref().is_some_and(|o| match &n { News::List(p, gen, _) => *gen == o.gen && p == &o.place, News::Hits(h) => h.q != self.query.text() && h.q == o.query.text(), News::Located(_, _, n) | News::Go(_, _, n) => *n != self.quest && *n == o.quest, _ => false });
+            let theirs = self.other.as_ref().is_some_and(|o| match &n { News::List(p, gen, _) => *gen == o.gen && p == &o.place, News::Hits(h) => h.q != self.query.text() && h.q == o.query.text(), News::Located(.., n) | News::Go(.., n) => *n != self.quest && *n == o.quest, _ => false });
             if theirs { self.over_there(|a| a.one(n)); } else { self.one(n); }
         }
         any
@@ -796,9 +804,8 @@ impl App {
             match n {
                 News::List(p, gen, r) if p == self.place && gen == self.gen => {
                     self.loading = None;
-                    match r { Ok(v) => { self.all = v; self.problem = None } Err(e) => { self.all.clear(); self.problem = Some(e) } }
+                    match r { Ok(v) => { self.all = v; self.problem = None; self.git_look() } Err(e) => { self.all.clear(); self.problem = Some(e) } }
                     if self.prefs.sums { let v: Vec<PathBuf> = self.all.iter().filter(|i| i.dir && self.sums.contains_key(&i.path)).map(|i| i.path.clone()).collect(); self.sum_asks.extend(v); }
-                    self.git_look();
                     if p == Place::Projects { self.work.push(Job::Fresh(self.all.iter().map(|i| i.path.clone()).collect())); }
                     self.arrange();
                     // Never away from something a person has selected meanwhile, nor from search results.
@@ -832,10 +839,10 @@ impl App {
                 },
                 News::Then(f) => f(self),
                 News::Marks => { NUDGE.set(true); if matches!(self.place, Place::Starred | Place::Tag(_)) { self.reload() } self.work.refresh_home(); self.over_there(|a| if matches!(a.place, Place::Starred | Place::Tag(_)) { a.reload() }); }
-                News::Located(f, q, n) => if n == self.quest && (q == self.query.text() || self.query.s.is_empty()) {
+                News::Located(f, q, dir, n) => if n == self.quest && (q == self.query.text() || self.query.s.is_empty()) {
                     match f {
-                        paths::Found::Here(p) => self.reach(p),
-                        paths::Found::Moved(p) => { self.say(&format!("That has moved. Found it in {}", p.parent().unwrap_or(&p).display()), false); self.reach(p) }
+                        paths::Found::Here(p) => self.arrive(p, dir),
+                        paths::Found::Moved(p) => { self.say(&format!("That has moved. Found it in {}", p.parent().unwrap_or(&p).display()), false); self.arrive(p, dir) }
                         paths::Found::Gone => { self.say("Not found on any drive", false); let last = q.trim_matches(['"', '\\', '/', ' ']).rsplit(['\\', '/']).next().unwrap_or("").to_string(); self.query = Edit::new(&last); self.field = true; self.asks(); }
                     }
                 },
@@ -844,12 +851,14 @@ impl App {
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
                 News::Kept(d) => self.unspoilt(d),
                 News::Say(t) => self.say(&t, false),
-                News::Go(_, _, n) if n != self.quest => {}
-                News::Go(f, point, _) => {
+                // Something that is drawn turned out to be there, or gone.
+                News::Glance => self.relist(true),
+                News::Go(.., n) if n != self.quest => {}
+                News::Go(f, point, dir, _) => {
                     let first = std::mem::take(&mut self.arriving);
                     match f {
                         paths::Found::Gone => { if first { self.go(Place::Home, None); } self.say("Not found on any drive", false) }
-                        paths::Found::Here(p) | paths::Found::Moved(p) => match p.parent().map(Path::to_path_buf) { Some(d) if point => self.go(Place::Dir(d), Some(p)), _ => self.reach(p) },
+                        paths::Found::Here(p) | paths::Found::Moved(p) => match p.parent().map(Path::to_path_buf) { Some(d) if point => self.go(Place::Dir(d), Some(p)), _ => self.arrive(p, dir) },
                     }
                     // The name it carried meanwhile was never really visited.
                     if first { self.back.clear(); }
@@ -894,20 +903,26 @@ impl App {
         NUDGE.set(true);
         self.reload_all();
     }
-    /// The stashes and the names of pinned folders go along with files that were moved, and lose what is gone.
+    /// The stash, pinned folders, and the folders of collections go along with what was moved or renamed. The stash loses what is gone;
+    /// a folder a person chose stays chosen, for it may come back.
     fn rejoin(&mut self, v: &[(PathBuf, Option<PathBuf>)]) {
         if v.is_empty() { return; }
-        let to: HashMap<&Path, &Option<PathBuf>> = v.iter().map(|m| (m.0.as_path(), &m.1)).collect();
-        let follow = |all: &mut Vec<PathBuf>| { let was = all.clone(); all.retain_mut(|p| match to.get(p.as_path()) { Some(Some(n)) => { *p = n.clone(); true } Some(None) => false, None => true }); was != *all };
-        let any = follow(&mut self.stash.borrow_mut());
+        let now = moves(v);
+        let any = { let mut s = self.stash.borrow_mut(); let was = s.clone(); s.retain_mut(|p| match now(p) { Some(Some(n)) => { *p = n; true } Some(None) => false, None => true }); was != *s };
         if any { self.keep_stash() }
+        let mut any = false;
+        let mut follow = |p: &mut PathBuf| if let Some(Some(n)) = now(p) { *p = n; any = true; };
+        let q = &mut self.prefs;
+        for p in q.pins.iter_mut().chain(&mut q.skip).chain(&mut q.recent).chain(&mut q.second) { follow(p) }
+        for c in &mut q.colls { for s in &mut c.from { follow(&mut s.path) } }
+        q.label = std::mem::take(&mut q.label).into_iter().map(|(mut p, n)| { follow(&mut p); (p, n) }).collect();
+        for k in q.kept.iter_mut().filter(|k| k.is_folder()) { let mut p = PathBuf::from(&k.place); follow(&mut p); k.place = p.to_string_lossy().to_lowercase(); }
+        if any { self.recollect(); self.wants(); self.flatten(); }
     }
     /// Keeps the results of a search right when files in them got another name or place.
     fn went(&mut self, v: &[(PathBuf, Option<PathBuf>)]) {
         if self.hits.is_none() || v.is_empty() { return; }
-        let to: HashMap<&Path, &Option<PathBuf>> = v.iter().map(|m| (m.0.as_path(), &m.1)).collect();
-        // Itself or a folder it lies in. The outer `None`: nothing happened to it.
-        let now = |p: &Path| p.ancestors().find_map(|a| to.get(a).map(|t| t.as_ref().map(|t| { let r = p.strip_prefix(a).unwrap(); if r.as_os_str().is_empty() { t.clone() } else { t.join(r) } })));
+        let now = moves(v);
         let keep: Vec<PathBuf> = self.chosen().into_iter().filter_map(|p| now(&p).unwrap_or(Some(p))).collect();
         let Some(h) = &mut self.hits else { return };
         h.retain_mut(|i| match now(&i.path) {
@@ -925,8 +940,9 @@ impl App {
         self.see();
     }
     /// Shows a file in its folder, or opens the folder.
-    pub fn reach(&mut self, p: PathBuf) {
-        if p.is_dir() { self.go(Place::Dir(p), None) } else if let Some(d) = p.parent().map(Path::to_path_buf) { self.go(Place::Dir(d), Some(p)); }
+    pub fn reach(&mut self, p: PathBuf) { self.count += 1; self.quest = self.count; self.work.push(Job::To(p, self.quest)) }
+    fn arrive(&mut self, p: PathBuf, dir: bool) {
+        if dir { self.go(Place::Dir(p), None) } else if let Some(d) = p.parent().map(Path::to_path_buf) { self.go(Place::Dir(d), Some(p)); }
     }
     pub fn say(&mut self, t: &str, _: bool) { self.toast = Some((t.to_string(), Instant::now(), None)); self.offer = None; }
     /// Remembers what was done, and gives back the number it goes by.
@@ -1020,13 +1036,12 @@ impl App {
     /// The stash is there again after a restart.
     fn keep_stash(&self) {
         let t: String = self.stash.borrow().iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.chars().any(char::is_control)).map(|p| p + "\n").collect();
-        let to = crate::work::store().join("stash.txt");
-        if std::fs::create_dir_all(crate::work::store()).and_then(|_| std::fs::write(to.with_extension("new"), t)).is_ok() { let _ = std::fs::rename(to.with_extension("new"), to); }
+        tide_core::store::later(crate::work::store().join("stash.txt"), t.into());
         NUDGE.set(true);
     }
     /// What was thrown away meanwhile leaves the stash. A drive that isn't there now may come back, so its files stay.
     fn fetch_stash(&mut self) {
-        let v: Vec<PathBuf> = std::fs::read_to_string(crate::work::store().join("stash.txt")).unwrap_or_default().lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+        let v: Vec<PathBuf> = String::from_utf8_lossy(&tide_core::store::read(&crate::work::store().join("stash.txt"), 4 << 20).unwrap_or_default()).lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
         if v.is_empty() { return; }
         *self.stash.borrow_mut() = v.clone();
         self.work.later(move |_| v.into_iter().filter(|p| tide_core::dir::thrown_away(p)).collect::<Vec<_>>(), |a, gone| if !gone.is_empty() { a.stash.borrow_mut().retain(|p| !gone.contains(p)); a.keep_stash(); });
@@ -1212,6 +1227,7 @@ impl App {
                 self.work.push(Job::Op(Op::Renames(v)));
             }
             Act::Reach(p) => self.reach(p),
+            Act::Pass => { if let Place::Dir(d) = &self.place { self.work.pass(d.clone()) } self.problem = None; self.want_trail(); self.reload(); }
             Act::In("Terminal", p) => self.shell_at(&p),
             Act::In(what, p) => self.open_in(what, &p),
             Act::OpenIn(what) => { let p = if what != "T3 Code" { one.map(|i| i.path).filter(|p| !cmds::unreal(p)).or_else(|| self.target()) } else { self.target() }; if let Some(p) = p { self.open_in(what, &p) } }

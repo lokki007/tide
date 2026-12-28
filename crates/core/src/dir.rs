@@ -180,6 +180,14 @@ pub fn strays(p: &Path) -> bool {
     for a in v.into_iter().rev().skip(1) { if !here(a) { return slippery(p); } if leads_out(a) { return true; } }
     false
 }
+/// Whether a link on the way to `p`, or `p` itself, leads to another computer or can't be followed. What is written with the name of
+/// that computer is no secret, and what is not there leads nowhere.
+pub fn abroad(p: &Path) -> bool {
+    if p.to_string_lossy().starts_with(r"\\") { return false; }
+    let v: Vec<&Path> = p.ancestors().collect();
+    for a in v.into_iter().rev().skip(1) { match itself(a) { Err(_) => return false, Ok(m) => if m.file_type().is_symlink() && leads_out(a) { return true; } } }
+    false
+}
 /// Whether it is written with the letter of a drive that belongs to this PC: a stick, a disk, a disc or memory. The letter of a
 /// place on another computer looks just the same. Nothing is asked for on the drive.
 pub fn own_drive(p: &Path) -> bool {
