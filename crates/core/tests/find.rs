@@ -100,8 +100,8 @@ fn leaving_out_and_patterns() {
     let a = ask("report -draft -\"two words\" \"exact phrase\" *.pdf");
     assert_eq!(a.said(), ["not draft", "not \"two words\"", "\"exact phrase\"", "*.pdf"]);
     assert_eq!((a.not.len(), a.like.len(), a.words), (2, 1, vec!["report".to_string(), "exact phrase".to_string()]));
-    // A dash between words is only a dash, and quotes keep a word from being understood.
-    assert_eq!(ask("Band - Album").words, ["Band", "-", "Album"]);
+    // A dash between words says nothing, and quotes keep a word from being understood.
+    assert_eq!(ask("Band - Album").words, ["Band", "Album"]);
     assert_eq!((ask("\"march\"").since, ask("the \"video\"").kind), (0, None));
     // In a folder called so, everything would be left out otherwise.
     let mut w = ask("report -work");
@@ -130,7 +130,7 @@ fn marks_and_inside() {
     assert_eq!(i("inside:Tax").as_deref(), Some("Tax"));
     assert_eq!(i("inside: \"two words\" more").as_deref(), Some("\"two words\" more"));
     assert_eq!(i("inside: march #define what?").as_deref(), Some("march #define what?"));
-    assert_eq!(i("inside:"), None);
+    assert_eq!(i("inside:").as_deref(), Some(""));
     let a = ask("pdf last week inside: iban number over 1 MB -draft");
     assert_eq!((a.kind, a.inside.as_deref(), a.min, a.not.len(), a.since, a.words.len()), (Some(Kind::Pdf), Some("iban number"), MB + 1, 1, MID - 13 * DAY, 0));
     let a = ask("inside:\"over 1 GB\" notes");
@@ -240,7 +240,7 @@ fn slips_are_counted_right() {
         } }
         *d[w.len()].iter().min().unwrap()
     }
-    let abc: Vec<char> = "abcäб".chars().collect();
+    let abc: Vec<char> = "abcжб".chars().collect();
     let (mut hit, mut miss) = (0, 0);
     for _ in 0..3000 {
         let w: Vec<char> = (0..6 + next(5)).map(|_| abc[next(5)]).collect();
@@ -450,4 +450,44 @@ fn five_million_names() {
     for q in ["invioce", "hloiday bugdet", "abcdefgh ijklmnop", "invioce 2024", "letter from grandma about gardenning"] { let a = ask(q); println!("{}  near {q}", ms(&mut || v.near(&a, 200, now).len())); }
     println!("{}  totals", ms(&mut || v.totals().of(NONE).files as usize));
     println!("{}  large and old", ms(&mut || v.large_old(1 << 30, now - 100_000_000, 200).len()));
+}
+
+#[test]
+fn letters_with_marks_are_found_without_them() {
+    let mut m = Made::new();
+    let k = m.dir(NONE, "Köln");
+    m.file(k, "Straße.jpg", 1, 1000);
+    m.file(k, "Hauptstrasse.txt", 1, 1000);
+    m.file(NONE, "Ünïcode résumé.pdf", 1, 1000);
+    m.file(NONE, "resume.doc", 1, 1000);
+    // The way a Mac writes it.
+    m.file(NONE, "cafe\u{301}.txt", 1, 1000);
+    m.file(NONE, "Łódź Smørrebrød.txt", 1, 1000);
+    let f = |m: &Made| {
+        assert_eq!(m.all("strasse"), ["Hauptstrasse.txt", "Straße.jpg"]);
+        assert_eq!(m.all("koln strasse"), ["Hauptstrasse.txt", "Straße.jpg"]);
+        assert_eq!(m.all("unicode"), ["Ünïcode résumé.pdf"]);
+        assert_eq!(m.all("RESUME"), ["resume.doc", "Ünïcode résumé.pdf"]);
+        assert_eq!(m.all("cafe"), ["cafe\u{301}.txt"]);
+        assert_eq!(m.all("lodz smorrebrod"), ["Łódź Smørrebrød.txt"]);
+        assert_eq!(m.all("resume -unicode"), ["resume.doc"]);
+        // Who types the mark means it.
+        assert_eq!(m.has(&ask("résumé"))[0], "Ünïcode résumé.pdf");
+    };
+    f(&m);
+    let p = std::env::temp_dir().join(format!("tide-odd-{}", std::process::id()));
+    m.0.save(&p).unwrap();
+    let again = Made(Volume::load(&p).unwrap());
+    std::fs::remove_file(&p).unwrap();
+    f(&again);
+}
+#[test]
+fn a_line_alone_is_no_word_and_inside_needs_one() {
+    let mut m = Made::new();
+    m.file(NONE, "ann report.txt", 1, 1000);
+    m.file(NONE, "ann-lee.txt", 1, 1000);
+    for q in ["ann -", "- ann", "ann \u{2013}", "ann --"] { assert_eq!(m.all(q).len(), 2, "{q}"); }
+    assert_eq!(m.all("ann - report"), ["ann report.txt"]);
+    assert_eq!(m.all("\"-\""), ["ann-lee.txt"]);
+    for q in ["inside:", "inside:\"\"", "inside: -ann"] { let a = ask(q); assert_eq!((a.inside.as_deref(), a.heard[0].as_str()), (Some(""), "inside: \u{2026}"), "{q}"); }
 }

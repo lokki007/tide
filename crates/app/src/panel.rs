@@ -249,7 +249,7 @@ impl App {
             if n == 0 { return vec![Line::new("", "Nothing to undo here", |_| After::None)]; }
             u.iter().enumerate().rev().take(60).map(|(i, (no, d))| { let (no, after) = (*no, n - 1 - i); let l = Line::new("\u{E7A7}", d.said(), move |a| {
                 if after == 0 { a.undo_last(Some(no)); return After::None; }
-                a.ask("Undo this one and what came after it?", &format!("{} newer things are undone first, the last one first.", after), None, "Undo them all", move |a, _| { a.undo_to(no); After::None });
+                a.ask("Undo this one and what came after it?", &if after == 1 { "One newer thing is undone first.".to_string() } else { format!("{after} newer things are undone first, the last one first.") }, None, "Undo them all", move |a, _| { a.undo_to(no); After::None });
                 After::None
             }); if after > 0 { l.note(format!("and {after} after it")) } else { l } }).collect()
         })
@@ -328,7 +328,14 @@ impl App {
     pub fn columns_now(&self) -> Vec<Field> { let t = self.tag(); self.prefs.kept.iter().find(|k| k.place == t).and_then(|k| k.cols.clone()).unwrap_or_else(|| FIELDS.to_vec()) }
     pub fn columns_to(&mut self, c: Option<Vec<Field>>) { let t = self.tag(); self.prefs.keep(&t, |k| k.cols = c); }
     pub fn skip(&mut self, d: PathBuf) {
-        if let Some(i) = self.prefs.skip.iter().position(|p| colls::same(p, &d)) { self.prefs.skip.remove(i); self.say(&format!("{} is searched again", file_name(&d)), false) } else { self.prefs.skip.push(d.clone()); self.say(&format!("{} is left out of the search from now on", file_name(&d)), false) }
+        if let Some(i) = self.prefs.skip.iter().position(|p| colls::same(p, &d)) { self.prefs.skip.remove(i); self.say(&format!("{} is searched again", file_name(&d)), false); self.prefs.save(); self.wants(); return; }
+        let name = file_name(&d);
+        // A whole drive is more than anybody leaves out by a slip.
+        if d.parent().is_none() { self.ask(&format!("Leave all of {name} out of the search?"), "Nothing on it will be found any more. The settings show what is left out and bring it back.", None, "Leave it out", move |a, _| { a.skip_now(d.clone()); After::None }) } else { self.skip_now(d) }
+    }
+    fn skip_now(&mut self, d: PathBuf) {
+        self.say(&format!("{} is left out of the search. The settings bring it back", file_name(&d)), false);
+        self.prefs.skip.push(d);
         self.prefs.save();
         self.wants();
     }

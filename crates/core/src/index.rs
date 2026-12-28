@@ -34,6 +34,8 @@ pub struct Volume {
     fresh: HashMap<u64, u32>,
     base: u32,
     building: bool,
+    /// Those with a letter that is not on every keyboard, so that "strasse" finds "Straße".
+    odd: Vec<u32>,
 }
 fn key(parent: u32, lower: &[u8]) -> u64 {
     let mut h = 0xcbf29ce484222325u64 ^ parent as u64;
@@ -57,6 +59,19 @@ pub(crate) fn fold(name: &str) -> (Vec<u8>, Vec<usize>) {
     }
     (out, caps)
 }
+/// The letter without its marks: "é" is "e", "ß" is "ss". Only for names in small letters.
+pub fn plain(name: &[u8]) -> Vec<u8> {
+    const LIKE: [(&str, &str); 26] = [("a", "àáâãäåāăą"), ("ae", "æ"), ("c", "çćĉċč"), ("d", "ðďđ"), ("e", "èéêëēĕėęě"), ("g", "ĝğġģ"), ("h", "ĥħ"), ("i", "ìíîïĩīĭįı"), ("j", "ĵ"), ("k", "ķ"), ("l", "ĺļľŀł"), ("n", "ñńņňŉ"), ("o", "òóôõöøōŏőơ"), ("oe", "œ"), ("r", "ŕŗř"), ("s", "śŝşšș"), ("ss", "ß"), ("t", "ţťŧț"), ("th", "þ"), ("u", "ùúûüũūŭůűųư"), ("w", "ŵẁẃẅ"), ("y", "ýÿŷỳ"), ("z", "źżž"), ("i", "İ"), ("y", "Ÿ"), ("ss", "ẞ")];
+    static BY: std::sync::LazyLock<HashMap<char, &'static str>> = std::sync::LazyLock::new(|| LIKE.iter().flat_map(|(p, v)| v.chars().map(move |c| (c, *p))).collect());
+    let mut out = String::with_capacity(name.len());
+    for c in String::from_utf8_lossy(name).chars() {
+        // Some programs write the mark as a sign of its own behind the letter.
+        if c.is_ascii() { out.push(c) } else if ('\u{300}'..='\u{36f}').contains(&c) { } else if let Some(p) = BY.get(&c) { out.push_str(p) } else { out.push(c) }
+    }
+    out.into_bytes()
+}
+/// Whether the word is in the name, or in what the name is without the marks on its letters.
+fn has(name: &[u8], w: &memmem::Finder) -> bool { w.find(name).is_some() || !name.is_ascii() && w.find(&plain(name)).is_some() }
 /// A path below the root, and what is there now.
 pub type Seen = (String, Option<std::fs::Metadata>);
 /// Asks the disk, which may be slow, so do it before taking hold of the volume.
@@ -102,6 +117,7 @@ impl Volume {
         self.caps.resize(self.names.len().div_ceil(8), 0);
         for c in caps { let p = start + c; self.caps[p / 8] |= 1 << (p % 8); }
         let id = self.parent.len() as u32;
+        if !l.is_ascii() { self.odd.push(id); }
         let up = if parent == NONE { 0 } else { self.flags[parent as usize] & QUIET };
         self.ends.push(self.names.len() as u32);
         self.parent.push(parent);
@@ -203,7 +219,11 @@ impl Volume {
         if let Some(l) = &p.piece { return self.pass(l, None, p, limit, now); }
         if !p.words.is_empty() && p.like.is_empty() {
             // Any of the words may be the one in the name while the others name folders above it.
-            return (0..p.words.len()).flat_map(|n| self.pass(&p.words[n], Some(n), p, limit, now)).collect();
+            let mut out: Vec<(i32, u32)> = (0..p.words.len()).flat_map(|n| self.pass(&p.words[n], Some(n), p, limit, now)).collect();
+            // Typed without marks, it also means those with. There are few of them, so each is looked at.
+            let odd = self.odd.par_iter().copied().filter(|&i| { let l = self.lower(i); p.words.iter().any(|w| w.needle().is_ascii() && w.find(l).is_none() && has(l, w)) && self.fits(i, p) }).filter_map(|i| self.score(i, p, None, now).map(|s| (s, i))).collect();
+            out.extend(self.best(odd, limit, p));
+            return out;
         }
         // Only a kind, a size or a time was named: the newest of those.
         let bare = p.words.is_empty() && p.like.is_empty();
@@ -241,7 +261,7 @@ impl Volume {
         if p.not_like.iter().any(|l| like(l, self.lower(i))) { return false; }
         let mut up = i;
         while up != NONE && up != p.at {
-            if self.flags[up as usize] & DEAD != 0 || p.skip.contains(&up) || p.not.iter().any(|w| w.find(self.lower(up)).is_some()) { return false; }
+            if self.flags[up as usize] & DEAD != 0 || p.skip.contains(&up) || p.not.iter().any(|w| has(self.lower(up), w)) { return false; }
             up = self.parent[up as usize];
         }
         true
@@ -308,8 +328,11 @@ impl Volume {
         let name = self.lower(id);
         if self.flags[id as usize] & DEAD != 0 { return None; }
         let mut s = if p.like.is_empty() { 0 } else { 160 };
+        let bare = (!name.is_ascii()).then(|| plain(name));
         for (i, w) in p.words.iter().enumerate() {
-            let at = match lead { Some((l, pos)) if l == i => Some(pos), _ => w.find(name) };
+            let mut name = name;
+            let mut at = match lead { Some((l, pos)) if l == i => Some(pos), _ => w.find(name) };
+            if let (None, Some(b)) = (at, &bare) { at = w.find(b); name = b; }
             let long = w.needle().len();
             match at {
                 Some(p) => {
@@ -320,7 +343,7 @@ impl Volume {
                     else if p == 0 && name.get(long) == Some(&b'.') { s += 70 }
                 }
                 // A word may also name one of the folders above.
-                None => { if !self.above(id, |up| w.find(up).is_some()) { return None; } s += 40; }
+                None => { if !self.above(id, |up| has(up, w)) { return None; } s += 40; }
             }
         }
         Some(s + self.weight(id, now))
@@ -443,11 +466,12 @@ impl Volume {
         if v.ends.iter().any(|&e| !t.is_char_boundary(e as usize)) { return None; }
         for i in 0..c as u32 {
             if v.flags[i as usize] & DIR != 0 { let (a, n) = block(v.size[i as usize]); if a as u64 + n as u64 > c as u64 { return None; } }
+            if !v.lower(i).is_ascii() { v.odd.push(i); }
             if i >= v.base || v.parent[i as usize] == NONE { let k = key(v.parent[i as usize], v.lower(i)); v.fresh.insert(k, i); }
         }
         Some(v)
     }
-    pub fn bytes(&self) -> usize { self.names.len() + self.caps.len() + self.len() * (4 + 4 + 8 + 4 + 1) + self.fresh.capacity() * 17 }
+    pub fn bytes(&self) -> usize { self.names.len() + self.caps.len() + self.len() * (4 + 4 + 8 + 4 + 1) + self.odd.capacity() * 4 + self.fresh.capacity() * 17 }
 }
 /// What lies in a folder and below it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

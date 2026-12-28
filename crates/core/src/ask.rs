@@ -80,7 +80,8 @@ fn bits(q: &str) -> Vec<Bit> {
             b.text.push(c[i]);
             i += 1;
         }
-        if !b.text.trim().is_empty() { out.push(b); }
+        // A line between two words is no word.
+        if !b.text.trim().is_empty() && (b.quote.is_some() || b.minus || b.text.trim_matches(['-', '\u{2013}']) != "") { out.push(b); }
     }
     out
 }
@@ -269,7 +270,10 @@ impl Ask {
                     let mut all = if v.is_empty() { vec![] } else { vec![quote(&v)] };
                     // The rest belongs to it, up to something that is plainly about the file again.
                     while !quoted && i < b.len() && !b[i].minus && b[i].head().is_none() && !b[i].text.contains('*') && size(&low[i..]).is_none() { all.push(if b[i].quote.is_some() { quote(&b[i].text) } else { b[i].text.clone() }); i += 1; }
-                    if !all.is_empty() { let v = all.join(" "); heard.push((from, format!("inside: {v}"))); a.inside = Some(v); speech = true; }
+                    // Nothing to look for yet, so nothing is found: not every file there is.
+                    let v = all.join(" ");
+                    heard.push((from, format!("inside: {}", if v.is_empty() { "\u{2026}" } else { &v })));
+                    (a.inside, speech) = (Some(v), true);
                     continue;
                 }
                 if v.is_empty() && i < b.len() && !b[i].minus { v = b[i].text.clone(); i += 1; }

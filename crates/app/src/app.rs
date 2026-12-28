@@ -1064,6 +1064,15 @@ impl App {
         e.at = e.s.len() - if x.is_empty() { 0 } else { x.chars().count() + 1 };
         self.rename = Some((p.to_path_buf(), e));
     }
+    /// Whether this can be its name. If not, that is said and what was typed stays to be changed. Only looks at what is
+    /// on the screen, so it never waits for a disk.
+    fn name_goes(&mut self, p: &Path, name: &str) -> bool {
+        let n = rename::tidy(name);
+        let to = p.with_file_name(n);
+        let no = rename::wrong(n).or_else(|| (!colls::same(&to, p) && self.rows().iter().any(|r| colls::same(&r.path, &to))).then(|| "Something with that name is already there".into()));
+        if let Some(w) = &no { self.say(w, false) }
+        no.is_none()
+    }
     /// Something Windows did without telling: undo must not reach past it.
     pub fn outside(&mut self) { if !self.undo.borrow().is_empty() { self.can_undo(Done::Fixed("Windows did the last thing itself, so it can't be undone here. Press again for the one before".into())); } }
     pub fn act(&mut self, a: Act, ctrl: bool, shift: bool) -> After {
@@ -1238,13 +1247,14 @@ impl App {
             // On to the next one, with this name kept.
             if k == 0x09 {
                 let (p, n) = (p.clone(), e.text());
+                if !self.name_goes(&p, &n) { return After::None; }
                 self.rename = None;
                 let at = self.rows().iter().position(|r| r.path == p);
                 if n != p.file_name().unwrap_or_default().to_string_lossy() { self.work.push(Job::Op(Op::Rename(p, n))); }
                 if let Some(i) = at { let to = if shift { i.checked_sub(1) } else { Some(i + 1).filter(|i| *i < self.rows().len()) }; if let Some(q) = to.and_then(|i| self.rows().get(i)).map(|r| r.path.clone()).filter(|q| !cmds::unreal(q) && q.parent().is_some()) { self.pick(to.unwrap(), false, false); self.start_rename(&q); } }
                 return After::None;
             }
-            match k { 0x0D => { let (p, n) = (p.clone(), e.text()); self.rename = None; self.work.push(Job::Op(Op::Rename(p, n))) } 0x1B => self.rename = None, 0x56 if ctrl => { if let Some(t) = shell::clip_text(None) { e.put(t.lines().next().unwrap_or("")) } } _ => { e.key(k, ctrl, shift); } }
+            match k { 0x0D => { let (p, n) = (p.clone(), e.text()); if !self.name_goes(&p, &n) { return After::None; } self.rename = None; self.work.push(Job::Op(Op::Rename(p, n))) } 0x1B => self.rename = None, 0x56 if ctrl => { if let Some(t) = shell::clip_text(None) { e.put(t.lines().next().unwrap_or("")) } } _ => { e.key(k, ctrl, shift); } }
             return After::None;
         }
         if self.focus.is_some() { if let Some(r) = self.focus_key(k, shift) { return r; } }

@@ -867,12 +867,13 @@ pub fn run_op(owner: isize, op: Op) -> Out {
         Op::Bin(paths) => bin(owner, paths),
         Op::Put(paths, to, moving) => put(owner, paths, to, moving),
         Op::Rename(from, name) => {
+            let cut = name.trim_end().ends_with('.');
             let name = tide_core::rename::tidy(&name).to_string();
             if let Some(w) = tide_core::rename::wrong(&name) { return Err(w); }
             let to = from.with_file_name(&name);
             if to == from { return Ok((None, String::new())); }
             move_exact(&from, &to)?;
-            Ok((Some(Done::Renamed(from, to)), format!("Renamed to {name}")))
+            Ok((Some(Done::Renamed(from, to)), if cut { format!("Renamed to {name}, because Windows can't keep a dot at the end") } else { format!("Renamed to {name}") }))
         }
         Op::Renames(v) => {
             let v: Vec<(PathBuf, PathBuf)> = v.into_iter().map(|(p, n)| { let t = p.with_file_name(n); (p, t) }).filter(|(a, b)| a != b).collect();

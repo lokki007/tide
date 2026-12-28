@@ -376,7 +376,7 @@ impl Work {
         let mut told = std::time::Instant::now();
         let tell = |got: &[Item], more: bool| if !stop.load(SeqCst) { let mut v = got.to_vec(); if let Some(s) = q.sort { dir::arrange(&mut v, s, false); } self.tell(id, News::Hits(Hits { q: q.q.clone(), items: v, ms: t.elapsed().as_secs_f32() * 1000.0, more, said: first.said.clone(), close: first.close })); };
         tell(&[], true);
-        if let Some(words) = &whole.inside {
+        if let Some(words) = whole.inside.as_ref().filter(|w| !w.trim_matches(['"', ' ']).is_empty()) {
             let by: HashMap<PathBuf, &Item> = first.items.iter().filter(|i| !i.dir).map(|i| (i.path.clone(), i)).collect();
             let files = first.items.iter().filter(|i| !i.dir && !dir::leads_out(&i.path) && !dir::online(&i.path)).map(|i| i.path.clone());
             tide_core::grep::grep(files, words, stop, &mut |h| {
