@@ -28,7 +28,7 @@ def one(d):
     try: r=subprocess.run([f+r'\tide.exe']+args,env=env,capture_output=True,timeout=40); ok=b'ran:' in r.stdout and pic.encode() in r.stdout
     except subprocess.TimeoutExpired: ok=False
     return d,ok
-with ThreadPoolExecutor(6) as e: r=list(e.map(one,m))
+with ThreadPoolExecutor(10) as e: r=list(e.map(one,m))
 bad=[d for d,ok in r if not ok]
 print('taken from beside the program:',bad)
 sys.exit(bool(bad))
