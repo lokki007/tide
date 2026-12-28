@@ -54,7 +54,7 @@ pub fn rest() { let _ = DONE.wait_timeout_while(due(), std::time::Duration::from
 /// Whether Tide itself writes a file of this name into its folder. Anything else there is somebody else's.
 pub fn ours(n: &str) -> bool {
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
-    matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "marks-not-read.txt" | "stash.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt")
+    matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "marks-not-read.txt" | "marks-more.txt" | "stash.txt" | "stash-more.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt")
         || n.strip_suffix(".idx").is_some_and(|l| l.len() == 1 && l.as_bytes()[0].is_ascii_uppercase())
         || n.strip_prefix("marks-not-read (").and_then(|n| n.strip_suffix(").txt")).is_some_and(digits)
         || half(n)

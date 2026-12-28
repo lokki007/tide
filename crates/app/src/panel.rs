@@ -271,7 +271,7 @@ impl App {
             u.iter().enumerate().rev().take(60).map(|(i, (no, d))| { let (no, after, ids) = (*no, n - 1 - i, u[i..].iter().map(|x| x.0).collect::<Vec<_>>()); let l = Line::new("\u{E7A7}", d.said(), move |a| {
                 if after == 0 { a.undo_last(Some(no)); return After::None; }
                 let ids = ids.clone();
-                let fixed = a.undo.borrow().iter().any(|x| ids.contains(&x.0) && matches!(x.1, Done::Fixed(_)));
+                let fixed = a.undo.borrow().iter().any(|x| ids.contains(&x.0) && matches!(x.1, Done::Fixed(..)));
                 if fixed { a.ask("Undo this one and what came after it?", &format!("{after} newer things are undone first, but what can't be undone stays as it is."), None, "Undo them all", move |a, _| { a.undo_to(&ids); After::None }); return After::None; }
                 a.ask("Undo this one and what came after it?", &if after == 1 { "One newer thing is undone first.".to_string() } else { format!("{after} newer things are undone first, the last one first.") }, None, "Undo them all", move |a, _| { a.undo_to(&ids); After::None });
                 After::None
@@ -492,7 +492,7 @@ impl App {
             if !u[i..].iter().map(|x| x.0).eq(ids.iter().copied()) { drop(u); return self.say("Something else was done meanwhile. Look at the list again"); }
             u.drain(i..).rev().map(|x| x.1).collect()
         };
-        self.queue = v.into_iter().filter(|d| !matches!(d, Done::Fixed(_))).rev().collect();
+        self.queue = v.into_iter().filter(|d| !matches!(d, Done::Fixed(..))).rev().collect();
         self.next_undo()
     }
     pub fn next_undo(&mut self) { if let Some(d) = self.queue.pop() { if let Done::Coll(..) = d { self.uncoll(d); self.next_undo() } else { self.work.push(Job::Op(Op::Undo(d))) } } }

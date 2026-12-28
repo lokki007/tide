@@ -36,7 +36,10 @@ struct Entry { path: PathBuf, mark: Mark, id: Option<Id>, /// When it was delete
 #[derive(Default)]
 pub struct Marks { file: PathBuf, all: BTreeMap<String, Entry>, tags: Vec<Tag>, version: u32, more: Vec<String>, changed: bool, /// The file was there but could not be made sense of: it is kept beside the new one.
     strange: bool, /// The file is there and could not be read yet. Until it is, nothing takes its place.
-    blind: bool }
+    blind: bool, /// What went elsewhere, or came back, while the file could not be read: what stands in it has yet to follow.
+    waits: Vec<Step> }
+#[derive(Clone, Debug)]
+enum Step { Moved(Vec<(PathBuf, Option<PathBuf>)>, u32), Came(Vec<PathBuf>) }
 
 fn low(s: &str) -> String { s.to_lowercase() }
 /// How a path is looked up: capitals, slashes and a slash at the end make no difference. A name that is no proper text has no key.
@@ -51,6 +54,14 @@ impl Marks {
     /// Reads the file. A worker's job, though 100 000 entries take about 0.1 s. Never fails: what makes no sense is left out,
     /// and a file that is no such file at all is kept beside the new one.
     pub fn load(file: &Path) -> Marks {
+        let mut m = Marks::read(file);
+        if m.blind { return m; }
+        // What the last Tide could only write beside it.
+        let more = beside(file);
+        if dir::here(&more) { let n = Marks::read(&more); if n.blind { m.blind = true; return m; } m.join(n); m.changed = true; }
+        m
+    }
+    fn read(file: &Path) -> Marks {
         use std::io::Read;
         let mut m = Marks { file: file.into(), version: VERSION, ..Default::default() };
         let mut b = vec![];
@@ -58,9 +69,13 @@ impl Marks {
             Err(e) => { m.blind = e.kind() != std::io::ErrorKind::NotFound; return m; }
             Ok(f) => match f.take(MOST_BYTES).read_to_end(&mut b) { Err(_) => { m.blind = true; return m; } Ok(n) => if n as u64 == MOST_BYTES { m.strange = true; return m; } }
         }
-        let t = String::from_utf8_lossy(&b);
+        m.take_in(&String::from_utf8_lossy(&b));
+        m
+    }
+    fn take_in(&mut self, t: &str) {
+        let m = self;
         let mut lines = t.lines();
-        match lines.next().and_then(|l| l.trim().strip_prefix("tide-marks ")).and_then(|n| n.parse::<u32>().ok()) { Some(v) => m.version = v.max(VERSION), None => { m.strange = !b.is_empty(); return m; } }
+        match lines.next().and_then(|l| l.trim().strip_prefix("tide-marks ")).and_then(|n| n.parse::<u32>().ok()) { Some(v) => m.version = v.max(VERSION), None => { m.strange = !t.is_empty(); return; } }
         for l in lines.filter(|l| !l.is_empty()) {
             if let Some(r) = l.strip_prefix("tag=") {
                 let Some((c, n)) = r.split_once('\t') else { continue };
@@ -83,9 +98,12 @@ impl Marks {
                 if !e.path.is_absolute() || e.mark.empty() && e.more.is_empty() { continue; }
                 for t in &e.mark.tags { if m.tags.len() < MOST_TAGS && !m.tags.iter().any(|x| low(&x.name) == low(t)) { m.tags.push(Tag { name: t.clone(), colour: colour_of(t) }) } }
                 if let Some(k) = key(&e.path) { m.all.insert(k, e); }
-            } else { m.more.push(l.into()) }
+            } else if let Some(r) = l.strip_prefix("went=") {
+                let v: Vec<&str> = r.split('\t').collect();
+                let p = |s: &str| Some(PathBuf::from(percent(s))).filter(|p| p.is_absolute());
+                if let (Some(from), Some(now)) = (p(v[0]), v.get(2).and_then(|n| n.parse().ok())) { m.waits.push(Step::Moved(vec![(from, p(v[1]))], now)) }
+            } else if let Some(p) = l.strip_prefix("came=") { m.waits.push(Step::Came(vec![percent(p).into()])) } else { m.more.push(l.into()) }
         }
-        m
     }
     fn text(&self) -> String {
         use std::fmt::Write;
@@ -102,8 +120,22 @@ impl Marks {
             o.push('\n');
         }
         for x in &self.more { o.push_str(x); o.push('\n'); }
+        let p = |p: &Path| hide(&p.to_string_lossy());
+        for s in &self.waits { match s { Step::Moved(v, now) => for (a, b) in v { let _ = writeln!(o, "went={}\t{}\t{now}", p(a), b.as_deref().map(p).unwrap_or_default()); }, Step::Came(v) => for a in v { let _ = writeln!(o, "came={}", p(a)); } } }
         o
     }
+    /// What was marked elsewhere comes to what is known here about the same thing: nobody could take away what they did not see.
+    fn join(&mut self, mut m: Marks) {
+        for s in std::mem::take(&mut m.waits) { self.follow(&s) }
+        for t in m.tags { if !self.tags.iter().any(|x| low(&x.name) == low(&t.name)) { self.tags.push(t) } }
+        for (k, e) in m.all {
+            match self.all.get_mut(&k).filter(|o| o.gone == 0) {
+                Some(o) => { for t in e.mark.tags { if !o.mark.has(&t) { o.mark.tags.push(t) } } o.mark.star |= e.mark.star; o.id = e.id.or(o.id); o.gone = e.gone; }
+                None => { self.all.insert(k, e); }
+            }
+        }
+    }
+    fn follow(&mut self, s: &Step) { match s { Step::Moved(v, now) => self.moved(v, *now), Step::Came(v) => self.came(v) } }
     /// What is noted about it, if anything. Fast.
     pub fn get(&self, p: &Path) -> Option<&Mark> { self.all.get(&key(p)?).filter(|e| e.gone == 0 && !e.mark.empty()).map(|e| &e.mark) }
     /// Changes what is noted about it. Fast; nothing is written until `save`. False when this path can't have marks.
@@ -151,6 +183,8 @@ impl Marks {
     pub fn starred(&self) -> bool { self.all.values().any(|e| e.gone == 0 && e.mark.star) }
     /// Whether something is noted that is not written down yet.
     pub fn unsaved(&self) -> bool { self.changed }
+    /// Something was marked, and its file can't be read yet.
+    pub fn waiting(&self) -> bool { self.blind && self.changed }
     /// Takes a tag away from everything, also from what lies in the bin. Gives back the files that had it, so that it can be undone with `colour` and `tag`.
     pub fn drop_tag(&mut self, name: &str) -> Vec<PathBuf> {
         let v = self.with(|m| m.has(name));
@@ -172,6 +206,7 @@ impl Marks {
     /// Files that have another name or place now, or none: the marks go along, also those of everything below a folder.
     /// All of it counts as happening at once, so two files may change places. Fast for a few thousand moves.
     pub fn moved(&mut self, v: &[(PathBuf, Option<PathBuf>)], now: u32) {
+        if self.blind && !v.is_empty() { self.waits.push(Step::Moved(v.to_vec(), now)); self.changed = true; }
         let mut on: Vec<(PathBuf, Entry)> = vec![];
         for (from, to) in v {
             let Some(k) = key(from) else { continue };
@@ -186,7 +221,7 @@ impl Marks {
         for (p, mut e) in on { self.changed = true; if let Some(k) = key(&p) { e.path = p; self.all.insert(k, e); } }
     }
     /// Files that are back from the bin, as after an undo: their marks count again, also those below a folder.
-    pub fn came(&mut self, v: &[PathBuf]) { for k in v.iter().filter_map(|p| key(p)) { for i in self.below(&k) { if let Some(e) = self.all.get_mut(&i) { if e.gone > 0 { e.gone = 0; self.changed = true } } } } }
+    pub fn came(&mut self, v: &[PathBuf]) { if self.blind && !v.is_empty() { self.waits.push(Step::Came(v.to_vec())); self.changed = true; } for k in v.iter().filter_map(|p| key(p)) { for i in self.below(&k) { if let Some(e) = self.all.get_mut(&i) { if e.gone > 0 { e.gone = 0; self.changed = true } } } } }
 }
 fn under(from: &Path, to: &Path, p: &Path) -> PathBuf { let n = from.components().count(); let rest: PathBuf = p.components().skip(n).collect(); if rest.as_os_str().is_empty() { to.into() } else { to.join(rest) } }
 /// A colour for a tag nobody chose one for: the plain word when it is one, else one that is always the same for this name.
@@ -198,22 +233,30 @@ pub fn colour_of(tag: &str) -> u32 {
 static ONE: Mutex<()> = Mutex::new(());
 /// Another program had the file open when Tide began: this reads it after all. Whether something came of it. A worker's job.
 pub fn late(m: &Mutex<Marks>) -> bool { let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); hold(m).blind && see(m) }
-/// What was marked meanwhile comes to what the file says about the same thing: nobody could take away what they did not see.
 fn see(m: &Mutex<Marks>) -> bool {
     let file = hold(m).file.clone();
     let mut n = Marks::load(&file);
     if n.blind { return false; }
     let mut m = hold(m);
-    for t in std::mem::take(&mut m.tags) { if !n.tags.iter().any(|x| low(&x.name) == low(&t.name)) { n.tags.push(t) } }
-    for (k, e) in std::mem::take(&mut m.all) {
-        match n.all.get_mut(&k).filter(|o| o.gone == 0) {
-            Some(o) => { for t in e.mark.tags { if !o.mark.has(&t) { o.mark.tags.push(t) } } o.mark.star |= e.mark.star; o.id = e.id.or(o.id); o.gone = e.gone; }
-            None => { n.all.insert(k, e); }
-        }
-    }
-    n.changed = m.changed;
+    n.changed |= m.changed;
+    n.join(std::mem::take(&mut *m));
     *m = n;
     true
+}
+fn beside(file: &Path) -> PathBuf { file.with_file_name("marks-more.txt") }
+/// Tide ends, and the file still can't be read: what was marked is written beside it, and the next Tide puts the two together.
+pub fn aside(m: &Mutex<Marks>) -> std::io::Result<()> {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (file, text) = { let m = hold(m); if !m.waiting() { return Ok(()); } (beside(&m.file), m.text()) };
+    // The one before may have ended the same way.
+    let mut n = Marks::read(&file);
+    let mut own = Marks::default();
+    own.take_in(&text);
+    let waits = own.waits.clone();
+    let before = std::mem::take(&mut n.waits);
+    n.join(own);
+    n.waits = before.into_iter().chain(waits).collect();
+    crate::store::save(&file, n.text().as_bytes())
 }
 /// Writes the marks if something changed: first beside the old file, then in its place, so that a power cut leaves one of
 /// the two whole. A worker's job. The marks are only held for the moment it takes to write them down in memory.
@@ -224,7 +267,10 @@ pub fn save(m: &Mutex<Marks>) -> std::io::Result<()> {
     let (file, text, strange) = { let mut m = hold(m); if !m.changed { return Ok(()); } m.changed = false; (m.file.clone(), m.text(), std::mem::take(&mut m.strange)) };
     let r = (|| {
         if strange && dir::here(&file) { std::fs::rename(&file, crate::rename::free(file.parent().unwrap_or(Path::new("")), "marks-not-read.txt", false, &dir::here))?; }
-        crate::store::save(&file, text.as_bytes())
+        crate::store::save(&file, text.as_bytes())?;
+        let more = beside(&file);
+        if dir::here(&more) { std::fs::remove_file(more)?; }
+        Ok(())
     })();
     r.inspect_err(|_| { let mut m = hold(m); m.changed = true; m.strange |= strange; })
 }

@@ -671,13 +671,15 @@ fn may_end(h: HWND) -> bool {
     if busy { unsafe { let _ = windows::Win32::System::Shutdown::ShutdownBlockReasonCreate(h, &HSTRING::from(&*lang::tr("Tide is still copying files"))); } }
     !busy
 }
+/// The last things are written.
+fn closing() { for h in windows() { with(h, |a| a.stash_rest()); } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); }
 /// The person did not wait: whatever is on its way ends at the last whole file, and nothing half stays behind.
 fn ending(h: HWND, yes: bool) {
     unsafe { let _ = windows::Win32::System::Shutdown::ShutdownBlockReasonDestroy(h); }
     if !yes { return; }
     for f in shell::flows() { shell::cancel(f.id); }
     for _ in 0..40 { if !WORK.with(|w| w.borrow().as_ref().is_some_and(|w| w.busy.load(std::sync::atomic::Ordering::SeqCst) > 0)) { break; } let mut m = MSG::default(); unsafe { let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); } std::thread::sleep(std::time::Duration::from_millis(100)); }
-    WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() });
+    closing();
 }
 fn host() -> HWND { HWND(HOST.get() as _) }
 extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -701,7 +703,7 @@ extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_CLOSE if w.0 != 7 => LRESULT(0),
             // Quitting in the middle of a copy would cut a file in half: go out of sight, finish, then stop.
             WM_CLOSE if busy() => { for f in shell::flows() { if f.paused { shell::hold(f.id, false) } } remember(None); ENDING.set(true); for h in windows() { if seen(h) { keep(h); hide(h); } } SetTimer(Some(hwnd), 3, 500, None); LRESULT(0) }
-            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() }); shell::leave(0) }
+            WM_CLOSE => { remember(None); takeover::let_go(); tray(hwnd, NIM_DELETE); for h in windows() { if seen(h) { keep(h); } } closing(); shell::leave(0) }
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }

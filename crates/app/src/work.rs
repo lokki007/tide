@@ -72,8 +72,8 @@ pub enum News {
     /// Bytes, files, and whether that is all of it.
     Weight(PathBuf, u64, u64, bool),
     /// And whether it was something taken back, or done again after that.
-    /// Not taken back yet: somebody did something in this folder since, and it would go along.
-    Grew(shell::Done, PathBuf),
+    /// Not taken back yet: somebody did something with these since, and it would go along.
+    Grew(shell::Done, Vec<(PathBuf, Option<PathBuf>)>),
     /// This drive is gone.
     Parted(String),
     /// The stash of last time may be there to read now.
@@ -338,7 +338,7 @@ impl Work {
                 let _on = on;
                 unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
                 match j {
-                    Job::Op(shell::Op::Undo(d)) if d.grown().is_some_and(|p| { w.tell(id, News::Grew(d.clone(), p)); true }) => {}
+                    Job::Op(shell::Op::Undo(d)) if { let v = d.grown(); let ask = !v.is_empty(); if ask { w.tell(id, News::Grew(d.clone(), v)); } ask } => {}
                     Job::Op(o) => { let o = if let shell::Op::Sure(d) = o { shell::Op::Undo(d) } else { o };
                         let again = match &o { shell::Op::Undo(d) if d.stays() => Some(d.clone()), _ => None };
                         let back = matches!(o, shell::Op::Undo(_));
@@ -384,6 +384,8 @@ impl Work {
         self.stop.store(true, Relaxed);
         // A star that was given a moment ago.
         self.write_marks();
+        for _ in 0..20 { if !self.marks.hold().waiting() { break; } std::thread::sleep(Duration::from_millis(50)); if marks::late(&self.marks) { let _ = marks::save(&self.marks); } }
+        let _ = marks::aside(&self.marks);
         let (tx, rx) = mpsc::channel();
         for s in self.drives() { let tx = tx.clone(); named("last", move || { s.save(); let _ = tx.send(()); }); }
         drop(tx);

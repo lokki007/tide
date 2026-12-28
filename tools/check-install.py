@@ -36,6 +36,11 @@ def drop(key):
                 except OSError: break
         R.DeleteKey(R.HKEY_CURRENT_USER, key)
     except OSError: pass
+def hold(p):
+    # Nobody else may read, write or delete it until the answer is called.
+    k.CreateFileW.restype = C.c_void_p; k.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, C.c_void_p, W.DWORD, W.DWORD, C.c_void_p]; k.CloseHandle.argtypes = [C.c_void_p]
+    h = k.CreateFileW(p, 0x80000000, 0, None, 3, 0, None); assert h != C.c_void_p(-1).value
+    return lambda: k.CloseHandle(h)
 def wait(f):
     t = time.time()
     while time.time() - t < 15:
@@ -64,7 +69,9 @@ try:
     ok("the settings were kept", all(os.path.exists(os.path.join(store, n)) for n in ("tide.txt", "marks.txt", "C.idx")))
     ok("nothing is left among the temporary files", wait(lambda: not os.listdir(TMP)))
     ok("it comes back, with its place in the Start menu", run(EXE, "--install") == 0 and os.path.exists(menu))
+    held = hold(os.path.join(store, "marks.txt")); r = run(at, "--uninstall", "--quiet", "--all"); kept = r != 0 and os.path.exists(at) and entry() is not None; held()
     ok("with the settings as well this time", run(at, "--uninstall", "--quiet", "--all") == 0 and wait(lambda: not os.path.exists(os.path.dirname(at))) and not os.path.exists(menu))
+    ok("what another program has open keeps the rest here, and that is no success", kept)
     left = os.listdir(store) if os.path.isdir(store) else None
     ok(f"only files that aren't Tide's are still there {left if left != others else ''}", left == others and os.listdir(os.path.join(store, "kinds")) == ["file.personal"])
     ok("nothing is left among the temporary files", wait(lambda: not os.listdir(TMP)))

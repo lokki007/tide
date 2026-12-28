@@ -126,11 +126,42 @@ fn marks_somebody_holds_are_not_written_over() {
     let a = Marks::load(&f).get(Path::new("C:\\a.txt")).cloned().unwrap();
     assert!(a.star && a.has("amber"), "what it had stays beside what is new: {a:?}");
     assert!(!d.0.join("marks-not-read.txt").exists() && !late(&m));
+    // Moved while nobody could read it: its marks go along, and a new file of the old name has none.
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+    let m = Mutex::new(Marks::load(&f));
+    m.lock().unwrap().moved(&[("C:\\a.txt".into(), Some("C:\\new\\a.txt".into()))], 5);
+    assert!(m.lock().unwrap().waiting());
+    // Tide ends meanwhile: a star that was given waits beside the file for the next one.
+    m.lock().unwrap().star(Path::new("C:\\d.txt"), true);
+    aside(&m).unwrap();
+    drop(held);
+    save(&m).unwrap();
+    let n = Marks::load(&f);
+    assert!(n.get(Path::new("C:\\a.txt")).is_none() && n.get(Path::new("C:\\new\\a.txt")).is_some_and(|a| a.star && a.has("Amber")));
+    // Twice in a row, with a move in between.
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+    for (from, to) in [("C:\\b.txt", "C:\\mid.txt"), ("C:\\mid.txt", "C:\\100% b.txt")] {
+        let m = Mutex::new(Marks::load(&f));
+        m.lock().unwrap().moved(&[(from.into(), Some(to.into()))], 5);
+        m.lock().unwrap().tag(Path::new(to), "New", true);
+        aside(&m).unwrap();
+    }
+    drop(held);
+    let n = Mutex::new(Marks::load(&f));
+    assert!(n.lock().unwrap().get(Path::new("C:\\b.txt")).is_none());
+    n.lock().unwrap().moved(&[("C:\\100% b.txt".into(), Some("C:\\b.txt".into()))], 5);
+    assert!(n.lock().unwrap().get(Path::new("C:\\b.txt")).is_some_and(|b| b.star && b.has("New")));
+    save(&n).unwrap();
+    assert!(!d.0.join("marks-more.txt").exists());
+    let m = Mutex::new(Marks::load(&f));
+    m.lock().unwrap().moved(&[("C:\\new\\a.txt".into(), Some("C:\\a.txt".into()))], 5);
+    save(&m).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
     // Without a change it is taken in all the same.
     let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
     let m = Mutex::new(Marks::load(&f));
     drop(held);
-    assert!(late(&m) && m.lock().unwrap().len() == 3);
+    assert!(late(&m) && m.lock().unwrap().len() == 4 && t.contains("star"));
 }
 #[test]
 fn marks_go_along() {

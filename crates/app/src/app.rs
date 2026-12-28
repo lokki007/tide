@@ -46,13 +46,27 @@ pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<P
     With(PathBuf), Props(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook, /// A place only Windows has, such as This PC with its phones and cameras.
     Windows(String) }
 
+/// The stash, and what could only be written beside it.
+fn stash_files() -> (PathBuf, PathBuf) { let d = crate::work::store(); (d.join("stash.txt"), d.join("stash-more.txt")) }
 /// The stash as it was saved. `None` when it is there and can't be read just now.
 fn read_stash() -> Option<Vec<PathBuf>> {
-    match tide_core::store::read(&crate::work::store().join("stash.txt"), 4 << 20) {
-        Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => None,
-        t => Some(String::from_utf8_lossy(&t.unwrap_or_default()).lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect()),
+    let (f, more) = stash_files();
+    let mut v: Vec<PathBuf> = vec![];
+    for f in [f, more] {
+        match tide_core::store::read(&f, 4 << 20) {
+            Err(e) if !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData) => return None,
+            t => for l in String::from_utf8_lossy(&t.unwrap_or_default()).lines() {
+                if let Some((a, b)) = l.strip_prefix('\t').and_then(|l| l.split_once('\t')) { v = follow(v, &[(a.into(), Some(PathBuf::from(b)).filter(|b| b.is_absolute()))]); continue; }
+                let p = PathBuf::from(l);
+                if p.is_absolute() && !v.contains(&p) { v.push(p) }
+            },
+        }
     }
+    Some(v)
 }
+fn follow(v: Vec<PathBuf>, w: &[(PathBuf, Option<PathBuf>)]) -> Vec<PathBuf> { let now = moves(w); v.into_iter().filter_map(|p| now(&p).unwrap_or(Some(p))).collect() }
+/// What went elsewhere while the stash of last time could not be read.
+static WAITS: std::sync::Mutex<Vec<Vec<(PathBuf, Option<PathBuf>)>>> = std::sync::Mutex::new(vec![]);
 /// The stash of last time is there but could not be read.
 pub static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The lines between the pieces, which can be dragged.
@@ -609,7 +623,13 @@ impl App {
             CollDo::Icon(id) => if let Some(i) = at(self, &id) { let c = &mut self.prefs.colls[i]; c.icon = (c.icon + 1) % colls::ICONS.len() },
             CollDo::Only(id, g) => if let Some(i) = at(self, &id) { self.prefs.colls[i].only = g },
             CollDo::Deep(id) => if let Some(i) = at(self, &id) { let c = &mut self.prefs.colls[i]; c.deep = !c.deep },
-            CollDo::Colour(id, n) => if let Some(s) = at(self, &id).and_then(|i| self.prefs.colls[i].from.get_mut(n)) { let k = colls::COLOURS.iter().position(|c| *c == s.colour).map_or(0, |k| k + 1); s.colour = colls::COLOURS[k % colls::COLOURS.len()] },
+            CollDo::Colour(id, n) => if let Some(from) = at(self, &id).map(|i| &mut self.prefs.colls[i].from).filter(|f| n < f.len()) {
+                // The next one that no other folder in it has, as long as there is one.
+                let all = colls::COLOURS;
+                let k = all.iter().position(|c| *c == from[n].colour).map_or(0, |k| k + 1);
+                let c = (0..all.len()).map(|i| all[(k + i) % all.len()]).find(|c| !from.iter().any(|s| s.colour == *c)).unwrap_or(all[k % all.len()]);
+                from[n].colour = c;
+            },
             CollDo::Drop(id, n) => if let Some(i) = at(self, &id).filter(|&i| n < self.prefs.colls[i].from.len()) {
                 let was = self.prefs.colls[i].clone();
                 let t = was.label(n);
@@ -923,7 +943,7 @@ impl App {
                 // A window out of sight reads its folder again when it is shown.
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
                 News::Kept(d) => self.unspoilt(d),
-                News::Grew(d, p) => self.grew(d, &p),
+                News::Grew(d, v) => self.grew(d, &v),
                 News::Stash => self.keep_stash(),
                 News::Parted(r) => {
                     let off = |a: &mut App| {
@@ -980,7 +1000,7 @@ impl App {
                     None => {}
                 }
                 if let Some(o) = &mut self.other { o.want = self.want.clone(); }
-                let can = can && !matches!(d, Some(Done::Fixed(_)));
+                let can = can && !matches!(d, Some(Done::Fixed(..)));
                 let no = d.map(|d| self.can_undo(d)).filter(|_| can);
                 if !words.is_empty() { self.say(&words); if let Some(t) = &mut self.toast { t.2 = no; } if no.is_some() { self.beat(Beat::Done) } }
                 if back { self.next_undo(); }
@@ -995,7 +1015,9 @@ impl App {
     fn rejoin(&mut self, v: &[(PathBuf, Option<PathBuf>)]) {
         if v.is_empty() { return; }
         let now = moves(v);
-        let any = { let mut s = self.stash.borrow_mut(); let was = s.clone(); s.retain_mut(|p| match now(p) { Some(Some(n)) => { *p = n; true } Some(None) => false, None => true }); was != *s };
+        let late = UNREAD.load(std::sync::atomic::Ordering::Relaxed);
+        if late { WAITS.lock().unwrap_or_else(|e| e.into_inner()).push(v.to_vec()); }
+        let any = late | { let mut s = self.stash.borrow_mut(); let was = s.clone(); s.retain_mut(|p| match now(p) { Some(Some(n)) => { *p = n; true } Some(None) => false, None => true }); was != *s };
         if any { self.keep_stash() }
         let mut any = false;
         let mut follow = |p: &mut PathBuf| if let Some(Some(n)) = now(p) { *p = n; any = true; };
@@ -1044,10 +1066,14 @@ impl App {
     /// It could not be taken back, so it stands in its line again, on top of those that were to follow.
     pub fn unspoilt(&mut self, d: Done) { if matches!(d, Done::Undone(..)) { self.redo.borrow_mut().push(d) } else { self.wait_on(); self.can_undo(d); } }
     /// Undoing would take something along that came later. That is asked first; until then the step stands in its line again.
-    fn grew(&mut self, d: Done, p: &Path) {
+    fn grew(&mut self, d: Done, v: &[(PathBuf, Option<PathBuf>)]) {
         let redo = matches!(d, Done::Undone(..));
         let n = if redo { self.redo.borrow_mut().push(d); None } else { self.wait_on(); Some(self.can_undo(d)) };
-        self.ask(&format!("Something in {} has changed since", p.file_name().unwrap_or(p.as_os_str()).to_string_lossy()), "What was added or changed there goes along, to where the folder was before or to the Recycle Bin.", None, "Go on", move |a, _| {
+        let tr = crate::lang::tr;
+        let mut t = tr("What was added or changed goes along:").into_owned();
+        for (p, to) in v.iter().take(6) { t.push_str(&format!("\n{} \u{2192} {}", shell::place(p), to.as_deref().and_then(Path::parent).map_or_else(|| tr("Recycle Bin").into_owned(), shell::place))); }
+        if v.len() > 6 { t.push_str(&format!("\n+{}", v.len() - 6)); }
+        self.ask("Something has changed since", &t, None, "Go on", move |a, _| {
             let d = match n { Some(n) => { let mut u = a.undo.borrow_mut(); u.iter().position(|x| x.0 == n).map(|i| u.remove(i).1) } None => a.redo.borrow_mut().pop() };
             match d { Some(d) => { a.toast = None; a.work.push(Job::Op(Op::Sure(d))) } None => a.say("Something else was done meanwhile. Look at the list again") }
             After::None
@@ -1138,14 +1164,31 @@ impl App {
         if UNREAD.load(std::sync::atomic::Ordering::Relaxed) {
             // What was in it comes first, and what was put there meanwhile after it.
             let Some(mut v) = read_stash() else { return };
+            // What was moved meanwhile, these did not hear of.
+            for w in std::mem::take(&mut *WAITS.lock().unwrap_or_else(|e| e.into_inner())) { v = follow(v, &w); }
             UNREAD.store(false, std::sync::atomic::Ordering::Relaxed);
             let mut s = self.stash.borrow_mut();
             v.extend(s.drain(..).filter(|p| !v.contains(p)).collect::<Vec<_>>());
             *s = v;
         }
-        let t: String = self.stash.borrow().iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.chars().any(char::is_control)).map(|p| p + "\n").collect();
-        tide_core::store::later(crate::work::store().join("stash.txt"), t.into());
+        let (f, more) = stash_files();
+        // What the last Tide could only write beside it is in there now, too.
+        if more.exists() { if tide_core::store::save(&f, self.stash_text().as_bytes()).is_ok() { let _ = std::fs::remove_file(more); } }
+        else { tide_core::store::later(f, self.stash_text().into()); }
         NUDGE.set(true);
+    }
+    fn stash_text(&self) -> String { self.stash.borrow().iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.chars().any(char::is_control)).map(|p| p + "\n").collect() }
+    /// Tide ends. What was put in the stash while its file could not be read goes in now, or beside it for the next time.
+    pub fn stash_rest(&self) {
+        let late = || UNREAD.load(std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..20 { if !late() { return; } self.keep_stash(); if late() { std::thread::sleep(std::time::Duration::from_millis(50)); } }
+        if !late() { return; }
+        let more = stash_files().1;
+        // The one before may have ended the same way.
+        let mut t = String::from_utf8_lossy(&tide_core::store::read(&more, 4 << 20).unwrap_or_default()).into_owned();
+        for (a, b) in WAITS.lock().unwrap_or_else(|e| e.into_inner()).iter().flatten() { t.push_str(&format!("\t{}\t{}\n", a.display(), b.as_deref().map(|b| b.display().to_string()).unwrap_or_default())); }
+        t.push_str(&self.stash_text());
+        if !t.is_empty() { let _ = tide_core::store::save(&more, t.as_bytes()); }
     }
     /// What was thrown away meanwhile leaves the stash. A drive that isn't there now may come back, so its files stay.
     fn fetch_stash(&mut self) {
@@ -1154,6 +1197,7 @@ impl App {
         for _ in 0..20 { if t.is_some() { break; } std::thread::sleep(std::time::Duration::from_millis(50)); t = read_stash(); }
         UNREAD.store(t.is_none(), std::sync::atomic::Ordering::Relaxed);
         let v = t.unwrap_or_default();
+        if stash_files().1.exists() && !UNREAD.load(std::sync::atomic::Ordering::Relaxed) { *self.stash.borrow_mut() = v.clone(); self.keep_stash(); }
         if v.is_empty() { return; }
         *self.stash.borrow_mut() = v.clone();
         self.work.later(move |_| v.into_iter().filter(|p| tide_core::dir::thrown_away(p)).collect::<Vec<_>>(), |a, gone| if !gone.is_empty() { a.stash.borrow_mut().retain(|p| !gone.contains(p)); a.keep_stash(); });
@@ -1291,7 +1335,7 @@ impl App {
         no.is_none()
     }
     /// Something Windows did without telling: undo must not reach past it.
-    pub fn outside(&mut self) { if !self.undo.borrow().is_empty() { self.can_undo(Done::Fixed("Windows did the last thing itself, so it can't be undone here. Press again for the one before".into())); } }
+    pub fn outside(&mut self) { if !self.undo.borrow().is_empty() { self.can_undo(Done::Fixed("Windows did the last thing itself, so it can't be undone here. Press again for the one before".into(), vec![])); } }
     pub fn act(&mut self, a: Act, ctrl: bool, shift: bool) -> After {
         let one = self.cur.and_then(|c| self.rows().get(c)).cloned();
         match a {

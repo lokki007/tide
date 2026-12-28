@@ -136,9 +136,10 @@ pub fn remove(quiet: bool, all: bool) -> i32 {
     if !stop_the_other(Duration::from_secs(30), false) { return no("Tide is still busy with your files. Let it finish, then remove it"); }
     // First Windows gets its folders back. Without that the program has to stay, or folders would open with nothing.
     if crate::takeover::give_back().is_err() { return no("Windows did not allow to give the folders back, so Tide stays"); }
+    // As long as something of it stays, the program does as well, so that it can be tried again.
+    if all && !forget(&crate::work::store()) { return no("Another program has some of Tide's own files open. Close it and remove Tide again"); }
     crate::takeover::forget_start();
     if let Some(l) = link() { if crate::shell::shortcut(&l).is_some_and(|(t, _)| tide_core::dir::same(Path::new(&t), &to)) { let _ = std::fs::remove_file(l); } }
-    if all { forget(&crate::work::store()); }
     if std::env::current_exe().is_ok_and(|me| tide_core::dir::same(&me, &to)) { if hand_over(&to).is_err() { return no("The program itself could not be removed. It can be deleted by hand"); } } else { sweep(&to); }
     drop_key(ENTRY);
     // What Windows wrote down about this very file.
@@ -148,12 +149,24 @@ pub fn remove(quiet: bool, all: bool) -> i32 {
     for k in [r"Compatibility Assistant\Store", "Layers"] { drop_value(&format!(r"Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\{k}"), &me) }
     0
 }
-/// Everything Tide writes for itself, and nothing somebody else put there.
-fn forget(d: &Path) {
-    for (d, kinds) in [(d.join("kinds"), true), (d.to_path_buf(), false)] {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() { let n = e.file_name().to_string_lossy().into_owned(); if kinds && (n == "file" || n.starts_with("file.")) && e.metadata().is_ok_and(|m| m.len() == 0) || !kinds && tide_core::store::ours(&n) { let _ = std::fs::remove_file(e.path()); } }
-        let _ = std::fs::remove_dir(&d);
+/// Everything Tide writes for itself, and nothing somebody else put there. Whether all of it is gone.
+fn forget(d: &Path) -> bool {
+    for t in 0.. {
+        let mut left = false;
+        for (d, kinds) in [(d.join("kinds"), true), (d.to_path_buf(), false)] {
+            for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                let ours = if kinds { (n == "file" || n.starts_with("file.")) && e.metadata().is_ok_and(|m| m.len() == 0) } else { tide_core::store::ours(&n) && e.file_type().is_ok_and(|t| !t.is_dir()) };
+                if ours && std::fs::remove_file(e.path()).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) { left = true; }
+            }
+            let _ = std::fs::remove_dir(&d);
+        }
+        // Whoever looks for viruses may have one open for a moment.
+        if !left { return true; }
+        if t == 20 { return false; }
+        std::thread::sleep(Duration::from_millis(150));
     }
+    false
 }
 /// The program and what updates left beside it. The folder goes when it is empty then.
 fn sweep(exe: &Path) {

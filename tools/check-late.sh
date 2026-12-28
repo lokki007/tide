@@ -63,14 +63,21 @@ freed() {
     is "once it can be read, both are in it" "$W\\a\\x.txt $W\\a\\y.txt" "$(tr -d '\r' < "$P/freed/store/stash.txt" | tr '\n' ' ' | sed 's/ $//')"
     M=$(grep 'x.txt' "$P/freed/store/marks.txt"); says "a file keeps its tag" "tag=Amber" "$M"; says "beside its new star" "star" "$M"
 }
+gone_on() {
+    # Moved, and Tide ended, while neither could be read. An unrelated file then gets the old name.
+    grab gone_on 16; T gone_on "go $W\\a" "wait 300" "move $W\\a\\x.txt|$W\\c" "done" "wait 200" "pick y.txt" "run stash" "run star" "wait 200" "close" >/dev/null; [ -e "$P/gone_on/ready" ] && kill -0 $H 2>/dev/null && ok "it ended before the other program did" || no "too slow" ""; wait $H
+    O=$(T gone_on "go $W\\a" "wait 500" "say x" "close"); is "what was put there is there the next time, and what was moved is followed" "$W\\c\\x.txt $W\\a\\y.txt" "$(tr -d '\r' < "$P/gone_on/store/stash.txt" | tr '\n' ' ' | sed 's/ $//')"; says "and so is the star" "star" "$(grep 'y.txt' "$P/gone_on/store/marks.txt")"; says "and the tag" "$W\\c\\x.txt	tag=Amber" "$(cat "$P/gone_on/store/marks.txt")"; is "nothing is left beside them" "" "$(ls "$P/gone_on/store" | grep more)"
+    grab follows 4; T follows "go $W\\a" "wait 300" "move $W\\a\\x.txt|$W\\c" "done" "wait 5000" "pick y.txt" "run stash" "run star" "wait 300" "close" >/dev/null; wait $H
+    is "the stash follows what was moved meanwhile" "$W\\c\\x.txt $W\\a\\y.txt" "$(tr -d '\r' < "$P/follows/store/stash.txt" | tr '\n' ' ' | sed 's/ $//')"; says "and so does the tag" "$W\\c\\x.txt	tag=Amber" "$(cat "$P/follows/store/marks.txt")"
+}
 since() {
     new since; mkdir -p "$P/since/b/Book"; echo x > "$P/since/b/Book/x.txt"
     # Something is put into the folder that was moved, and then the move is taken back.
     ( while [ ! -e "$P/since/a/Book/x.txt" ]; do sleep 0.05; done; sleep 0.5; echo later > "$P/since/a/Book/later.txt" ) &
     O=$(T since "go $W\\a" "wait 300" "move $W\\b\\Book|$W\\a" "done" "wait 2000" "key ctrl+5A" "wait 500" "panel" "key 1b" "wait 200" "undo" "key ctrl+5A" "wait 700" "panel" "key 0D" "done" "undo"); wait
-    says "what came in since is asked about" "Something in Book has changed since" "$O"; says "no leaves it as it is, and it can still be undone" 'undo ["Moved Book to a"] redo 0' "$O"
+    says "what came in since is asked about" "Something has changed since" "$O"; says "no leaves it as it is, and it can still be undone" 'undo ["Moved Book to a"] redo 0' "$O"
     says "and yes takes it along" 'undo [] redo 1' "$O"; is "all of it is there" "b/Book/later.txt b/Book/x.txt " "$(there since)"
 }
-for f in late back colls words blocks gone held freed since; do $f > "$P/$f.out" & done; wait
+for f in late back colls words blocks gone held freed gone_on since; do $f > "$P/$f.out" & done; wait
 cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
 [ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

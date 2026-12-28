@@ -82,7 +82,7 @@ pub fn run(args: &[String]) -> Result<()> {
             "clip" => println!("clip {:?} files {:?} picture {}", crate::shell::clip_text(None), crate::shell::clip_files(), unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(8).is_ok() }),
             "link" => a.link(v),
             "part" => a.work.part(v),
-            "close" => a.work.close(),
+            "close" => { a.stash_rest(); a.work.close() }
             "looked" => println!("looked {}", a.look_words()),
             "names" => println!("names {:?}", a.rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>()),
             "cuts" => println!("cuts {:?}", crate::shell::cut_now()),

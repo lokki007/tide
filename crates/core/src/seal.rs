@@ -9,7 +9,8 @@ use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seal { id: Option<Id>, made: u64, size: u64, written: u64, /// When this was noted, on the clock that files use.
     at: u64 }
-fn clock() -> u64 { std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_nanos() as u64 / 100 + 116_444_736_000_000_000) }
+/// The clock of the disks. The finer one is a little ahead of it.
+fn clock() -> u64 { unsafe { let mut t: FILETIME = std::mem::zeroed(); windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut t); (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64 } }
 impl Seal {
     /// A worker's job. `None` when it is not there.
     pub fn of(p: &Path) -> Option<Seal> {
@@ -30,26 +31,46 @@ impl Seal {
             _ => self.dated(&f),
         }
     }
-    /// Whether something came into this folder since, or left it, at whatever depth. `inside`: or was written in.
-    /// Looked for two seconds at most.
-    pub fn stirred(&self, p: &Path, inside: bool) -> bool {
+    /// Whether something was done since with this file, or in this folder at whatever depth: written, added or taken away.
+    /// When that can't be found out in three seconds, the answer is yes.
+    pub fn stirred(&self, p: &Path) -> bool {
         let t = std::time::Instant::now();
+        let folder = |m: &std::fs::Metadata| m.is_dir() && !m.file_type().is_symlink();
+        match dir::itself(p) { Err(_) => return dir::here(p), Ok(m) if !folder(&m) => return !self.untouched(p), _ => {} }
         let mut todo = vec![p.to_path_buf()];
         while let Some(d) = todo.pop() {
-            let Ok(m) = dir::itself(&d) else { continue };
-            if !m.is_dir() || m.file_type().is_symlink() { continue; }
-            if m.last_write_time() > self.at { return true; }
-            for e in std::fs::read_dir(dir::exact(&d)).into_iter().flatten().flatten() {
-                if t.elapsed().as_secs() >= 2 { return false; }
-                let Ok(m) = e.metadata() else { continue };
-                if m.is_dir() { todo.push(d.join(e.file_name())) } else if inside && m.last_write_time() > self.at { return true; }
-            }
+            // A folder's own name may have been another one meanwhile, which says nothing about what is in it.
+            if t.elapsed().as_secs() >= 3 || dir::itself(&d).map_or(true, |m| m.last_write_time() > self.at) { return true; }
+            let mut new = false;
+            if changes(&d, |name, attrs, at| {
+                if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 && attrs & FILE_ATTRIBUTE_REPARSE_POINT == 0 { todo.push(d.join(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(name))) } else { new |= at > self.at }
+            }).is_err() || new { return true; }
         }
         false
     }
     fn dated(&self, f: &std::fs::File) -> bool { f.metadata().is_ok_and(|m| m.creation_time() == self.made) }
     /// Still that one, with nothing written in it since.
     pub fn untouched(&self, p: &Path) -> bool { Seal::of(p).is_some_and(|s| s.size == self.size && s.written == self.written) && self.same(p) }
+}
+/// What lies in a folder, and when Windows last saw something happen to it. A program can give a file any day it likes, but not that one.
+fn changes(d: &Path, mut f: impl FnMut(&[u16], u32, u64)) -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let h = std::fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY).share_mode(7).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(dir::exact(d))?;
+    let mut b = vec![0u64; 8 << 10];
+    loop {
+        if unsafe { GetFileInformationByHandleEx(h.as_raw_handle(), FileFullDirectoryInfo, b.as_mut_ptr() as *mut _, (b.len() * 8) as u32) } == 0 {
+            let e = std::io::Error::last_os_error();
+            return if e.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) { Ok(()) } else { Err(e) };
+        }
+        let mut at = 0usize;
+        loop {
+            // SAFETY: Windows filled the buffer with entries of this kind, each at the distance the one before it says.
+            let (i, name) = unsafe { let i = &*((b.as_ptr() as *const u8).add(at) as *const FILE_FULL_DIR_INFO); (i, std::slice::from_raw_parts(std::ptr::addr_of!(i.FileName) as *const u16, i.FileNameLength as usize / 2)) };
+            if !matches!(name, [46] | [46, 46]) { f(name, i.FileAttributes, i.ChangeTime.max(i.LastWriteTime) as u64); }
+            if i.NextEntryOffset == 0 { break; }
+            at += i.NextEntryOffset as usize;
+        }
+    }
 }
 /// Whether the file with this number is still somewhere on the drive that `near` is on.
 fn lives(near: &std::fs::File, file: u128) -> bool {
