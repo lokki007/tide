@@ -193,15 +193,16 @@ fn noted(g: &Gfx, b: &[Block], k: f32, wide: f32, th: &Theme, col: &[Col; 8], ri
             Block::Item { depth, mark, runs: r } => { let (text, inks, links) = runs(r, false); let sign = match mark { Mark::Dot => "\u{2022}".into(), Mark::Number(n) => format!("{n}."), Mark::Box(on) => if *on { "\u{2713}" } else { "\u{25CB}" }.into(), Mark::On => String::new() }; put(Para { text, inks, links, k, x: (26.0 + *depth as f32 * 22.0) * k, sign: Some(sign), ..Default::default() }, 5.0 * first, &mut y) }
             Block::Quote(d, r) => { let (text, inks, links) = runs(r, false); put(Para { text, inks, links, k, x: 16.0 * *d as f32 * k, bar: *d, ..Default::default() }, 9.0 * first, &mut y) }
             Block::Code(w, lines) => { let (lang, mut s) = (code::tongue(w), Default::default()); y += 10.0 * k; for l in lines.iter().take(4000) { let (v, n) = code::colour(lang, l, s); s = n; let mut at = 0; let ink = v.into_iter().map(|(len, w)| { let i = Ink { from: units(&l[..at]), len: units(&l[at..at + len]), col: Some(col[w as usize]), ..Default::default() }; at += len; i }).collect(); put(Para { text: l.clone(), inks: ink, font: Some(Font::Mono), k, x: 12.0 * k, back: true, ..Default::default() }, 0.0, &mut y); } y += 8.0 * k; }
-            Block::Table { rows, .. } => {
+            Block::Table { rows, sides } => {
                 let cells: Vec<Vec<String>> = rows.iter().take(400).map(|r| r.iter().map(|c| c.iter().map(|r| r.text.as_str()).collect::<String>().replace('\n', " ")).collect()).collect();
                 let mut w: Vec<usize> = vec![];
                 for r in &cells { for (i, c) in r.iter().enumerate() { let n = c.chars().count().min(46); if i == w.len() { w.push(n) } else { w[i] = w[i].max(n) } } }
                 y += 10.0 * k;
                 for (n, r) in cells.iter().enumerate() {
-                    let t = r.iter().enumerate().map(|(i, c)| { let c: String = if c.chars().count() > 46 { c.chars().take(45).collect::<String>() + "\u{2026}" } else { c.clone() }; format!("{c:<n$}", n = w[i]) }).collect::<Vec<_>>().join("  \u{2502}  ");
+                    let t = r.iter().enumerate().map(|(i, c)| { let c: String = if c.chars().count() > 46 { c.chars().take(45).collect::<String>() + "\u{2026}" } else { c.clone() }; let n = w[i]; match sides.get(i) { Some(notes::Side::Right) => format!("{c:>n$}"), Some(notes::Side::Middle) => format!("{c:^n$}"), _ => format!("{c:<n$}") } }).collect::<Vec<_>>().join("    ");
                     let u = units(&t);
                     put(Para { text: t, inks: vec![Ink { from: 0, len: u, bold: n == 0, ..Default::default() }], font: Some(Font::Mono), k, x: 12.0 * k, w: Some(20_000.0), back: true, ..Default::default() }, 0.0, &mut y);
+                    if n == 0 { put(Para { rule: true, ..Default::default() }, 2.0, &mut y); y += 3.0 * k; }
                 }
                 y += 8.0 * k;
             }

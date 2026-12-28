@@ -487,6 +487,7 @@ fn about(a: &mut App, v: &mut V, p: &mut Pen) {
     opt(a, v, p, "Your settings as a file", "To keep, or to take to another PC. Without searches, folders you only opened, tags, notes, or text from screenshots. Before a file is taken over you see what would change.", Ctl::Buttons(&[("Save", Act::Cmd("save-settings")), ("Take from a file", Act::Cmd("load-settings"))]));
     say(v, p, "A file explorer for Windows. Free for everybody, and open: anybody may read, change and share how it is made (MIT licence).");
     opt(a, v, p, "The project", "Opens in your browser.", Ctl::Buttons(&[("How it is made", Act::Do("page")), ("New versions", Act::Do("news"))]));
+    opt(a, v, p, "Say thanks", "Tide is free and stays free, with nothing held back. If it helps you, you can leave a tip. Opens in your browser.", Ctl::Buttons(&[("Leave a tip", Act::Do("tip"))]));
     say(v, p, &format!("{}. Deleting always goes to the Recycle Bin. When something is too large for it, Windows asks first.", a.count_words()));
 }
 

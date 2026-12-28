@@ -24,6 +24,7 @@ target\release\tide.exe
 | `takeover.rs` | The only place that writes to the registry. |
 | `prefs.rs`, `colls.rs` | Settings and collections. |
 | `gfx.rs` | Direct2D and the glass. |
+| `menu.rs`, `panel.rs`, `cmds.rs` | The right-click menu, the panels that ask something, and every command with its key. |
 
 ## Checks
 
@@ -33,10 +34,19 @@ bash tools/check-files.sh <scratch folder> <any 32-bit .bmp>
 bash tools/check-views.sh <scratch folder> <any 32-bit .bmp>
 bash tools/check-more.sh  <scratch folder> <any 32-bit .bmp>
 python tools/check-planted.py <empty scratch folder>
+python tools/check-features.py <scratch folder>
+python tools/check-reader.py  <empty scratch folder>   # needs: pip install comtypes
 python tools/check-window.py  <empty scratch folder>   # opens a real window for a few seconds
 ```
 
 The scripts drive the real program without a window (`--still`) and look at the disk after each step. They need a second drive; `check-files.sh` says which.
+
+Pictures for the README come from a made-up PC, never from a real one:
+
+```
+python tools/make-world.py <empty folder>
+python tools/take-pictures.py <the same folder> docs/pictures
+```
 
 ## What to keep
 

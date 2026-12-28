@@ -38,4 +38,4 @@ pub fn terminal(d: &Path) -> bool {
 }
 pub fn explorer(p: Option<&Path>) { let _ = std::process::Command::new(system().join("explorer.exe")).args(p).current_dir(system()).spawn(); }
 /// The project's page, in the browser. The only addresses Tide ever opens are the ones written here.
-pub fn page(what: &str) { crate::shell::web(match what { "news" => "https://github.com/lokki007/tide/releases", _ => "https://github.com/lokki007/tide" }); }
+pub fn page(what: &str) { crate::shell::web(match what { "news" => "https://github.com/lokki007/tide/releases", "tip" => "https://xt3.gumroad.com/l/tide", _ => "https://github.com/lokki007/tide" }); }

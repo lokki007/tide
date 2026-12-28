@@ -50,12 +50,9 @@ Everything at {} %
 Press Enter again to start {}
 Reading your drives, {} files so far
 Getting ready
-In the Recycle Bin
 {} items
 Put back
 Delete for good
-Open the folder it is about first
-Sorted
 Keep
 Could not open a terminal here
 Folders
@@ -139,7 +136,6 @@ Empty the Recycle Bin
 Put back from the Recycle Bin
 Star
 Tags
-Note
 Put in the stash
 Copy the path
 Copy the path in Linux style
@@ -322,13 +318,7 @@ Give folders back to Explorer
 Open every folder in Tide
 Quit Tide
 Every folder opens in Tide
-Change
-Mark
-Copy as
 List
-Show in
-Open in {}
-Open in Windows Explorer
 Unpin from the side
 Pin to the side
 Search in this folder again
@@ -337,7 +327,6 @@ As it is
 Type, and it is found
 Any letter searches every drive at once. Try “pdf last week”, “over 1 GB” or “inside: invoice” to look inside files.
 Look without opening
-Choose a file and it shows itself on the right: pictures, films, PDFs, tables, code, zips and fonts. Space makes it large.
 Everything has one box
 Ctrl+Shift+P opens a box with everything Tide can do, each with its key. Whatever you forget, it is there.
 Eight ways to look
@@ -379,7 +368,6 @@ The files themselves are untouched.
 Remove
 This colour
 Stash
-The files stay where they are
 Gather under
 Nothing
 The date
@@ -389,14 +377,12 @@ Columns here
 {} further left
 As they came
 {} is searched again
-{} is left out of the search from now on
 {} is no longer pinned
 {} is pinned to the side
 Another name here
 What to call it here
 Only in the side bar. The folder keeps its name. Leave it empty for the real one.
 Its real name
-Unpin
 More
 The layout of {}
 Only what lies right in it
@@ -611,7 +597,6 @@ Looking inside
 Notes and tables as plain text
 Otherwise headings, lists and tables are set out nicely.
 Films and music never start by themselves.
-{} seconds
 Zips
 Opening
 Otherwise one click chooses and two clicks open.
@@ -629,7 +614,6 @@ Further up
 “Made by agents today” stays empty until “Say which AI agent made a file” is on, under Privacy.
 Reset both lists
 Not changed for so long.
-Never
 What you can type
 invoice pdf last week
 Words, kinds and days together
@@ -648,11 +632,6 @@ A click into the empty bar offers it again. Goes together with the folders you o
 Folders left out
 No search looks into these. They open as always. A right click on a folder leaves it out, or takes it in again.
 Search in it again
-Rule
-that are
-Any kind
-go to
-Try
 Pictures, documents and so on each get a folder. Shown first, and undone in one go.
 Show me
 A collection shows several folders as one. The files stay where they are. Each folder has a colour, so you can see where a file comes from.
@@ -717,7 +696,6 @@ Number
 Number 001
 Day changed
 Day taken
-lower case
 Count from
 and {} more
 {} can't be named like that
@@ -799,7 +777,6 @@ One folder up
 Minimize
 Maximize
 Another way to look
-Empty this stash
 Take it out of the stash
 Large, and back
 The folders of this collection
@@ -921,8 +898,6 @@ leftover log or half download
 leftover logs and half downloads
 large old file
 large old files
-empty folder
-empty folders
 {} to {}
 folders
 not {}
@@ -1083,9 +1058,10 @@ starred
 {} in 1 file
 1 page
 PDF
-compare
 at least {}
 at most {}
+wider than {}
+taller than {}
 24 Dec 2026
 Alt and `
 Ctrl and `
@@ -1101,3 +1077,33 @@ September {}
 October {}
 November {}
 December {}
+Open with
+Open in
+Windows Explorer
+Properties
+Windows can't show the properties of this
+More from Windows
+Show it in its folder
+Copy the paths
+Take the star away
+Show in a collection
+Paste
+View
+Order
+Folders and colours
+Take it off the list
+Empty the stash
+Find in it
+opens more
+Choose a file and it shows itself on the right: pictures, films, PDFs, tables, code and zips. Space makes it large.
+One newer thing is undone first.
+Leave all of {} out of the search?
+Nothing on it will be found any more. The settings show what is left out and bring it back.
+Leave it out
+{} is left out of the search. The settings bring it back
+{w}. In the Recycle Bin now: {}
+Renamed to {}, because Windows can't keep a dot at the end
+A folder can't go into itself
+Say thanks
+Leave a tip
+Tide is free and stays free, with nothing held back. If it helps you, you can leave a tip. Opens in your browser.

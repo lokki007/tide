@@ -5,9 +5,12 @@ members = ["crates/*"]
 version = "0.4.0"
 edition = "2021"
 [profile.release]
-lto = "thin"
-codegen-units = 4
-opt-level = 3
+# Small where nobody waits, fast where files are searched.
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
 strip = true
+[profile.release.package.tide-core]
+opt-level = 3
 [profile.dev.package."*"]
 opt-level = 2

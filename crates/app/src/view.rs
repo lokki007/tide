@@ -1133,7 +1133,14 @@ fn home(a: &mut App, v: &mut V, r: Rect) {
         if *t == 3 || bands.last().is_none_or(|b| b.len() >= cols || b == &[3]) { bands.push(vec![*t]) } else { bands.last_mut().unwrap().push(*t) }
     }
     if bands.is_empty() { v.put("Everything is hidden here. The settings bring it back, under Design", Font::Text, r, Side::Mid, v.d); a.room = 0.0; a.fit.clear(); return; }
-    let shots_h = (inner.h * 0.3).clamp(150.0, 300.0);
+    // Screens are wide, so their pictures are, too. A second line of them only where there is nothing below.
+    let strip = |b: &[usize]| {
+        let w = if b.len() == 1 { inner.w } else { cw * 2.0f32.min(cols as f32) + if cols > 1 { gap } else { 0.0 } };
+        let n = ((w / 230.0).floor() as usize).clamp(1, tiles[3].len().max(1));
+        let one = (w - 10.0 * (n as f32 - 1.0)) / n as f32;
+        (n, one, (one * 0.64).clamp(96.0, (inner.h * 0.36).max(110.0)))
+    };
+    let shots_h = bands.iter().find(|b| b.contains(&3)).map_or(0.0, |b| strip(b).2 + 8.0);
     let fixed: f32 = bands.iter().map(|b| if b == &[3] { shots_h } else { 0.0 }).sum::<f32>() + bands.len() as f32 * 60.0;
     let listed = bands.iter().filter(|b| b.as_slice() != [3]).count().max(1) as f32;
     let each = (((inner.h - fixed) / listed / line).floor()).clamp(3.0, 12.0) as usize;
@@ -1143,7 +1150,8 @@ fn home(a: &mut App, v: &mut V, r: Rect) {
     let mut shown: Vec<(usize, usize)> = vec![];
     for b in &bands {
         let need = b.iter().filter(|&&t| t != 3).map(|&t| tiles[t].len().min(each)).max().unwrap_or(0).max(1) as f32 * line;
-        let hh = if b.contains(&3) { need.max(shots_h) } else { need };
+        let last = y + s - slide + 34.0 + shots_h * 2.0 + 6.0 <= inner.bottom() && b == bands.last().unwrap();
+        let hh = if b.contains(&3) { need.max(if last && tiles[3].len() >= strip(b).0 * 2 { shots_h * 2.0 + 2.0 } else { shots_h }) } else { need };
         let mut x = inner.x;
         for &t in b {
             let w = if t == 3 && cols > 1 { if b.len() == 1 { inner.w } else { cw * 2.0 + gap } } else { cw };
@@ -1159,10 +1167,10 @@ fn home(a: &mut App, v: &mut V, r: Rect) {
                 let words = if t == 0 && (busy || n == 0) { a.count_words() } else if t == 1 { if a.tidied { "All tidy".into() } else { "Looking".into() } } else if t == 4 { "Nothing yet today".into() } else if t == 5 { "Ctrl+B gives a file a star".into() } else { "Nothing here yet".into() };
                 v.put(&words, Font::Small, rect(x + 41.0, head.bottom(), w - 50.0, line), Side::Left, v.d);
             } else if t == 3 {
-                let n = ((w / 230.0).floor() as usize).clamp(1, list.len());
-                let pw = (w - 10.0 * (n as f32 - 1.0)) / n as f32;
+                let (per, pw, ph) = strip(b);
+                let n = (per * ((hh - 8.0 + 10.0) / (ph + 10.0)).floor().max(1.0) as usize).min(list.len());
                 for (k, it) in list.iter().take(n).enumerate() {
-                    let c = rect(x + k as f32 * (pw + 10.0), head.bottom() + 4.0, pw, hh - 8.0);
+                    let c = rect(x + (k % per) as f32 * (pw + 10.0), head.bottom() + 4.0 + (k / per) as f32 * (ph + 10.0), pw, ph);
                     match a.icon(it, 256, true) { Some(b) => { v.g.picture(&b, c, 12.0, true, true, 1.0); } None => v.g.fill(c, 12.0, v.s.a(0.7)) }
                     let i = starts[t] + k;
                     if let Some(k) = a.tint(i, it) { spot(v, c.right() - 18.0, c.y + 8.0, k); }
@@ -1209,8 +1217,12 @@ fn preview(a: &mut App, v: &mut V, r: Rect) {
         if !it.dir && tide_core::pack::opens(&it.name) { tools.insert(0, ("\u{E8B7}", "Unpack here", Act::Cmd("unpack"))); }
         if it.kind == Kind::Picture { tools.extend([("\u{E8B9}", "", Act::Cmd("copy-picture")), ("\u{E8D2}", "", Act::Cmd("picture-words")), ("\u{E7AD}", "", Act::Cmd("turn-right"))]); }
     }
-    if a.prefs.code && !a.in_bin() { tools.push(("\u{E756}", "Terminal", Act::Terminal)); tools.extend(crate::tools::found().iter().map(|t| (t.glyph, t.name, Act::OpenIn(t.name)))); }
+    // For what is made of words and for folders. Nobody opens a photo in a code editor from here; the menu still can.
+    let always = tools.len();
+    if a.prefs.code && !a.in_bin() && (matches!(it.kind, Kind::Folder | Kind::Code | Kind::Data | Kind::Page | Kind::Log) || matches!(tide_core::kind::ext(&it.name), "md" | "txt")) { tools.push(("\u{E756}", "Terminal", Act::Terminal)); tools.extend(crate::tools::found().iter().map(|t| (t.glyph, t.name, Act::OpenIn(t.name)))); }
     let wide = |t: &str| if t.is_empty() { 36.0 } else { v.g.width(&tr(t), Font::Text) + 44.0 };
+    // One quiet line: where the words don't fit, the signs are enough, first of what is needed least.
+    for i in (always..tools.len()).rev().chain((1..always).rev()) { if tools.iter().map(|t| wide(t.1) + 2.0).sum::<f32>() <= r.w - pad { break; } tools[i].1 = ""; }
     // A narrow pane gets a second line of buttons rather than fewer of them.
     let (mut lines, mut x) = (1.0, r.x + pad - 6.0);
     for (_, t, _) in &tools { let w = wide(t); if x + w > r.right() - 6.0 { lines += 1.0; x = r.x + pad - 6.0; } x += w + 2.0; }

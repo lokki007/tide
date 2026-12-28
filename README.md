@@ -1,40 +1,53 @@
 <p align="center"><img src="docs/icon.png" width="96" alt=""></p>
 <h1 align="center">Tide</h1>
-<p align="center">A fast, good-looking file explorer for Windows 11. Free and open source.</p>
+<p align="center">A fast, quiet file explorer for Windows 11. Free and open source.</p>
+<p align="center">
+<b><a href="https://github.com/lokki007/tide/releases/latest">Download</a></b> &nbsp;·&nbsp;
+<a href="#get-it">How to install</a> &nbsp;·&nbsp;
+<a href="#your-files-and-your-privacy">Privacy</a> &nbsp;·&nbsp;
+<a href="https://xt3.gumroad.com/l/tide">Leave a tip</a>
+</p>
 
-![The first screen: what just came in, one list for all downloads, and screenshots](docs/pictures/home.png)
+![Tide at work: searching for last week's pictures, two Downloads folders as one, a picture wall, a note, and the light theme](docs/pictures/demo.webp)
 
-One small program, written in Rust. No account, no advertising, no installer, nothing sent anywhere.
+One file of 5 MB, written in Rust. No account, no advertising, no installer, and it never goes online.
 
-## What it does
+## Why you might like it
 
-- **Finds files as you type.** Every name on the drives of this PC, usually in a few milliseconds. "pdf from last week", "over 1 GB" and "March 2025" work too, slips of the finger are forgiven, and `inside: invoice` looks into text files.
-- **Collections.** Show several folders as one: both Downloads folders, or screenshots from the PC and the phone. Every folder has its own colour, so you see where a file comes from.
-- **A preview you can size.** Pictures, films, music, PDFs, notes, tables, code, zips and fonts beside the list. Films never start by themselves. Turn the wheel to come closer, press Space for a large look, Ctrl+F to find a word, or copy the text out of a screenshot.
-- **Unpack, zip, turn, resize, compare.** Pictures and texts side by side, copies in another size, and zips without another program.
-- **Eight views.** List and preview, details, columns, two folders side by side, a picture wall, a timeline, projects, and a slim bar.
-- **As many windows as you like**, and Ctrl+Shift+T brings back one you closed.
-- **Pull any edge.** The side bar, the preview, the columns, the text and the line height can all be sized, and Tide remembers it.
-- **Marks of your own.** Tags, stars, notes, colours for folders, pins under headings.
-- **Settings you can read.** Eleven themes or one of your own, light and dark with Windows, glass, corners, spacing, movement, your own shortcuts. Each group can be put back with one click.
-- **For everyone.** Every button by keyboard, a high contrast that follows Windows, support for screen readers, and seven languages.
-- **Many names at once**, with a look at the result first.
-- **Undo and redo** for moving, copying, renaming and deleting, with a list of what was done.
-- **Paste any path**: with quotes, as a link, from a Linux shell, even one to a folder that has moved since.
+- **It finds files as you type.** Every name on the drives of this PC, usually within a few milliseconds. `invoice pdf last week` and `over 1 GB` work too, slips of the finger are forgiven, and `inside: contract` looks into text files.
+- **Several folders, one list.** Both Downloads folders together, or screenshots from the PC and the phone. Each folder keeps its own colour, so you see where a file comes from.
+- **You see it before you open it.** Pictures, films, music, PDFs, notes, tables, code and zips show up beside the list. Space makes them large.
+- **Mistakes can be taken back.** Undo and redo for moving, copying, renaming and deleting, with a list of what was done.
+- **It looks like your desktop.** Glass in the colours of your wallpaper, or in ten other themes, or in one of your own.
 
 | | |
 |---|---|
-| ![Two download folders as one collection](docs/pictures/collection.png) | ![A picture wall](docs/pictures/wall.png) |
-| ![The settings, with nine themes](docs/pictures/settings.png) | ![The light theme](docs/pictures/light.png) |
+| ![Two Downloads folders as one collection](docs/pictures/collection.png) | ![The right-click menu](docs/pictures/menu.png) |
+| ![A note, set out nicely](docs/pictures/notes.png) | ![A wall of pictures](docs/pictures/wall.png) |
 
 *The files in these pictures are made up.*
+
+<details>
+<summary><b>Everything else it does</b></summary>
+
+- **Views:** list and preview, details, columns, two folders side by side, picture wall, timeline, projects, and a slim bar. As many windows as you like; Ctrl+Shift+T brings back one you closed.
+- **Files:** rename many at once with a look at the result first, unpack and make zips, turn and resize pictures, copy the text out of a screenshot, put files on a stash and take them along, see which program holds a file.
+- **Order:** tags, stars, pinned folders, and searches kept as a collection. Old installers, exact copies and leftover logs in one place, to clear out when you like.
+- **Paths:** paste one in any form, with quotes, as a link, from a Linux shell, even to a folder that has moved since.
+- **Yours:** drag any edge, change any shortcut, choose the size of text and lines, light and dark with Windows. Each group of settings goes back with one click.
+- **For everyone:** every button by keyboard, a high contrast that follows Windows, support for screen readers, and seven languages.
+- **For people who write code:** projects with their extra working copies folded away, Git marks, buttons for the terminal and your editor. Can be switched off.
+
+**Keys:** type anywhere to search. Space for a large look, F2 to rename, Ctrl+1 to Ctrl+8 for the views, Ctrl+N for a new window, Ctrl+, for the settings, F1 for all the rest.
+
+</details>
 
 ## Get it
 
 1. Download `tide.exe` from the [latest release](https://github.com/lokki007/tide/releases/latest).
 2. Put it where you like, and open it. Tide needs 64-bit Windows 11.
 
-**Windows will warn you the first time** ("Windows protected your PC"). Tide is not signed: a certificate costs money every year, and this is a free project. You can check that the file is the one GitHub built from this code:
+**Windows will warn you the first time** ("Windows protected your PC"): press *More info*, then *Run anyway*. Tide is not signed, because a certificate costs money every year and this is a free project. You can check that the file is the one GitHub built from this code:
 
 ```
 gh attestation verify tide.exe --repo lokki007/tide
@@ -42,54 +55,31 @@ gh attestation verify tide.exe --repo lokki007/tide
 
 or compare its SHA-256 with the one in the release. If in doubt, [build it yourself](CONTRIBUTING.md).
 
-**A new version:** download it and open it. If Tide opens your folders, the new one takes the old one's place and keeps your settings. Tide does not look for new versions by itself, because it never goes online.
+**A new version:** download it and open it. If Tide opens your folders, the new one takes the old one's place and keeps your settings.
 
-## What it changes on your PC
-
-Nothing, until you switch it on in **Settings, Windows**:
-
-| Switch | What it does | Where |
-|---|---|---|
-| Every folder opens in Tide | Folders from the desktop and other programs, and Win+E. Explorer windows that other programs open are closed, and Tide shows the same folder. Hold Shift to keep Explorer | Your own user's part of the registry |
-| Start with Windows | Tide waits by the clock | The same |
-| Slide down with a key | A window comes down from the top of the screen | Only while Tide runs |
-
-The first two put a copy of the program in `%LOCALAPPDATA%\Programs\Tide`, so that nothing breaks when you tidy up your downloads.
-
-**Give everything back** in the same place takes all of it away again, and puts back what another program had set there before. Explorer itself is never changed, and Tide never asks for administrator rights.
-
-**If folders don't open any more** (for instance because `tide.exe` was deleted by hand while the switch was on): download Tide again, open it, and press *Give everything back*. Without Tide, open PowerShell from the Start menu and paste:
-
-```
-"Directory","Drive" | % { reg delete "HKCU\Software\Classes\$_\shell" /ve /f; reg delete "HKCU\Software\Classes\$_\shell\tide" /f }
-reg delete "HKCU\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}" /f
-reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v Tide /f
-```
-
-To remove Tide: press *Give everything back*, quit it from the icon by the clock, and delete `tide.exe` and the folders `%LOCALAPPDATA%\Tide` and `%LOCALAPPDATA%\Programs\Tide`.
+**Instead of Windows Explorer?** Only if you want: *Settings, Windows* lets every folder open in Tide, and *Give everything back* undoes it completely. [What it changes, and how to remove it](docs/on-your-pc.md).
 
 ## Your files and your privacy
 
-- **Tide never goes online.** There is no network code in it. The only web addresses it knows are this project's pages, and they open in your browser when you press the button.
-- It keeps your settings, tags and notes, a list of file names and the text it read in screenshots in `%LOCALAPPDATA%\Tide`. Reading screenshots is **off** until you switch it on, and Windows' own reader does it on your PC. Switch it off, and the text is deleted.
-- Deleting goes to the Recycle Bin, and Windows asks first when something can't go there. Windows does the copying, moving and deleting, and asks before it writes over anything. Renaming never writes over another file.
-- How all of this works, and how to report a problem in private: [SECURITY.md](SECURITY.md).
+- **Tide never goes online.** There is no network code in it. It knows three web addresses, this project's two pages and the one for tips, and they open in your browser when you press the button.
+- **Everything it remembers is on your PC**, in one folder: settings, tags, a list of file names. Reading the words in screenshots is off until you switch it on.
+- **Deleting goes to the Recycle Bin**, and Windows asks first when something can't go there. Nothing is ever written over without asking.
+
+How this works, and how to report a problem in private: [SECURITY.md](SECURITY.md).
 
 ## What it can't do yet
 
-- Support for screen readers is new. Every list, button and setting has a name and tells its changes, but nobody who depends on one has tried it yet. The text in the preview is read as a whole, not line by line. Please [tell us](https://github.com/lokki007/tide/issues) what is missing.
-- German, Spanish, French, Italian, Dutch and Portuguese were translated by an AI, and no native speaker has read them yet. Corrections are welcome: each language is one text file in `crates/app/lang`. What you type into the search ("last week", "over 1 GB") is understood in English only.
-- Locked archives and a few rare kinds of zip can't be opened, nor can `.xls` files be shown as a table.
+- Nobody who depends on a screen reader has tried it yet. Please [tell us](https://github.com/lokki007/tide/issues) what is missing.
+- The six languages besides English were translated by an AI, and no native speaker has read them. Each is one text file in `crates/app/lang`; corrections are welcome. Search understands phrases such as "last week" in English only.
+- Locked archives and a few rare kinds of zip can't be opened, and old `.xls` files can't be shown as a table.
 - It is young. Undo and the Recycle Bin are there for a reason; so are backups.
 
-## Keys
+## Say thanks
 
-Type anywhere to search. Space for a large look, F2 to rename, Ctrl+1 to Ctrl+8 for the views, Ctrl+N for a new window, Ctrl+, for the settings, F1 for all the rest.
+Tide is free and stays free, with nothing held back. If it helps you, you can [leave a tip](https://xt3.gumroad.com/l/tide). A star, a good bug report or a corrected translation helps just as much.
 
-## Thanks
+## Where the ideas came from
 
-[Smooth](https://github.com/basarersek/smooth) showed how good floating glass can feel on Windows, and [Arke](https://github.com/Koimsurai/Arke), Spacedrive, Files and many others showed what a file explorer can be. Ideas came from them; all of the code here is Tide's own.
+[Smooth](https://github.com/basarersek/smooth) showed how good floating glass can feel on Windows, and [Arke](https://github.com/Koimsurai/Arke), Spacedrive, Files and many others showed what a file explorer can be. All of the code here is Tide's own.
 
-## Licence
-
-[MIT](LICENSE). The parts by others that go into the program are listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+[MIT licence](LICENSE). Parts by others: [THIRD-PARTY.md](THIRD-PARTY.md). Want to help? [CONTRIBUTING.md](CONTRIBUTING.md).
