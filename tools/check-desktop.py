@@ -9,7 +9,7 @@ u.PostMessageW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]; u.FindWindo
 here = os.path.abspath(sys.argv[1]); store = os.path.join(here, "store"); files = os.path.join(here, "files"); shots = os.path.join(here, "shots")
 for d in (store, shots, os.path.join(files, "sub")): os.makedirs(d, exist_ok=True)
 open(os.path.join(files, "one.txt"), "w").write("one")
-open(os.path.join(store, "tide.txt"), "w").write("version=4\nwindow=40,40,900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\ncolls=own\n")
+open(os.path.join(store, "tide.txt"), "w").write("version=4\nwindow=40,40,900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\ncolls=own\ntoured=yes\n")
 built = (os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe"))
 env = dict(os.environ, TIDE_STORE=store)
 P = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
@@ -74,7 +74,7 @@ try:
     click(x + 305 * s, y + 167 * s, right=True); time.sleep(.6); shot("2-own"); key(0x1B); u.keybd_event(0x10, 0, 0, 0); click(x + 305 * s, y + 167 * s, right=True); u.keybd_event(0x10, 0, 2, 0); m = until(lambda: shown("#32768"), 15); time.sleep(.5); shot("2-menu"); ok("Shift and a right click open the menu of Windows", bool(m)); key(0x1B); key(0x1B)
     ok("and Esc closes it", bool(until(lambda: not shown("#32768"), 5)))
     # The picker for the folders of a new collection.
-    click(x + 728 * s, y + 31 * s); click(x + 316 * s, y + 245 * s); click(x + 506 * s, y + 233 * s)
+    click(x + 728 * s, y + 31 * s); click(x + 330 * s, y + 317 * s); click(x + 506 * s, y + 233 * s)
     # It belongs to Windows, which can take long over the first one, and has it hidden at first.
     def picker():
         def there(h): c = W.DWORD(); C.windll.dwmapi.DwmGetWindowAttribute(h, 14, C.byref(c), 4); r = box(h); return not c.value and r.right - r.left > 300 and title(h).startswith("Choose one")
