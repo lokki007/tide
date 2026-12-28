@@ -13,16 +13,16 @@ use tide_core::kind::Kind;
 pub struct Cmd { pub id: &'static str, pub name: &'static str, pub key: &'static str, pub part: usize }
 const fn c(part: usize, id: &'static str, name: &'static str, key: &'static str) -> Cmd { Cmd { id, name, key, part } }
 pub const PARTS: [&str; 7] = ["Finding", "Moving around", "Files", "Marks and copying", "Pictures and previews", "Looking", "Tools"];
-pub const CMDS: [Cmd; 95] = [
+pub const CMDS: [Cmd; 97] = [
     c(0, "box", "All commands", "Ctrl+Shift+P"), c(0, "bar", "Write in the bar", "Ctrl+L"), c(0, "find", "Find, or find in the preview", "Ctrl+F"), c(0, "inside", "Search inside files", "Ctrl+Shift+F"), c(0, "keep-search", "Keep this search as a collection", "Ctrl+S"), c(0, "asked", "Recent searches", ""),
     c(1, "back", "Back", "Alt+Left"), c(1, "forward", "Forward", "Alt+Right"), c(1, "up", "Up", "Alt+Up"), c(1, "past", "Folders from before", "Alt+Down"), c(1, "home", "Home", "Alt+Home"), c(1, "recent", "Recent folders", "Ctrl+Shift+R"), c(1, "beside", "Folders beside this one", ""), c(1, "new-window", "New window", "Ctrl+N"), c(1, "close", "Close the window", "Ctrl+W"), c(1, "reopen", "Bring back a closed window", "Ctrl+Shift+T"),
     c(1, "landed", "Just landed", ""), c(1, "projects", "Projects", ""), c(1, "starred", "Starred", ""), c(1, "agents", "What agents made today", ""), c(1, "bin", "Recycle Bin", ""), c(1, "large-old", "Large old files", ""),
     c(1, "pin1", "First pinned folder", "Alt+1"), c(1, "pin2", "Second pinned folder", "Alt+2"), c(1, "pin3", "Third pinned folder", "Alt+3"), c(1, "pin4", "Fourth pinned folder", "Alt+4"), c(1, "pin5", "Fifth pinned folder", "Alt+5"), c(1, "pin6", "Sixth pinned folder", "Alt+6"), c(1, "pin7", "Seventh pinned folder", "Alt+7"), c(1, "pin8", "Eighth pinned folder", "Alt+8"), c(1, "pin9", "Ninth pinned folder", "Alt+9"),
     c(2, "rename", "Rename, also many at once", "F2"), c(2, "delete", "To the Recycle Bin", "Delete"), c(2, "open-with", "Open with", ""), c(2, "props", "Properties", "Alt+Enter"), c(2, "undo", "Undo", "Ctrl+Z"), c(2, "redo", "Redo", "Ctrl+Y"), c(2, "done", "What can be undone", "Ctrl+Alt+Z"), c(2, "copy", "Copy", "Ctrl+C"), c(2, "cut", "Cut", "Ctrl+X"), c(2, "paste", "Paste, or go to a copied path", "Ctrl+V"), c(2, "new-folder", "New folder", "Ctrl+Shift+N"), c(2, "gather", "New folder with what is selected", "Ctrl+Shift+G"), c(2, "new-text", "New text file", "Ctrl+Alt+N"), c(2, "twice", "Duplicate", "Ctrl+Shift+D"), c(2, "move-to", "Move to", "Ctrl+M"), c(2, "copy-to", "Copy to", "Ctrl+Shift+M"), c(2, "unpack", "Unpack here", "Ctrl+U"), c(2, "zip", "Put in a zip", "Ctrl+Shift+K"), c(2, "send", "Copy to the other side", ""), c(2, "send-cut", "Move to the other side", ""), c(2, "who", "What holds this file", ""), c(2, "sort-downloads", "Sort Downloads by kind", ""), c(2, "empty-bin", "Empty the Recycle Bin", ""), c(2, "put-back", "Put back from the Recycle Bin", ""),
-    c(3, "star", "Star", "Ctrl+B"), c(3, "tag", "Tags", "Ctrl+Shift+L"), c(3, "stash", "Put in the stash", "Ctrl+D"), c(3, "copy-path", "Copy the path", "Ctrl+Shift+C"), c(3, "copy-linux", "Copy the path in Linux style", ""), c(3, "copy-tree", "Copy the folder's layout as text", ""), c(3, "copy-words", "Copy what is in the file", "Ctrl+Alt+C"),
+    c(3, "star", "Star", "Ctrl+B"), c(3, "tag", "Tags", "Ctrl+Shift+L"), c(3, "stash", "Put in the stash", "Ctrl+D"), c(3, "copy-path", "Copy as path", "Ctrl+Shift+C"), c(3, "copy-linux", "Copy the path in Linux style", ""), c(3, "copy-tree", "Copy the folder's layout as text", ""), c(3, "copy-words", "Copy what is in the file", "Ctrl+Alt+C"),
     c(4, "copy-picture", "Copy the picture", "Ctrl+Alt+P"), c(4, "picture-words", "Copy the text in the picture", "Ctrl+Alt+T"), c(4, "turn-right", "Turn to the right", ""), c(4, "turn-left", "Turn to the left", ""), c(4, "convert", "Another size or format", ""), c(4, "play", "Play or pause", "Ctrl+P"), c(4, "plain", "Plain text or set out nicely", ""), c(4, "big", "A large look", ""),
-    c(5, "view1", "Preview view", "Ctrl+1"), c(5, "view2", "List view", "Ctrl+2"), c(5, "pane", "Preview on or off", "Alt+P"), c(5, "view3", "Columns view", "Ctrl+3"), c(5, "view4", "Two folders", "Ctrl+4"), c(5, "view5", "Picture wall", "Ctrl+5"), c(5, "view6", "Timeline", "Ctrl+6"), c(5, "view7", "Project board", "Ctrl+7"), c(5, "view8", "Only the bar", "Ctrl+8"), c(5, "grid", "Rows or a grid", "Ctrl+G"), c(5, "reverse", "Turn the order around", ""), c(5, "groups", "Gather under headings", ""), c(5, "columns", "Choose the columns", ""), c(5, "hidden", "Hidden files", "Ctrl+H"), c(5, "refresh", "Read again", "F5"),
-    c(6, "terminal", "Terminal here", "Ctrl+Shift+J"), c(6, "editor", "Open in the code editor", "Ctrl+Shift+E"), c(6, "t3", "Open in T3 Code", "Ctrl+J"), c(6, "skip", "Leave this folder out of the search", ""), c(6, "settings", "Settings", "Ctrl+,"), c(6, "keys", "All keys", "F1"), c(6, "tour", "A short tour", ""), c(6, "save-settings", "Keep a copy of the settings", ""), c(6, "load-settings", "Take settings from a file", ""), c(6, "pin", "Pin or unpin this folder", ""),
+    c(5, "view1", "Preview view", "Ctrl+1"), c(5, "view2", "List view", "Ctrl+2"), c(5, "pane", "Preview on or off", "Alt+P"), c(5, "view3", "Columns view", "Ctrl+3"), c(5, "view4", "Two folders", "Ctrl+4"), c(5, "view5", "Picture wall", "Ctrl+5"), c(5, "view6", "Timeline", "Ctrl+6"), c(5, "view7", "Project board", "Ctrl+7"), c(5, "view8", "Only the bar", "Ctrl+8"), c(5, "grid", "Rows or a grid", "Ctrl+G"), c(5, "reverse", "Turn the order around", ""), c(5, "groups", "Group by", ""), c(5, "columns", "Choose the columns", ""), c(5, "hidden", "Hidden files", "Ctrl+H"), c(5, "refresh", "Read again", "F5"),
+    c(6, "terminal", "Terminal here", "Ctrl+Shift+J"), c(6, "editor", "Open in the code editor", "Ctrl+Shift+E"), c(6, "t3", "Open in T3 Code", "Ctrl+J"), c(6, "this-pc", "This PC in Windows Explorer", ""), c(6, "network", "Network in Windows Explorer", ""), c(6, "skip", "Leave this folder out of the search", ""), c(6, "settings", "Settings", "Ctrl+,"), c(6, "keys", "All keys", "F1"), c(6, "tour", "A short tour", ""), c(6, "save-settings", "Keep a copy of the settings", ""), c(6, "load-settings", "Take settings from a file", ""), c(6, "pin", "Pin or unpin this folder", ""),
 ];
 /// Little ones that are on buttons and need no line in a list.
 pub const QUIET: [(&str, &str); 6] = [("found-before", "Shift+Enter"), ("found-next", "Enter"), ("found-close", "Esc"), ("page-before", "PageUp"), ("page-next", "PageDown"), ("mute", "")];
@@ -30,7 +30,14 @@ pub const QUIET: [(&str, &str); 6] = [("found-before", "Shift+Enter"), ("found-n
 pub const FIXED: [(&str, &str); 14] = [("Any letter", "Search every drive"), ("Enter", "Open"), ("Ctrl+Enter", "Open in a new window"), ("Backspace", "Back"), ("Space", "A large look"), ("Esc", "Leave the search"), ("Tab", "The next button, or the other side"), ("Ctrl+Tab", "The next button with two folders"), ("Tab while renaming", "The next file"), ("F6 and Shift+F6", "The next part of the window"), ("Ctrl+wheel", "Larger or smaller"), ("Ctrl+plus, Ctrl+minus", "Everything larger or smaller"), ("Ctrl+Shift+Z", "Redo"), ("Page keys", "Turn the page of a PDF")];
 
 /// What hands know from Windows Explorer and the browser means the same here, beside the keys above.
-pub const ALSO: [(&str, &str); 7] = [("Ctrl+R", "refresh"), ("F3", "find"), ("Ctrl+E", "find"), ("Alt+D", "bar"), ("F4", "recent"), ("Ctrl+T", "new-window"), ("Ctrl+Shift+Z", "redo")];
+pub const ALSO: [(&str, &str); 8] = [("Shift+Delete", "delete"), ("Ctrl+R", "refresh"), ("F3", "find"), ("Ctrl+E", "find"), ("Alt+D", "bar"), ("F4", "recent"), ("Ctrl+T", "new-window"), ("Ctrl+Shift+Z", "redo")];
+
+/// Places that only Windows has, by the names people know them by, as Explorer wants to hear them. Nothing that could start a program.
+pub fn of_windows(t: &str) -> Option<String> {
+    let t = t.trim();
+    let s = match t.to_lowercase().as_str() { "this pc" | "my computer" => "MyComputerFolder", "network" => "NetworkPlacesFolder", "control panel" => "ControlPanelFolder", _ => return t.get(..6).filter(|s| s.eq_ignore_ascii_case("shell:") && t.len() > 6 && t.len() < 90 && t[6..].chars().all(|c| c.is_ascii_alphanumeric() || " :{}-".contains(c))).map(|_| t.into()) };
+    Some(format!("shell:{s}"))
+}
 
 pub fn cmd(id: &str) -> Option<&'static Cmd> { CMDS.iter().find(|c| c.id == id) }
 /// The key a command goes by now.
@@ -111,8 +118,8 @@ impl App {
             "done" => self.history(),
             "copy" | "cut" => { if self.in_bin() { self.say("Put it back first", false); return After::None; } let v = if id == "cut" { self.meant_ones() } else { self.chosen() }; if !v.is_empty() { self.say(&format!("{} {}", if v.len() == 1 { v[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{} items", v.len()) }, if id == "copy" { "copied" } else { "ready to move" }), false); return After::Clip(v, id == "cut") } }
             "paste" => return self.paste(),
-            "new-folder" => match self.here() { Some(d) => self.work.push(Job::Op(Op::Folder(d))), None => self.say("Open a folder first", false) },
-            "new-text" => match self.here() { Some(d) => self.work.push(Job::Op(Op::Text(d))), None => self.say("Open a folder first", false) },
+            "new-folder" => return self.act(Act::NewFolder, false, false),
+            "new-text" => return self.into(|a, d| { a.work.push(Job::Op(Op::Text(d))); After::None }),
             "gather" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.work.push(Job::Op(Op::Gather(v))) } }
             "twice" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.swap = Some(self.chosen()); self.work.push(Job::Op(Op::Copy2(v))) } }
             "move-to" | "copy-to" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.move_to(v, id == "move-to") } }
@@ -144,6 +151,7 @@ impl App {
             "columns" => self.columns_menu(),
             "hidden" => { let h = !self.prefs.hidden; self.set("hidden", if h { "yes" } else { "no" }, true); self.say(if h { "Showing hidden files" } else { "Hidden files are out of sight" }, false) }
             "refresh" => { self.look_drives(); self.sums.clear(); self.reload_all() }
+            "this-pc" => return After::Windows("shell:MyComputerFolder".into()), "network" => return After::Windows("shell:NetworkPlacesFolder".into()),
             "terminal" => return self.act(Act::Terminal, false, false),
             "editor" => if let Some(t) = crate::tools::editor() { return self.act(Act::OpenIn(t.name), false, false) },
             "t3" => if crate::tools::found().iter().any(|t| t.name == "T3 Code") { return self.act(Act::OpenIn("T3 Code"), false, false) },
@@ -182,6 +190,12 @@ pub fn unreal(p: &std::path::Path) -> bool { p.starts_with("tide:clear") }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn places_of_windows_are_no_programs() {
+        assert_eq!(of_windows(" This PC ").as_deref(), Some("shell:MyComputerFolder"));
+        assert_eq!(of_windows("shell:startup").as_deref(), Some("shell:startup"));
+        for t in ["", "shell:", "shell", "shell:AppsFolder\\x", "shell:a/b", "shell:\"", "this pcs", "\u{448}\u{448}\u{448}\u{448}"] { assert!(of_windows(t).is_none(), "{t}"); }
+    }
     #[test]
     fn every_key_means_one_thing() {
         let mut had = std::collections::HashMap::new();

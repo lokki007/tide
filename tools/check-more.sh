@@ -8,7 +8,7 @@ S="${1:?scratch folder}"; BMP="${2:?picture}"; cd "$(dirname "$0")/.."
 P="$S/more-$$"; mkdir -p "$P"
 trap 'rm -rf "${P:?}"' EXIT
 # Every part has a folder and a store of its own, so that they can run side by side.
-part() { D="$P/$1"; mkdir -p "$D/a/sub" "$D/b" "$D/store"; W=$(cygpath -w "$D"); for f in one two three; do echo $f > "$D/a/$f.txt"; done; echo png > "$D/a/pic.png"; echo in > "$D/a/sub/in.txt"; echo red > "$D/b/red.txt"; echo jpg > "$D/b/photo.jpg"; printf 'version=3\nwords=no\nmakers=no\nstay=no\ncolls=own\n' > "$D/store/tide.txt"; }
+part() { D="$P/$1"; mkdir -p "$D/a/sub" "$D/b" "$D/store"; W=$(cygpath -w "$D"); for f in one two three; do echo $f > "$D/a/$f.txt"; done; echo png > "$D/a/pic.png"; echo in > "$D/a/sub/in.txt"; echo red > "$D/b/red.txt"; echo jpg > "$D/b/photo.jpg"; printf 'version=4\nwords=no\nmakers=no\nstay=no\ncolls=own\n' > "$D/store/tide.txt"; }
 T() { local x=("${@//land_/land }"); set -- "${x[@]}"; TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1300x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
 ok() { echo "ok   $1"; }; bad() { echo "BAD  $1"; echo "     $2"; }
 says() { if grep -qF -- "$2" <<<"$3"; then ok "$1"; else bad "$1" "wanted $2 in: $3"; fi; }

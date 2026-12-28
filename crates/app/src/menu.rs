@@ -105,7 +105,7 @@ impl Maker<'_> {
     fn skip(&self, d: &Path) -> Entry { Entry::new("\u{E721}", if self.a.prefs.skip.iter().any(|p| colls::same(p, d)) { "Search in this folder again" } else { "Leave this folder out of the search" }, Own::Cmd("skip")) }
 }
 const MORE: &str = "\u{E712}";
-fn last(whole: bool) -> Vec<Entry> { if whole { vec![Entry::gap(), Entry::new("\u{E946}", "Properties", Own::Props).key("Alt+Enter"), Entry::new("\u{E71D}", "More from Windows", Own::Windows)] } else { vec![] } }
+fn last(whole: bool) -> Vec<Entry> { if whole { vec![Entry::gap(), Entry::new("\u{E946}", "Properties", Own::Props).key("Alt+Enter"), Entry::new("\u{E71D}", "Show more options", Own::Windows)] } else { vec![] } }
 
 impl App {
     /// The list knows, and only for what is not in it the disk is asked.
@@ -130,7 +130,7 @@ impl App {
         }
         if chosen && folders == 0 && v.iter().any(|p| tide_core::pack::opens(&p.to_string_lossy())) { o.push(m.cmd("unpack", "\u{E7B8}")) }
         o.push(Entry::gap());
-        o.push(Entry::new("\u{E71B}", if one.is_some() { "Copy the path" } else { "Copy the paths" }, Own::Act(Act::CopyPath)).key(&if chosen { cmds::key_of(&self.prefs, "copy-path") } else { String::new() }));
+        o.push(Entry::new("\u{E71B}", "Copy as path", Own::Act(Act::CopyPath)).key(&if chosen { cmds::key_of(&self.prefs, "copy-path") } else { String::new() }));
         if !drive {
             if chosen && self.other.is_some() { o.push(Entry::new("\u{E8AB}", "Move to the other side", Own::Side(true)).key("F6")); o.push(Entry::new("\u{F413}", "Copy to the other side", Own::Side(false)).key("Shift+F6")); }
             o.push(m.cmd("move-to", "\u{E8DE}"));
@@ -165,25 +165,25 @@ impl App {
     fn about_here(&self, d: Option<&Path>) -> Vec<Entry> {
         let m = Maker { a: self, chosen: true };
         let mut o = vec![];
-        if d.is_some() {
-            if shell::clip_has_files() { o.push(m.said("paste", "\u{E77F}", "Paste")) }
-            o.extend([m.cmd("new-folder", "\u{E8F4}"), m.cmd("new-text", "\u{E8A5}"), Entry::gap()]);
-        }
         let now = self.view();
-        o.push(Entry::more("\u{ECA5}", "View", View::ALL.into_iter().enumerate().filter(|v| v.1 != View::Board || self.prefs.code).map(|(i, w)| Entry::new("", w.name(), Own::Act(Act::View(w))).on(w == now).key(&cmds::key_of(&self.prefs, &format!("view{}", i + 1)))).collect()));
+        let mut look: Vec<Entry> = View::ALL.into_iter().enumerate().filter(|v| v.1 != View::Board || self.prefs.code).map(|(i, w)| Entry::new("", w.name(), Own::Act(Act::View(w))).on(w == now).key(&cmds::key_of(&self.prefs, &format!("view{}", i + 1)))).collect();
+        look.extend([Entry::gap(), m.cmd("grid", "\u{F0E2}"), m.cmd("columns", "\u{E9D5}"), m.cmd("hidden", "\u{E7B3}").on(self.prefs.hidden)]);
+        o.push(Entry::more("\u{ECA5}", "View", look));
         if self.sheet() != Sheet::Time && self.place != Place::Home {
             let by = self.order();
-            let mut v: Vec<Entry> = [(Sort::Name, "Name"), (Sort::Changed, "Changed"), (Sort::Newest, "Came here"), (Sort::Largest, "Size"), (Sort::Kind, "Kind"), (Sort::Ending, "Ending")].into_iter().map(|(s, n)| Entry::new("", n, Own::Order(s)).on(s == by)).collect();
-            v.extend([Entry::gap(), m.cmd("reverse", "\u{E8CB}"), m.cmd("groups", "\u{F168}")]);
-            o.push(Entry::more("\u{E8CB}", "Order", v));
+            let mut v: Vec<Entry> = [(Sort::Name, "Name"), (Sort::Changed, "Date modified"), (Sort::Newest, "Date added"), (Sort::Kind, "Type"), (Sort::Largest, "Size"), (Sort::Ending, "File extension")].into_iter().map(|(s, n)| Entry::new("", n, Own::Order(s)).on(s == by)).collect();
+            v.extend([Entry::gap(), m.cmd("reverse", "\u{E8CB}")]);
+            o.extend([Entry::more("\u{E8CB}", "Sort by", v), m.cmd("groups", "\u{F168}")]);
         }
-        let mut list = vec![m.cmd("grid", "\u{F0E2}"), m.cmd("columns", "\u{E9D5}")];
-        list.push(m.cmd("hidden", "\u{E7B3}").on(self.prefs.hidden));
-        list.push(m.cmd("refresh", "\u{E72C}"));
-        o.push(Entry::more("\u{E8FD}", "List", list));
+        o.push(m.said("refresh", "\u{E72C}", "Refresh"));
+        if !self.sources().is_empty() {
+            o.push(Entry::gap());
+            if shell::clip_has_files() { o.push(m.said("paste", "\u{E77F}", "Paste")) }
+            o.extend([m.cmd("new-folder", "\u{E8F4}"), m.cmd("new-text", "\u{E8A5}")]);
+        }
         if let Some(d) = d {
             o.extend([Entry::gap(), m.places(d, &cmds::key_of(&self.prefs, "new-window"))]);
-            o.push(m.said("copy-path", "\u{E71B}", "Copy the path"));
+            o.push(m.said("copy-path", "\u{E71B}", "Copy as path"));
             o.push(m.pin(d));
             o.push(Entry::more(MORE, "More", vec![m.cmd("copy-linux", "\u{E71B}"), m.cmd("copy-tree", "\u{E8FD}"), Entry::gap(), m.skip(d)]));
             o.extend(last(true));
@@ -198,7 +198,7 @@ impl App {
         match p {
             Place::Dir(d) => {
                 o.push(m.places(d, ""));
-                o.extend([Entry::gap(), Entry::new("\u{E71B}", "Copy the path", Own::Act(Act::CopyPath)), m.pin(d)]);
+                o.extend([Entry::gap(), Entry::new("\u{E71B}", "Copy as path", Own::Act(Act::CopyPath)), m.pin(d)]);
                 if pinned { o.push(Entry::new("\u{E8AC}", "Another name here", Own::Called)); if self.prefs.called(d).is_some() { o.push(Entry::new("\u{E777}", "Its real name", Own::Real)) } }
                 else if d.parent().is_some() { o.push(m.cmd("tag", "\u{E8EC}")) }
                 o.push(Entry::more(MORE, "More", vec![m.cmd("copy-tree", "\u{E8FD}"), m.skip(d), m.cmd("who", "\u{E72E}")]));
@@ -236,7 +236,7 @@ impl App {
     /// Something in the stash.
     pub fn stash_menu(&mut self, i: usize) {
         let Some(p) = self.stash.borrow().get(i).cloned() else { return };
-        let r = tidy([vec![Entry::new("\u{E8DA}", "Show it in its folder", Own::Act(Act::Reach(p.clone()))), Entry::new("\u{E71B}", "Copy the path", Own::Act(Act::CopyPath)), Entry::gap(), Entry::new("\u{E711}", "Take it out of the stash", Own::Act(Act::StashDrop(i))), Entry::new("\u{E894}", "Empty the stash", Own::Act(Act::StashClear))], last(true)].concat());
+        let r = tidy([vec![Entry::new("\u{E8DA}", "Show it in its folder", Own::Act(Act::Reach(p.clone()))), Entry::new("\u{E71B}", "Copy as path", Own::Act(Act::CopyPath)), Entry::gap(), Entry::new("\u{E711}", "Take it out of the stash", Own::Act(Act::StashDrop(i))), Entry::new("\u{E894}", "Empty the stash", Own::Act(Act::StashClear))], last(true)].concat());
         self.menu(file_name(&p), vec![p], None, vec![], r)
     }
     /// The words of the file that is shown.

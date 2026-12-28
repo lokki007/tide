@@ -234,7 +234,7 @@ impl App {
             v
         });
     }
-    fn folder_line(p: PathBuf, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> Line { let q = p.clone(); Line::new("\u{E8B7}", file_name(&p), move |a| go(a, q.clone())).note(p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()).own() }
+    pub fn folder_line(p: PathBuf, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> Line { let q = p.clone(); Line::new("\u{E8B7}", file_name(&p), move |a| go(a, q.clone())).note(p.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default()).own() }
     /// The folders used last that are still there.
     pub fn recent_now(&self, n: usize) -> Vec<PathBuf> { self.prefs.recent.iter().filter(|p| self.work.there(p)).take(n).cloned().collect() }
     pub fn recents(&mut self) { self.list("recent", "Recent folders", "Find one", None, |a, _| a.recent_now(20).into_iter().map(|p| App::folder_line(p, |a, p| { a.go(Place::Dir(p), None); After::None })).collect()) }
@@ -337,7 +337,7 @@ impl App {
         })
     }
     pub fn groups_menu(&mut self) {
-        self.list("groups", "Gather under", "", None, |a, _| [(By::Nothing, "Nothing"), (By::Date, "The date"), (By::Kind, "The kind"), (By::Size, "The size")].into_iter().map(|(b, n)| { let mut l = Line::new("", n, move |a| { let t = a.tag(); a.prefs.keep(&t, |k| k.by = Some(b)); a.shut_groups.clear(); a.arrange(); a.reveal = true; After::None }); l.on = Some(a.by() == b); l }).collect())
+        self.list("groups", "Group by", "", None, |a, _| [(By::Nothing, "None"), (By::Date, "Date"), (By::Kind, "Type"), (By::Size, "Size")].into_iter().map(|(b, n)| { let mut l = Line::new("", n, move |a| { let t = a.tag(); a.prefs.keep(&t, |k| k.by = Some(b)); a.shut_groups.clear(); a.arrange(); a.reveal = true; After::None }); l.on = Some(a.by() == b); l }).collect())
     }
     pub fn columns_menu(&mut self) {
         let from = Some((self.mouse.0 - 200.0, self.mouse.1 + 10.0));

@@ -9,7 +9,7 @@ u.PostMessageW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]; u.FindWindo
 here = os.path.abspath(sys.argv[1]); store = os.path.join(here, "store"); files = os.path.join(here, "files"); shots = os.path.join(here, "shots")
 for d in (store, shots, os.path.join(files, "sub")): os.makedirs(d, exist_ok=True)
 open(os.path.join(files, "one.txt"), "w").write("one")
-open(os.path.join(store, "tide.txt"), "w").write("version=3\nwindow=40,40,900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\ncolls=own\n")
+open(os.path.join(store, "tide.txt"), "w").write("version=4\nwindow=40,40,900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\ncolls=own\n")
 built = (os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe"))
 env = dict(os.environ, TIDE_STORE=store)
 P = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)

@@ -7,7 +7,7 @@ S="$(cygpath -u "$1")"; BMP="$(cygpath -w "$2")"; [ -d "$S" ] || { echo "no such
 P="$S/late-$$"; mkdir -p "$P"; bad=0
 # T <own folder> <commands>: every part has settings and files of its own, so they can run side by side.
 T() { local d="$1"; shift; TIDE_STORE="$(cygpath -w "$P/$d/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1100x700@1 "$BMP" "$@" 2>&1; }
-new() { mkdir -p "$P/$1/store" "$P/$1/a" "$P/$1/b" "$P/$1/c"; printf 'version=3\ntoured=yes\ncolls=own\n' > "$P/$1/store/tide.txt"; W="$(cygpath -w "$P/$1")"; }
+new() { mkdir -p "$P/$1/store" "$P/$1/a" "$P/$1/b" "$P/$1/c"; printf 'version=4\ntoured=yes\ncolls=own\n' > "$P/$1/store/tide.txt"; W="$(cygpath -w "$P/$1")"; }
 there() { (cd "$P/$1" && find a b c -type f | LC_ALL=C sort | tr '\n' ' '); }
 ok() { echo "ok   $1"; }; no() { echo "BAD  $1: $2"; touch "$P/bad"; }
 is() { [ "$2" = "$3" ] && ok "$1" || no "$1" "$3"; }

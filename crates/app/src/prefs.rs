@@ -186,7 +186,7 @@ const BYS: [(By, &str); 4] = [(By::Nothing, "nothing"), (By::Date, "date"), (By:
 pub enum Field { Size, Changed, Came, Kind, Ending, Place, Tags }
 impl Field {
     pub const ALL: [Field; 7] = [Field::Size, Field::Changed, Field::Came, Field::Kind, Field::Ending, Field::Place, Field::Tags];
-    pub fn name(self) -> &'static str { ["Size", "Changed", "Came here", "Kind", "Ending", "Where", "Tags"][self as usize] }
+    pub fn name(self) -> &'static str { ["Size", "Date modified", "Date added", "Type", "File extension", "Where", "Tags"][self as usize] }
     fn word(self) -> &'static str { ["size", "changed", "came", "kind", "ending", "place", "tags"][self as usize] }
     /// The setting that says how wide it is.
     pub fn key(self) -> &'static str { ["wsize", "wdate", "wcame", "wkind", "wend", "wplace", "wtags"][self as usize] }
@@ -200,7 +200,8 @@ pub struct Kept { pub place: String, pub sort: Option<Sort>, pub sheet: Option<S
 pub struct Shown { pub at: [i32; 4], pub view: View, pub max: bool, pub path: String }
 
 #[derive(Clone, Default)]
-pub struct Prefs { pub o: Opts, pub pins: Vec<PathBuf>, pub recent: Vec<PathBuf>, pub window: Option<[i32; 4]>, pub fresh: bool, pub shape: View, pub second: Option<PathBuf>, pub kept: Vec<Kept>, pub colls: Vec<Coll>,
+pub struct Prefs { pub o: Opts, pub pins: Vec<PathBuf>, pub recent: Vec<PathBuf>, pub window: Option<[i32; 4]>, pub fresh: bool, /// Written by a Tide before 0.4, whose keys were others.
+    pub older: bool, pub shape: View, pub second: Option<PathBuf>, pub kept: Vec<Kept>, pub colls: Vec<Coll>,
     /// Folders no search looks into, and what was searched for lately.
     pub skip: Vec<PathBuf>, pub asked: Vec<String>, /// Another name for a pinned folder in the side bar.
     pub label: HashMap<PathBuf, String>, /// Commands with a key of a person's own choice. An empty key: none.
@@ -267,6 +268,7 @@ impl Prefs {
         for l in t.lines() {
             let Some((k, v2)) = l.split_once('=') else { continue };
             match k {
+                "version" => p.older = v2.parse::<u32>().is_ok_and(|n| n < 4),
                 "columns" if v2 == "yes" => p.shape = View::Columns,
                 "shape" => p.shape = View::read(v2).unwrap_or_default(),
                 "second" => p.second = Some(v2.into()),
@@ -310,7 +312,7 @@ impl Prefs {
     /// Takes over what another window changed since `had`. True when there was something.
     pub fn sync(&mut self, had: &mut u64) -> bool { LATEST.with(|l| { let l = l.borrow(); let new = l.0 != *had; if new { *had = l.0; *self = l.1.clone(); } new }) }
     pub fn write(&self) -> String {
-        let mut s = String::from("version=3\n");
+        let mut s = String::from("version=4\n");
         for k in Opts::NAMES { s += &line(k, &self.o.get(k)); }
         s += &line("shape", self.shape.word());
         if let Some(w) = self.window { s += &format!("window={},{},{},{}\n", w[0], w[1], w[2], w[3]); }

@@ -498,6 +498,7 @@ fn after(hwnd: HWND, x: After) {
             }
             After::Paste(d) => { let (v, cut) = shell::clip_files(); if !v.is_empty() { if cut { shell::clip_clear(); } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Put(v, d, cut)))); } }
             After::Drag(v) => { modal(&mut || { let _ = ReleaseCapture(); let _ = shell::drag(&v, hwnd); }); with(hwnd, |a| { a.press = None; a.band = None; a.drop = None; a.stash.borrow_mut().retain(|p| tide_core::dir::here(p)); a.reload_all() }); }
+            After::Windows(s) => { takeover::leave_be(); takeover::explorer(Some(std::path::Path::new(&s))) }
             After::With(p) => modal(&mut || shell::open_with(&p, hwnd)),
             After::Props(v) => modal(&mut || if shell::properties(&v).is_err() { with(hwnd, |a| a.say("Windows can't show the properties of this", false)); }),
             After::Menu(v, bg) => {
@@ -616,7 +617,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
                 let (x, y) = dip(pt());
                 let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                 let _ = TrackMouseEvent(&mut t);
-                let x = with(hwnd, |a| a.moved(x, y)).unwrap_or(After::None);
+                let x = with(hwnd, |a| if w.0 & 2 != 0 && a.right.is_some() { a.moved_right(x, y) } else { a.right = None; a.moved(x, y) }).unwrap_or(After::None);
                 after(hwnd, x);
                 return LRESULT(0);
             }
@@ -625,7 +626,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             // Letting go of the mouse counts as an interrupted press, so the press is dealt with first.
             WM_LBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.released(x, y, down(VK_CONTROL), down(VK_SHIFT))).unwrap_or(After::None); let _ = ReleaseCapture(); after(hwnd, r); return LRESULT(0); }
             WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if with(hwnd, |a| a.caret(x, y, true)).unwrap_or(false) {} else if matches!(hit, Some(Act::Item(_) | Act::Peek(look::Peek::Text | look::Peek::Row(_)))) { let r = with(hwnd, |a| if down(VK_MENU) { a.run("props") } else { a.double(x, y) }).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
-            WM_RBUTTONUP => { let (x, y) = dip(pt()); let more = GetKeyState(0x10) < 0; let r = with(hwnd, |a| { let r = a.context(x, y); if more { a.natively().unwrap_or(r) } else { r } }).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
+            WM_RBUTTONDOWN => { let p = dip(pt()); with(hwnd, |a| a.right = Some(p)); return LRESULT(0); }
+            WM_RBUTTONUP => { let (x, y) = dip(pt()); with(hwnd, |a| a.right = None); let more = GetKeyState(0x10) < 0; let r = with(hwnd, |a| { let r = a.context(x, y); if more { a.natively().unwrap_or(r) } else { r } }).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
             WM_XBUTTONUP => { let b = (w.0 >> 16) & 3; let r = with(hwnd, |a| a.act(if b == 1 { Act::Back } else { Act::Forward }, false, false)).unwrap_or(After::None); after(hwnd, r); return LRESULT(1); }
             WM_MOUSEWHEEL => { with(hwnd, |a| a.wheel((w.0 >> 16) as i16 as f32 / 120.0, w.0 & 8 != 0, w.0 & 4 != 0)); return LRESULT(0); }
             WM_MOUSEHWHEEL => { with(hwnd, |a| a.wheel(-((w.0 >> 16) as i16 as f32 / 120.0), false, true)); return LRESULT(0); }

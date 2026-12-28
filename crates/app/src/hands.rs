@@ -257,7 +257,9 @@ impl App {
             0x20 if ctrl => if let Some(c) = self.cur { (self.ate, self.meant) = (true, true); if !self.sel.remove(&c) { self.sel.insert(c); } self.anchor = c },
             // As large, and as many side by side, as Explorer shows them with these.
             0x31..=0x36 if ctrl && shift => self.sized(k - 0x31),
-            0x0D => { let q = self.query.text(); if let Some(p) = paths::read(&q) { self.ask_where(q.clone(), &q, p) }
+            0x0D => { let q = self.query.text();
+                if let (Some(s), false) = (cmds::of_windows(&q), self.meant) { self.query = Edit::default(); self.field = false; self.asks(); return After::Windows(s); }
+                if let Some(p) = paths::read(&q) { self.ask_where(q.clone(), &q, p) }
                 // The results on screen still belong to the letters before. In a moment they are right.
                 else if let (true, Place::Dir(d)) = (q.starts_with("..") || q.starts_with(".\\"), &self.place) { if let Ok(p) = std::path::absolute(d.join(q.trim())) { let t = p.to_string_lossy().into_owned(); self.ask_where(q.clone(), &t, p) } }
                 else if !q.trim().is_empty() && self.answered != q {}
@@ -354,6 +356,16 @@ impl App {
             _ => After::None,
         }
     }
+    /// With the right button something is dragged, too, and then Windows asks what to do with it where it is let go.
+    pub fn moved_right(&mut self, x: f32, y: f32) -> After {
+        let Some((px, py)) = self.right else { return After::None };
+        if (x - px).hypot(y - py) < 5.0 || self.panel.is_some() || self.in_bin() || !self.name_ready() { return After::None; }
+        self.right = None;
+        if self.beyond(px, py) { self.flip(); }
+        let Some(Act::Item(i)) = self.hit(px, py) else { return After::None };
+        if !self.sel.contains(&i) { self.pick(i, false, false) }
+        After::Drag(self.chosen())
+    }
     pub fn released(&mut self, x: f32, y: f32, ctrl: bool, shift: bool) -> After {
         let was = self.press.take();
         if self.writing.take().is_some() { return After::None; }
@@ -384,7 +396,7 @@ impl App {
             Some(Act::Item(i)) => { if !self.sel.contains(&i) { self.pick(i, false, false) } if self.in_bin() { self.bin_menu() } else { let v = self.chosen(); self.files_menu(v) } }
             Some(Act::Back) => self.past(true),
             Some(Act::Forward) => self.past(false),
-            Some(Act::Order(_) | Act::Grip(Grip::Wide(_))) => self.columns_menu(),
+            Some(Act::Order(_) | Act::Grip(Grip::Wide(_)) | Act::Cmd("columns")) => self.columns_menu(),
             Some(Act::Undo) => self.history(),
             Some(Act::Go(Place::Dir(p))) => { let pinned = self.pin_spots.iter().any(|s| s.1 == p && s.0.has(x, y)); self.place_menu(Place::Dir(p), pinned) }
             Some(Act::Go(p)) => self.place_menu(p, false),

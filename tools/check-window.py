@@ -8,7 +8,7 @@ u.PostMessageW.argtypes = [W.HWND, W.UINT, C.c_size_t, C.c_ssize_t]
 here = os.path.abspath(sys.argv[1]); at = sys.argv[2] if len(sys.argv) > 2 else "40,40"
 os.makedirs(here, exist_ok=True)
 kept = os.path.join(here, "tide.txt")
-open(kept, "w").write(f"version=3\nwindow={at},900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\n")
+open(kept, "w").write(f"version=4\nwindow={at},900,640\nwords=no\nmakers=no\nstay=yes\nhotkey=off\nlook=glass\n")
 exe = (os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe"))
 env = dict(os.environ, TIDE_STORE=here, TIDE_WORLD="C:\\=System=1=2")
 P = C.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)

@@ -42,7 +42,8 @@ pub struct Hot { pub r: Rect, pub act: Act, pub name: String, pub role: Role }
 /// Things that run their own message loop, and so must happen after the state is let go.
 #[derive(Debug, Clone, PartialEq)]
 pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<PathBuf>), Drag(Vec<PathBuf>), /// The window Windows has for picking a program, and the one about a file.
-    With(PathBuf), Props(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook }
+    With(PathBuf), Props(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook, /// A place only Windows has, such as This PC with its phones and cameras.
+    Windows(String) }
 
 /// The lines between the pieces, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -317,6 +318,8 @@ pub struct App {
     half: Option<u16>,
     pub mouse: (f32, f32),
     pub press: Option<(f32, f32, Act, bool)>,
+    /// Where the right button went down.
+    pub right: Option<(f32, f32)>,
     pub band: Option<(f32, f32)>,
     pub drop: Option<Rect>,
     pub icons: HashMap<String, Option<ID2D1Bitmap1>>,
@@ -339,7 +342,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
+            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, right: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
             query: Edit::default(), field: false, writing: None, slow: None, woke: Instant::now(), leap: (String::new(), Instant::now()), band_was: BTreeSet::new(), rows_at: Rect::default(), rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: vec![], open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -352,6 +355,11 @@ impl App {
         a.look_drives();
         a.work.refresh_home();
         a.fetch_stash();
+        if std::mem::take(&mut a.prefs.older) {
+            a.say("Some keys mean what they mean in Explorer now, such as Backspace, F6 and Ctrl+R", false);
+            a.offer = Some(("All keys".into(), Act::Cmd("keys")));
+            a.prefs.save();
+        }
         if let Some(t) = crate::prefs::TROUBLE.get() { a.say(t, false); }
         a
     }
@@ -725,14 +733,37 @@ impl App {
         if self.cur.is_some_and(|c| self.folded(c)) { self.cur = self.sel.first().copied() }
     }
     pub fn order(&self) -> Sort { if self.sheet() == Sheet::Time { return Sort::Newest; } self.kept().and_then(|k| k.sort).unwrap_or(match self.place { Place::Dir(_) | Place::Copies(_) => Sort::Name, _ => Sort::Newest }) }
-    /// The folder new things go into, when there is one.
-    pub fn here(&self) -> Option<PathBuf> {
-        if self.hits.is_some() { return None; }
-        match &self.place { Place::Dir(d) => Some(d.clone()), Place::Coll(id) => self.prefs.coll(id).and_then(|c| {
-            let v: Vec<&PathBuf> = c.from.iter().map(|s| &s.path).filter(|p| self.only.as_ref().is_none_or(|o| o == *p)).collect();
+    /// The folders new things may go into: the open one, or those of the open collection that are there.
+    pub fn sources(&self) -> Vec<PathBuf> {
+        if self.hits.is_some() { return vec![]; }
+        match &self.place {
+            Place::Dir(d) => vec![d.clone()],
             // This is asked while drawing, and a place on the network may take a minute to answer. So it is not asked.
-            v.iter().find(|p| self.work.knows(p) && self.work.there(p)).or_else(|| v.iter().find(|p| !self.work.knows(p))).map(|p| p.to_path_buf())
-        }), _ => None }
+            Place::Coll(id) => self.prefs.coll(id).map(|c| c.from.iter().map(|s| s.path.clone()).filter(|p| self.only.as_ref().is_none_or(|o| o == p) && self.work.there(p)).collect()).unwrap_or_default(),
+            _ => vec![],
+        }
+    }
+    /// The folder that is open, when it is one and not several shown as one.
+    pub fn here(&self) -> Option<PathBuf> { let mut v = self.sources(); if v.len() == 1 { v.pop() } else { None } }
+    /// Does something with the open folder. Where several are shown as one, a person says which.
+    pub fn into(&mut self, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> After { let v = self.sources(); self.which(v, go) }
+    fn which(&mut self, mut v: Vec<PathBuf>, go: impl Fn(&mut App, PathBuf) -> After + 'static) -> After {
+        match v.len() {
+            0 => { self.say("Open a folder first", false); After::None }
+            1 => go(self, v.remove(0)),
+            _ => {
+                let go = std::rc::Rc::new(go);
+                self.list("into", "Into which folder?", "Find one", None, move |a, _| v.iter().map(|p| { let go = go.clone(); let l = App::folder_line(p.clone(), move |a, p| go(a, p)); match a.prefs.colls.iter().find_map(|c| c.from.iter().find(|s| s.path == *p)) { Some(s) => l.dot(s.colour), None => l } }).collect());
+                After::None
+            }
+        }
+    }
+    /// How many are selected, and how much that is. Where a folder among them was not counted, nothing is said about it.
+    pub fn sel_words(&self, rows: &[Item]) -> String {
+        let mut size = Some(0);
+        for i in self.sel.iter().filter_map(|&i| rows.get(i)) { let one = if i.dir { self.sums.get(&i.path).copied().flatten().filter(|t| !t.part).map(|t| t.bytes) } else { Some(i.size) }; size = size.zip(one).map(|(a, b)| a + b); }
+        let (n, of) = (crate::view::thousands(self.sel.len() as u64), crate::view::thousands(rows.len() as u64));
+        tr(&match size { Some(s) => format!("{n} of {of} selected, {}", dir::size_words(s)), None => format!("{n} of {of} selected") }).into_owned()
     }
     /// Whether a collection holds more than is shown at once.
     pub fn brimful(&self) -> bool { matches!(self.place, Place::Coll(_)) && self.all.len() >= MOST }
@@ -848,6 +879,7 @@ impl App {
                     // More of the same search: what a person has chosen meanwhile stays chosen.
                     let keep = if self.meant && self.answered == h.q && self.hits.is_some() { self.chosen() } else { vec![] };
                     (self.took, self.answered, self.said, self.close, self.more) = (h.ms, h.q, h.said, h.close, h.more);
+                    if crate::cmds::of_windows(&self.answered).is_some() { self.said = tr("Enter opens it in Windows Explorer").into_owned(); }
                     self.hits = Some(Rc::new(h.items));
                     self.sel.clear(); self.cur = None; self.mark = None;
                     self.reselect(&keep);
@@ -905,7 +937,7 @@ impl App {
                     Some(Done::Binned(v)) => { let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { Rc::make_mut(h).retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
                     Some(d) => {
                         if let Some(p) = d.shows() { self.want = Some(p) }
-                        if let (Some(p), false) = (d.to_name().cloned(), back) { if self.hits.is_none() && self.here().as_deref() == p.parent() { self.sel.clear(); self.cur = None; self.start_rename(&p); self.want = Some(p); } }
+                        if let (Some(p), false) = (d.to_name().cloned(), back) { if self.hits.is_none() && self.sources().iter().any(|d| Some(d.as_path()) == p.parent()) { self.sel.clear(); self.cur = None; self.start_rename(&p); self.want = Some(p); } }
                     }
                     None => {}
                 }
@@ -1104,8 +1136,8 @@ impl App {
         }
     }
     pub fn paste(&mut self) -> After {
-        if let (true, Some(d), Some(p)) = (!shell::clip_has_files() && self.query.s.is_empty(), self.here(), shell::clip_picture()) { self.work.push(Job::Op(Op::Picture(d, p))) }
-        else if shell::clip_has_files() { match self.here() { Some(d) => return After::Paste(d), None => self.say("Open a folder to paste into", false) } }
+        if let (true, Some(p)) = (!shell::clip_has_files() && self.query.s.is_empty() && !self.sources().is_empty(), shell::clip_picture()) { return self.into(move |a, d| { a.work.push(Job::Op(Op::Picture(d, p.clone()))); After::None }) }
+        else if shell::clip_has_files() { return self.into(|_, d| After::Paste(d)); }
         else if let Some(t) = shell::clip_text(None) { if self.query.s.is_empty() { self.submit(&t) } else { self.query.put(t.lines().next().unwrap_or("")); self.asks() } }
         After::None
     }
@@ -1143,7 +1175,9 @@ impl App {
     pub fn send(&mut self, v: Vec<PathBuf>, cut: bool) {
         if v.is_empty() { return; }
         if self.in_bin() { return self.say("Put it back first", false); }
-        match self.over_there(|a| a.here()).flatten() { Some(d) => self.work.push(Job::Op(Op::Put(v, d, cut))), None => self.say(if self.other.is_some() { "Open a folder on the other side first" } else { "Show two folders side by side first" }, false) }
+        let to = self.over_there(|a| a.sources()).unwrap_or_default();
+        if to.is_empty() { return self.say(if self.other.is_some() { "Open a folder on the other side first" } else { "Show two folders side by side first" }, false); }
+        self.which(to, move |a, d| { a.work.push(Job::Op(Op::Put(v.clone(), d, cut))); After::None });
     }
 
     pub fn copy_paths(&mut self, v: &[PathBuf]) {
@@ -1209,7 +1243,7 @@ impl App {
             Act::Panel(o) => return self.panel_do(o),
             Act::Peek(p) => { self.peeking = true; self.peek(p, false) }
             Act::Beside(d) => self.neighbours(d),
-            Act::StashHere(cut) => { let v = self.stash.borrow().clone(); match self.here() { _ if v.is_empty() => {} Some(d) => { self.work.push(Job::Op(Op::Put(v, d, cut))) } None => self.say("Open a folder first", false) } }
+            Act::StashHere(cut) => { let v = self.stash.borrow().clone(); if !v.is_empty() { return self.into(move |a, d| { a.work.push(Job::Op(Op::Put(v.clone(), d, cut))); After::None }) } }
             Act::StashDrop(i) => { { let mut s = self.stash.borrow_mut(); if i < s.len() { s.remove(i); } } self.keep_stash() }
             Act::BatchPick(k, n) => if let Some(b) = &mut self.batch { if k == 1 { b.start = (b.start as i64 + n as i64).clamp(0, 99_999) as usize } else { b.second = true; b.with.put(["{name}", "{n}", "{n:001}", "{date:yyyy-mm-dd}", "{taken:yyyy-mm-dd}"][n.clamp(0, 4) as usize]) } },
             Act::Flow(id, stop) => if stop { shell::cancel(id); } else { let on = shell::flows().iter().find(|f| f.id == id).is_some_and(|f| !f.paused); shell::hold(id, on) },
@@ -1260,7 +1294,7 @@ impl App {
             Act::In(what, p) => self.open_in(what, &p),
             Act::OpenIn(what) => { let p = if what != "T3 Code" { one.map(|i| i.path).filter(|p| !cmds::unreal(p)).or_else(|| self.target()) } else { self.target() }; if let Some(p) = p { self.open_in(what, &p) } }
             Act::Grid => { let s = if self.sheet() == Sheet::Rows { if self.place == Place::Projects { Sheet::Board } else { Sheet::Grid } } else { Sheet::Rows }; let t = tag(&self.place); self.prefs.keep(&t, |k| k.sheet = Some(s)); self.arrange(); self.scroll = Spring::default(); self.reveal = true; self.mark = None }
-            Act::NewFolder => match self.here() { Some(d) => self.work.push(Job::Op(Op::Folder(d))), None => self.say("Open a folder first", false) },
+            Act::NewFolder => return self.into(|a, d| { a.work.push(Job::Op(Op::Folder(d))); After::None }),
             Act::Undo => { let n = self.offers(); self.undo_last(n) }
             Act::Open => if let Some(c) = self.cur { self.open_at(c) },
             Act::CopyPath => {

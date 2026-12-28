@@ -382,7 +382,7 @@ impl App {
                 Seen::Wait => "wait".into(), Seen::Nothing => "nothing".into(), Seen::Sorry(w, _) => format!("sorry {w}"),
                 Seen::Picture(b) => format!("picture {:?}{f}", unsafe { b.GetPixelSize() }.width),
                 Seen::Moving(v, _) => format!("moving {}{f}", v.len()),
-                Seen::Text(p) => format!("text {} lines, {} coloured, {} blocks, table {:?}, found {} at {}, chosen {:?}", p.lines.len(), p.inks.iter().filter(|i| !i.is_empty()).count(), p.blocks.len(), p.table.as_ref().map(|t| (t.rows.len(), t.sheet.clone(), t.sheets.clone())), self.read.found.len(), self.read.at, self.read.chosen()),
+                Seen::Text(p) => format!("text {} lines, {} coloured, {} blocks, table {:?}, found {} at {}, chosen {:?}, down {:.0}", p.lines.len(), p.inks.iter().filter(|i| !i.is_empty()).count(), p.blocks.len(), p.table.as_ref().map(|t| (t.rows.len(), t.sheet.clone(), t.sheets.clone())), self.read.found.len(), self.read.at, self.read.chosen(), self.read.y.to),
                 Seen::Folder(v, n) => format!("folder {} of {n}", v.len()), Seen::Pack(v) => format!("pack {:?}", v.iter().map(|e| e.name.clone()).collect::<Vec<_>>()),
                 Seen::Pdf(d) => format!("pdf page {} of {}", self.read.page + 1, d.pages()),
                 Seen::Media(_, p) => format!("media {:?}", p.as_ref().map(|p| { let s = p.state(); (s.ready, s.playing, (s.at * 10.0) as i64, (s.long * 10.0) as i64) })),
@@ -438,7 +438,7 @@ impl App {
                 true
             }
             (Some((_, Seen::Text(_))), 0x41) if ctrl && self.peeking => { self.read.all(); true }
-            (Some((_, Seen::Text(_))), 0x26 | 0x28 | 0x21 | 0x22 | 0x24 | 0x23) if self.peeking && !ctrl => { let d = match k { 0x26 => -57.0, 0x28 => 57.0, 0x21 => -high * 0.9, 0x22 => high * 0.9, 0x24 => -1e9, _ => 1e9 }; self.read.y.to = (self.read.y.to + d).clamp(0.0, self.read.room); true }
+            (Some((_, Seen::Text(_))), 0x26 | 0x28 | 0x21 | 0x22 | 0x24 | 0x23) if (self.peeking || self.big && matches!(k, 0x21 | 0x22)) && !ctrl => { let d = match k { 0x26 => -57.0, 0x28 => 57.0, 0x21 => -high * 0.9, 0x22 => high * 0.9, 0x24 => -1e9, _ => 1e9 }; self.read.y.to = (self.read.y.to + d).clamp(0.0, self.read.room); true }
             (Some((_, Seen::Pdf(_))), 0x25 | 0x27 | 0x21 | 0x22 | 0x24 | 0x23) if !ctrl => { self.leaf(match k { 0x25 | 0x21 => -1, 0x27 | 0x22 => 1, 0x24 => -1_000_000, _ => 1_000_000 }); true }
             (Some((_, Seen::Media(_, Some(p)))), 0x25 | 0x27) if !ctrl => { let s = p.state(); p.seek((s.at + if k == 0x25 { -5.0 } else { 5.0 }).clamp(0.0, s.long.max(0.0))); true }
             _ => false,

@@ -115,7 +115,7 @@ pub fn says(a: &Act) -> (&'static str, &'static str) {
         Act::Min => ("Minimize", ""), Act::Max => ("Maximize", ""), Act::Close => ("Close", "close"),
         Act::Views => ("Another way to look", ""), Act::NewWindow => ("New window", "new-window"), Act::Setup(_) => ("Settings", "settings"),
         Act::NewFolder => ("New folder", "new-folder"), Act::Grid => ("Rows or a grid", "grid"), Act::StashClear => ("Empty the stash", ""), Act::StashDrop(_) => ("Take it out of the stash", ""),
-        Act::Big => ("Large, and back", "big"), Act::CopyPath => ("Copy the path", "copy-path"), Act::Stash => ("Put in the stash", "stash"), Act::Open => ("Open", ""), Act::Undo => ("Undo", "undo"), Act::Terminal => ("Terminal here", "terminal"),
+        Act::Big => ("Large, and back", "big"), Act::CopyPath => ("Copy as path", "copy-path"), Act::Stash => ("Put in the stash", "stash"), Act::Open => ("Open", ""), Act::Undo => ("Undo", "undo"), Act::Terminal => ("Terminal here", "terminal"),
         Act::Do("this-coll") => ("The folders of this collection", ""), Act::Do("hit-order") => ("The order of what was found", ""), Act::Field => ("Search, or go to a path", "bar"),
         Act::Flow(_, false) => ("Hold it, or go on", ""), Act::Flow(_, true) => ("Stop it", ""), Act::In(w, _) | Act::OpenIn(w) => (w, ""),
         Act::Cmd(id) => (cmds::cmd(id).map_or("", |c| c.name), id),
@@ -692,17 +692,17 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     } else if a.in_bin() {
         chips.extend([("\u{E7A7}", "Put back", Act::Cmd("put-back"), false), ("\u{E74D}", "Empty it", Act::Cmd("empty-bin"), false)]);
     } else {
-        if r.w > 380.0 && sheet != Sheet::Time { chips.extend([("", "Name", Act::Order(Sort::Name), o == Sort::Name), ("", "Newest", Act::Order(Sort::Newest), o == Sort::Newest)]); if sheet != Sheet::Board { chips.extend([("", "Largest", Act::Order(Sort::Largest), o == Sort::Largest), ("", "Kind", Act::Order(Sort::Kind), o == Sort::Kind)]); } }
-        if o == Sort::Largest || o == Sort::Name || o == Sort::Newest || o == Sort::Kind { if let Some(c) = chips.iter_mut().find(|c| c.3) { c.0 = if a.turned() { "\u{E74A}" } else { "\u{E74B}" } } }
+        if r.w > 380.0 && sheet != Sheet::Time { chips.extend([("", "Name", Act::Order(Sort::Name), o == Sort::Name), ("", "Newest", Act::Order(Sort::Newest), o == Sort::Newest)]); if sheet != Sheet::Board { chips.extend([("", "Largest", Act::Order(Sort::Largest), o == Sort::Largest), ("", "Type", Act::Order(Sort::Kind), o == Sort::Kind)]); } }
+        if o == Sort::Largest || o == Sort::Name || o == Sort::Newest || o == Sort::Kind { if let Some(c) = chips.iter_mut().find(|c| c.3) { c.0 = if climbs(a, o) { "\u{E74A}" } else { "\u{E74B}" } } }
         if let (Place::Coll(id), true) = (&a.place, r.w > 420.0) { if id == "downloads" { chips.push(("\u{E762}", "", Act::Cmd("sort-downloads"), false)); } }
-        if a.here().is_some() { chips.push(("\u{E8F4}", "", Act::NewFolder, false)); }
+        if !a.sources().is_empty() { chips.push(("\u{E8F4}", "", Act::NewFolder, false)); }
         if let Place::Coll(_) = &a.place { chips.push(("\u{E8F1}", "Folders", Act::Do("this-coll"), false)); }
         chips.push((if sheet == Sheet::Rows { "\u{F0E2}" } else { "\u{E8FD}" }, "", Act::Grid, false));
     }
     // The name comes first. What does not fit beside it goes, the least needed first.
     let need = v.g.width(&name, Font::Title) + 90.0;
     let long = |c: &[(&str, &str, Act, bool)]| c.iter().map(|c| 2.0 + if c.1.is_empty() { 32.0 } else { v.g.width(&tr(c.1), Font::Text) + 22.0 + if c.0.is_empty() { 0.0 } else { 24.0 } }).sum::<f32>();
-    for t in ["Kind", "Largest", "Folders", "Name", "Newest"] {
+    for t in ["Type", "Largest", "Folders", "Name", "Newest"] {
         if searching || head.w - long(&chips) >= need { break; }
         if t == "Folders" { for c in &mut chips { if c.1 == t { c.1 = ""; } } } else { chips.retain(|c| c.1 != t); }
     }
@@ -712,7 +712,7 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     // How large the pictures are, right where they are.
     if matches!(sheet, Sheet::Grid | Sheet::Wall) && r.w > 720.0 { v.slider(rect(left - 106.0, head.y + 2.0, 90.0, 30.0), "thumb", 45.0, 320.0, a.prefs.thumb); left -= 124.0; }
     let tw = v.g.text(&name, Font::Title, rect(head.x, head.y, (left - head.x - 52.0).max(60.0), head.h), Side::Left, v.t);
-    let words = if a.sel.len() > 1 { let s: u64 = a.sel.iter().filter_map(|&i| rows.get(i)).map(|i| if i.dir { a.sums.get(&i.path).copied().flatten().map_or(0, |t| t.bytes) } else { i.size }).sum(); tr(&format!("{} selected, {}", a.sel.len(), size_words(s))).into_owned() } else if searching && !a.said.is_empty() { format!("{}   {}", thousands(rows.len() as u64), a.said) } else if rows.is_empty() { String::new() } else if !searching && a.brimful() { tr(&format!("the newest {}", thousands(rows.len() as u64))).into_owned() } else { thousands(rows.len() as u64) };
+    let words = if !a.sel.is_empty() && (a.meant || !searching) { a.sel_words(&rows) } else if searching && !a.said.is_empty() { format!("{}   {}", thousands(rows.len() as u64), a.said) } else if rows.is_empty() { String::new() } else if !searching && a.brimful() { tr(&format!("the newest {}", thousands(rows.len() as u64))).into_owned() } else { thousands(rows.len() as u64) };
     v.g.text(&words, Font::Small, rect(head.x + tw + 12.0, head.y + 2.0, (left - head.x - tw - 20.0).max(0.0), head.h), Side::Left, v.d);
 
     let mut from_top = 52.0;
@@ -864,16 +864,18 @@ fn wide_of(a: &App, w: f32) -> Vec<(Field, f32)> {
     v.into_iter().map(|(f, x)| (f, x * k)).collect()
 }
 /// The names of the columns of the full list. Each orders by itself, and the lines between them can be dragged.
+/// Whether it goes up from here: A to Z, or from small and old to large and new.
+fn climbs(a: &App, o: Sort) -> bool { matches!(o, Sort::Name | Sort::Kind | Sort::Ending) != a.turned() }
 fn columns(a: &App, v: &mut V, r: Rect, o: Sort) {
     let mut right = r.right() - 11.0;
-    let arrow = if a.turned() { " \u{2191}" } else { " \u{2193}" };
+    let arrow = if climbs(a, o) { " \u{2191}" } else { " \u{2193}" };
     for (f, w) in wide_of(a, r.w).into_iter().rev() {
         let by = match f { Field::Size => Some(Sort::Largest), Field::Changed => Some(Sort::Changed), Field::Came => Some(Sort::Newest), Field::Kind => Some(Sort::Kind), Field::Ending => Some(Sort::Ending), Field::Place | Field::Tags => None };
         let b = rect(right - w, r.y, w, r.h);
         let on = by == Some(o);
         let t = format!("{}{}", tr(f.name()), if on { arrow } else { "" });
         v.g.text(&t, Font::Small, b, Side::Right, if on || v.over(b) { v.t } else { v.d });
-        if let Some(by) = by { v.named(b, Act::Order(by), &t); }
+        v.named(b, by.map_or(Act::Cmd("columns"), Act::Order), &t);
         let l = rect(b.x - 11.0, r.y, 10.0, r.h);
         v.g.fill(rect(l.x + 4.5, r.y + 8.0, 1.0, r.h - 16.0), 0.0, v.d.a(0.4));
         v.grip(l, Grip::Wide(f));
@@ -1263,7 +1265,7 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     let toast = a.toast.as_ref().map(|t| (tr(&t.0).into_owned(), if a.offers().is_some() { Some(("\u{E7A7}", undo, Act::Undo)) } else { a.offer.clone().map(|(t, act)| ("\u{E8A7}", tr(&t).into_owned(), act)) }));
     let stash = a.stash.borrow().clone();
     let words = tr(&stash_words(stash.len())).into_owned();
-    let here = a.here().is_some();
+    let here = !a.sources().is_empty();
     let room = r.w - toast.as_ref().map_or(0.0, |t| (v.g.width(&t.0, Font::Text) + 150.0).min(r.w * 0.4)) - 220.0;
     let n = stash.len().min(10).min((room / 46.0).max(1.0) as usize);
     let ww = v.g.width(&words, Font::Text).min(320.0);

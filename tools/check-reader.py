@@ -31,7 +31,7 @@ at = os.path.join(HERE, "reader"); store = os.path.join(at, "store"); files = os
 os.makedirs(store); os.makedirs(os.path.join(files, "Letters"))
 for n in range(60): open(os.path.join(files, f"paper {n:02}.txt"), "w").write(f"This is paper {n}\n")
 open(os.path.join(files, "Letters", "to anna.txt"), "w").write("Dear Anna")
-open(os.path.join(store, "tide.txt"), "w", newline="\n").write("version=3\nwindow=40,40,1300,860\nwords=no\nmakers=no\nstay=no\nhotkey=off\nlook=glass\ncolls=own\ntoured=yes\nlang=en\n")
+open(os.path.join(store, "tide.txt"), "w", newline="\n").write("version=4\nwindow=40,40,1300,860\nwords=no\nmakers=no\nstay=no\nhotkey=off\nlook=glass\ncolls=own\ntoured=yes\nlang=en\n")
 exe = (os.environ.get("TIDE_EXE") or os.path.join(os.path.dirname(os.path.abspath(__file__)), r"..\target\release\tide.exe"))
 tide = subprocess.Popen([exe, files], env=dict(os.environ, TIDE_STORE=store, TIDE_WORLD="C:\\=System=90=400"))
 bad = 0

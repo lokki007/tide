@@ -97,6 +97,7 @@ impl App {
         if v.is_empty() { return self.say("Everything in this file is set like that already", false); }
         self.plan("Take these settings?", "This is what changes. Your files stay as they are.", v, "Take them", move |a| {
             let mut p = p.clone();
+            p.older = false;
             // Something else may have been changed while the list was open; what is not a setting stays as it is now.
             (p.recent, p.asked, p.window) = (a.prefs.recent.clone(), a.prefs.asked.clone(), a.prefs.window);
             if !p.remember { p.recent.clear(); p.asked.clear(); p.shown.clear(); }

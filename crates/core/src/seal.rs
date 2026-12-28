@@ -40,8 +40,10 @@ fn lives(near: &std::fs::File, file: u128) -> bool {
         let h = OpenFileById(near.as_raw_handle(), &d, FILE_READ_ATTRIBUTES, 7, std::ptr::null(), FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
         // In use or not ours to read means that it is there.
         if h == INVALID_HANDLE_VALUE { return matches!(GetLastError(), ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION); }
-        drop(std::fs::File::from_raw_handle(h));
-        true
+        let f = std::fs::File::from_raw_handle(h);
+        // Deleted, and only kept by a program that still has it open: gone, for everybody else.
+        let mut i: FILE_STANDARD_INFO = std::mem::zeroed();
+        GetFileInformationByHandleEx(f.as_raw_handle(), FileStandardInfo, &mut i as *mut _ as *mut _, size_of::<FILE_STANDARD_INFO>() as u32) == 0 || !i.DeletePending && i.NumberOfLinks > 0
     }
 }
 /// Whether it carries more than its name and what is in it: data under a name of its own, which neither a size nor an empty
@@ -91,8 +93,12 @@ mod tests {
         std::fs::write(&new, "saved").unwrap();
         std::fs::rename(&a, d.join("old.tmp")).unwrap();
         std::fs::rename(&new, &a).unwrap();
+        // Another program, such as one that looks for viruses, may still have the old one open.
+        let held = std::fs::File::open(d.join("old.tmp")).unwrap();
         std::fs::remove_file(d.join("old.tmp")).unwrap();
         assert!(s.same(&a), "saved by a program");
+        drop(held);
+        assert!(s.same(&a));
         assert!(!laden(&a) && !laden(&d));
         std::fs::write(format!("{}:note", a.display()), "x").unwrap();
         std::fs::write(d.join("z.txt"), "").unwrap();

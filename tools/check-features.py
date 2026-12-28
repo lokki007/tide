@@ -89,7 +89,7 @@ def photo(turn=None, camera=True):
 # ---- one feature at a time ----
 WALL = os.path.join(ROOT, "wall.bmp"); w0 = 64
 open(WALL, "wb").write(struct.pack("<2sIHHI", b"BM", 54 + w0 * w0 * 4, 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, w0, -w0, 1, 32, 0, w0 * w0 * 4, 0, 0, 0, 0) + b"\x60\x50\x40\0" * w0 * w0)
-FIRST = "version=3\nwords=no\nmakers=no\nstay=no\ncolls=own\ntoured=yes\n"
+FIRST = "version=4\nwords=no\nmakers=no\nstay=no\ncolls=own\ntoured=yes\n"
 def age(p, days):
     """Written and made that long ago: what counts for Tide is when a file came, whichever is later."""
     n = int((time.time() - days * 86400 + 11644473600) * 1e7); f = W.FILETIME(n & 0xFFFFFFFF, n >> 32); k.CreateFileW.restype = C.c_void_p
@@ -433,11 +433,11 @@ def _(t):
     o = t.go(*[x for n in ("a.txt", "z.zip", "pic.png", "sub") for x in (f"pick {n}", "menu", "panel", "key 1B")], "pick a.txt", "ctrl b.txt", "menu", "panel", "key 1B", "right 500,600", "panel"); r = rows(o)
     if len(r) != 6: return t.ok("a menu for each", False, o)
     has = lambda what, r, yes, no: t.ok(what, all(x in r for x in yes) and not any(x in r for x in no), r)
-    has("a file", r[0], ["Cut (Ctrl+X)", "rows: Open (Enter) | Open with", "Copy the path (", "Properties (Alt+Enter) | More from Windows"], ["Unpack", "Picture >", "Open in >", "New folder ("])
+    has("a file", r[0], ["Cut (Ctrl+X)", "rows: Open (Enter) | Open with", "Copy as path (", "Properties (Alt+Enter) | Show more options"], ["Unpack", "Picture >", "Open in >", "New folder ("])
     has("a zip", r[1], ["Unpack here"], ["Picture >"]); has("a picture", r[2], ["Picture > [Turn to the right"], ["Unpack"])
     has("a folder", r[3], ["Open in > [New window, Terminal", "Pin to the side", "Copy the folder's layout"], ["Open with", "Copy what is in the file"])
-    has("several", r[4], ['"2 items"', "Copy the paths", "New folder with what is selected"], ["Open (", "Open with", "Copy the picture"])
-    has("the empty room", r[5], ["New folder (Ctrl+Shift+N) | New text file", "View > [List and preview *", "Order > [Name *"], ["Cut", "Delete", "Tags", " - | -"])
+    has("several", r[4], ['"2 items"', "Copy as path", "New folder with what is selected"], ["Open (", "Open with", "Copy the picture"])
+    has("the empty room", r[5], ["New folder (Ctrl+Shift+N) | New text file", "View > [List and preview *", "Sort by > [Name *", "Refresh (F5)"], ["Cut", "Delete", "Tags", " - | -"])
     t.ok("short", all(x.count(" | ") <= 19 for x in r), [x.count(" | ") for x in r])
 @f(102)
 def _(t):
@@ -448,13 +448,13 @@ def _(t):
     t.go(*m("c.txt", "choose Rename", "type d", "key 0D")); t.ok("Rename", "d.txt" in t.there() and "c.txt" not in t.there(), t.there())
     t.go("right 500,600", "choose New folder", "done"); t.ok("New folder", os.path.isdir(t.at("New folder")), os.listdir(t.d))
     o = t.go("pick a.txt", "menu", "choose Star", "wait 200", "menu", "panel"); t.has("Star, and what takes it away", o, "Take the star away")
-    o = t.go("pick a.txt", "menu", "choose Properties", "menu", "choose Open with", "menu", "choose More from Windows"); t.has("what belongs to Windows is handed over", o, "after Props([", "after With(", "after Menu([")
+    o = t.go("pick a.txt", "menu", "choose Properties", "menu", "choose Open with", "menu", "choose Show more options"); t.has("what belongs to Windows is handed over", o, "after Props([", "after With(", "after Menu([")
     o = t.go("right 500,600", "choose Full list", "wait 100", "looks", "right 300,600", "choose Largest", "right 300,600", "choose Size", "right 300,600", "panel"); t.has("a view and an order", o, "looks List", "Size *")
 @f(103)
 def _(t):
     for n in ("a.txt", "b.txt"): t.put(n)
     o = t.go("pick a.txt", "key 5D", "panel", "key 28", "panel", "key 26", "panel", "key 27", "panel", "key 1B", "panel"); r = rows(o)
-    t.ok("arrows", [re.search(r"Windows at (.*) open", x)[1] for x in r] == ["None", "Some((1, 0))", "Some((0, 0))", "Some((0, 1))"] and "panel none" in o, r)
+    t.ok("arrows", [re.search(r"options at (.*) open", x)[1] for x in r] == ["None", "Some((1, 0))", "Some((0, 0))", "Some((0, 1))"] and "panel none" in o, r)
     o = t.go("pick a.txt", "key shift+79", "type m", "key 27", "panel", "key 28", "panel", "key 25", "panel"); r = rows(o)
     t.ok("into a line with more, and back", [re.search(r"at (.*)", x)[1].strip() for x in r][-1].endswith("open None") and "at Some((2, 0))" in o or "at Some((1" in r[0], r)
     t.go("pick b.txt", "key 5D", "key ctrl+shift+44", "done"); t.ok("a key works while the menu is open", len(t.there()) == 3, t.there())
@@ -463,7 +463,7 @@ def _(t):
 @f(104)
 def _(t):
     t.put("a.txt"); o = t.run(f"go {t.d}", "wait 350", "pick a.txt", "key 5D", "wait 250", "hot Panel(Entry", "wheel -9", "wait 60", "hot Panel(Entry", size="420x360@1"); v = [(int(a), int(b)) for a, b in re.findall(r"hot Panel\(Entry.*? (\d+),(\d+)\r?$", o, re.M)]
-    t.ok("a small window holds all of it", v and all(0 < x < 420 and 0 < y < 360 for x, y in v) and "More from Windows" in o, o)
+    t.ok("a small window holds all of it", v and all(0 < x < 420 and 0 < y < 360 for x, y in v) and "Show more options" in o, o)
 @f(105)
 def _(t):
     t.put("s/a.txt"); t.first(f"pin={t.at('s')}\ncoll=mine\tMine\t0\t0\t0\n"); o = t.run("wait 200", "hot Go(")
@@ -496,6 +496,30 @@ def _(t):
 @f(114)
 def _(t):
     o = t.run("go C:\\", "wait 350", "run skip", "wait 60", "panel", "key 1B", "wait 60", "save", "say x"); t.has("a whole drive is asked about", o, "Leave all of C: out of the search?"); t.ok("and stays", "skip=" not in open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(), o)
+# What hands know from Windows Explorer.
+@f(115)
+def _(t):
+    t.put("a/one.txt"); t.put("b/two.txt"); t.put("c/x.txt"); t.first(f"coll=mine|all|no|0|Mine\nfrom=7fc9b8|{t.at('a')}\nfrom=e0a458|{t.at('b')}\n")
+    o = t.run("place mine", "wait 400", "key ctrl+shift+4E", "panel", "key 28", "key 0D", "done", "say x"); t.has("a folder made up of several asks once where to", o, "Into which folder?"); t.ok("and it goes there", os.path.isdir(t.at("b/New folder")) and not os.path.isdir(t.at("a/New folder")), (t.there(), o))
+    o = t.run("place mine", "wait 400", "key ctrl+shift+4E", "key 1B", "done"); t.ok("Esc makes nothing", not os.path.isdir(t.at("a/New folder")), t.there())
+    o = t.run("place mine", "wait 400", "press Only(", "wait 200", "key ctrl+shift+4E", "panel", "done"); t.ok("with one of them shown there is nothing to ask", "Into which" not in o and sum(n.startswith("New folder") for d in "ab" for n in os.listdir(t.at(d))) == 2, (t.there(), o))
+    o = t.go("view 4", "wait 200", f"go {t.at('c')}", "wait 300", "pick x.txt", "key 09", "place mine", "wait 400", "key 09", "run send", "panel", "key 0D", "done"); t.ok("sending across asks the same", "Into which folder?" in o and "a/x.txt" in t.there() and "c/x.txt" in t.there(), (t.there(), o))
+@f(116)
+def _(t):
+    t.put("a.txt", "x" * 13); t.put("b.txt", "y" * 7); t.put("d/in.txt", "z")
+    o = t.go("view 2", "pick a.txt", "reader", "ctrl b.txt", "reader", "ctrl d", "reader"); t.has("how many of how many", o, "1 of 3 selected, 13 B", "2 of 3 selected, 20 B", '"3 of 3 selected"')
+    o = t.go("view 2", "wait 100", "reader", "press Order(Largest", "wait 100", "reader", "press Order(Largest", "wait 100", "reader"); t.has("the arrow points where it goes", o, "Name \u2191", "Size \u2193", "Size \u2191"); t.has("in the words of Explorer", o, "Date modified", "Type")
+    o = t.go("view 2", "wait 100", "run columns", "type tags", "key 0D", "key 1B", "wait 200", "hot Cmd(\"columns"); at = re.search(r'hot Cmd\("columns"\) "Tags".*? (\d+),(\d+)', o); o2 = t.go("view 2", "wait 200", f"right {at[1]},{at[2]}", "panel") if at else o; t.has("a right click on any heading", o2, "list columns")
+@f(117)
+def _(t):
+    t.put("a.txt")
+    for w, s in (("This PC", "MyComputerFolder"), ("network", "NetworkPlacesFolder"), ("Control Panel", "ControlPanelFolder"), ("shell:startup", "startup")): o = t.go(f"type {w}", "wait 300", "key 0D"); t.has(f"{w} belongs to Windows", o, f'after Windows("shell:{s}")')
+    o = t.go("type shell:AppsFolder\\x", "wait 300", "key 0D"); t.no("nothing that starts a program", o, "after Windows")
+    t.first("", "version=3\nwords=no\nmakers=no\nstay=no\ncolls=own\ntoured=yes\n"); a, b = t.run("say x", "wait 100", "hot Cmd(\"keys"), t.run("say x"); t.ok("other keys are said once", "Some keys mean" in a and "Some keys mean" not in b and "Cmd(" in a, (a, b))
+@f(118)
+def _(t):
+    t.put("a.txt", "\n".join(f"line {n}" for n in range(900))); o = t.go("pick a.txt", "wait 500", "key 20", "wait 100", "looked", "key 22", "wait 300", "looked", "say x"); t.ok("Page Down reads on", len(set(re.findall(r"looked .*", o))) == 2 and 'sel ["a.txt"]' in o, o)
+    t.put("b.txt"); o = t.go("pick b.txt", "key shift+2E", "done", "say x", "key ctrl+5A", "done"); t.has("Shift and Delete asks the Recycle Bin, too", o, "Recycle Bin"); t.ok("so it comes back", "b.txt" in t.there(), t.there())
 def one(n):
     t = T(n)
     try: LIST[n](t)
