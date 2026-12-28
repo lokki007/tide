@@ -6,7 +6,16 @@ here=os.path.abspath(sys.argv[1]); os.makedirs(here,exist_ok=True); wall=here+'\
 open(wall,'wb').write(b'BM'+struct.pack('<IHHI',54+64*64*4,0,0,54)+struct.pack('<IiiHHIIiiII',40,64,64,1,32,0,0,0,0,0,0)+bytes((70,60,40,255))*4096)
 exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),r'..\target\release\tide.exe'); pic=next(f for f in os.listdir(pics) if f.lower().endswith(('.jpg','.png')))
 os.environ['TIDE_WORLD']='C:\\=System=1=2'
-args=['--still','900x600@1',wall,'go '+pics,'wait 300','pick '+pic,'wait 600','setup look','wait 200','say ran']
+# A sound, a PDF and a font, too: each brings parts of Windows with it.
+made=here+'\\made'; os.makedirs(made,exist_ok=True)
+open(made+'\\tone.wav','wb').write(b'RIFF'+struct.pack('<I4s4sIHHIIHH4sI',36+8000,b'WAVE',b'fmt ',16,1,1,8000,8000,1,8,b'data',8000)+bytes([128]*8000))
+def pdf():
+    o=[b'<</Type/Catalog/Pages 2 0 R>>',b'<</Type/Pages/Kids[3 0 R]/Count 1>>',b'<</Type/Page/Parent 2 0 R/MediaBox[0 0 99 99]>>']; b=b'%PDF-1.4\n'; at=[]
+    for n,x in enumerate(o): at.append(len(b)); b+=b'%d 0 obj'%(n+1)+x+b'endobj\n'
+    return b+b'xref\n0 4\n0000000000 65535 f \n'+b''.join(b'%010d 00000 n \n'%i for i in at)+b'trailer<</Size 4/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF'%len(b)
+open(made+'\\page.pdf','wb').write(pdf()); shutil.copy(r'C:\Windows\Fonts\arial.ttf',made+'\\face.ttf')
+look=['go '+made]+[x for f in ('tone.wav','page.pdf','face.ttf') for x in ('wait 400','pick '+f)]+['wait 400','pick tone.wav','wait 400','run play','wait 400']
+args=['--still','900x600@1',wall]+look+['go '+pics,'wait 300','pick '+pic,'wait 600','setup look','wait 200','reader','say ran']
 os.environ['TIDE_STORE']=here+'\\s'
 p=subprocess.Popen([exe]+args+['wait 60000'],stdout=subprocess.DEVNULL); time.sleep(4)
 m=subprocess.run(['powershell','-NoProfile','-c',f'(Get-Process -Id {p.pid}).Modules.FileName'],text=True,stdout=subprocess.PIPE).stdout.split('\n'); ended=p.poll(); p.kill()

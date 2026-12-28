@@ -8,15 +8,18 @@ One small program, written in Rust. No account, no advertising, no installer, no
 
 ## What it does
 
-- **Finds files as you type.** Every name on the drives of this PC, usually in a few milliseconds. "pdf from last week" works too.
+- **Finds files as you type.** Every name on the drives of this PC, usually in a few milliseconds. "pdf from last week", "over 1 GB" and "March 2025" work too, slips of the finger are forgiven, and `inside: invoice` looks into text files.
 - **Collections.** Show several folders as one: both Downloads folders, or screenshots from the PC and the phone. Every folder has its own colour, so you see where a file comes from.
-- **A preview you can size.** Pictures, videos, text, code and documents beside the list. Turn the wheel to come closer, press Space for a large look.
+- **A preview you can size.** Pictures, films, music, PDFs, notes, tables, code, zips and fonts beside the list. Films never start by themselves. Turn the wheel to come closer, press Space for a large look, Ctrl+F to find a word, or copy the text out of a screenshot.
+- **Unpack, zip, turn, resize, compare.** Pictures and texts side by side, copies in another size, and zips without another program.
 - **Eight views.** List and preview, details, columns, two folders side by side, a picture wall, a timeline, projects, and a slim bar.
 - **As many windows as you like**, and Ctrl+Shift+T brings back one you closed.
 - **Pull any edge.** The side bar, the preview, the columns, the text and the line height can all be sized, and Tide remembers it.
-- **Settings you can read.** Nine themes, glass, corners, spacing, colours, movement. Each group can be put back with one click.
+- **Marks of your own.** Tags, stars, notes, colours for folders, pins under headings.
+- **Settings you can read.** Eleven themes or one of your own, light and dark with Windows, glass, corners, spacing, movement, your own shortcuts. Each group can be put back with one click.
+- **For everyone.** Every button by keyboard, a high contrast that follows Windows, support for screen readers, and seven languages.
 - **Many names at once**, with a look at the result first.
-- **Undo** for moving, copying, renaming and deleting.
+- **Undo and redo** for moving, copying, renaming and deleting, with a list of what was done.
 - **Paste any path**: with quotes, as a link, from a Linux shell, even one to a folder that has moved since.
 
 | | |
@@ -68,15 +71,15 @@ To remove Tide: press *Give everything back*, quit it from the icon by the clock
 ## Your files and your privacy
 
 - **Tide never goes online.** There is no network code in it. The only web addresses it knows are this project's pages, and they open in your browser when you press the button.
-- It keeps your settings, a list of file names and the text it read in screenshots in `%LOCALAPPDATA%\Tide`. Reading screenshots is **off** until you switch it on, and Windows' own reader does it on your PC. Switch it off, and the text is deleted.
+- It keeps your settings, tags and notes, a list of file names and the text it read in screenshots in `%LOCALAPPDATA%\Tide`. Reading screenshots is **off** until you switch it on, and Windows' own reader does it on your PC. Switch it off, and the text is deleted.
 - Deleting goes to the Recycle Bin, and Windows asks first when something can't go there. Windows does the copying, moving and deleting, and asks before it writes over anything. Renaming never writes over another file.
 - How all of this works, and how to report a problem in private: [SECURITY.md](SECURITY.md).
 
 ## What it can't do yet
 
-- It has no support for screen readers. If you need one, please stay with Explorer for now.
-- It speaks English only.
-- Zip files open in the program you have for them, not as folders.
+- Support for screen readers is new. Every list, button and setting has a name and tells its changes, but nobody who depends on one has tried it yet. The text in the preview is read as a whole, not line by line. Please [tell us](https://github.com/lokki007/tide/issues) what is missing.
+- German, Spanish, French, Italian, Dutch and Portuguese were translated by an AI, and no native speaker has read them yet. Corrections are welcome: each language is one text file in `crates/app/lang`. What you type into the search ("last week", "over 1 GB") is understood in English only.
+- Locked archives and a few rare kinds of zip can't be opened, nor can `.xls` files be shown as a table.
 - It is young. Undo and the Recycle Bin are there for a reason; so are backups.
 
 ## Keys

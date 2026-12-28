@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "tide"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "memchr",
  "tide-core",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "tide-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "memchr",
  "miniz_oxide",
