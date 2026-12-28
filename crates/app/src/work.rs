@@ -3,7 +3,7 @@ use crate::colls::{self, Coll};
 use crate::gfx::Pixels;
 use crate::lang::tr;
 use crate::shell;
-use tide_core::{ask::{Ask, Mark}, clear, dir, dir::Item, index::{self, Volume}, kind::{Group, Kind}, landed, marks::{self, Marks}, now, paths, projects, walk};
+use tide_core::{ask::{Ask, Mark}, clear, dir, dir::Item, index::{self, Volume}, kind::{Group, Kind}, landed, marks::{self, Marks}, now, paths, projects, walk, Sorted};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
@@ -426,7 +426,7 @@ impl Work {
             let home = homes.iter().filter(|h| low.starts_with(&h.0)).max_by_key(|h| h.0.len()).map(|h| h.1.clone()).or_else(|| i.path.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
             Item { note: format!("{who} in {home}"), ..i }
         }).collect();
-        v.sort_by(|a, b| b.landed.cmp(&a.landed));
+        v.order_by(&mut |i| std::cmp::Reverse(i.landed));
         *self.made.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
         v
     }

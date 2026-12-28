@@ -19,7 +19,7 @@ use tide_core::kind::{ext, Kind};
 use tide_core::notes::{self, Block, Mark, Run};
 use tide_core::pack::{self, Entry, Pack};
 use tide_core::pics::{self, Facts};
-use tide_core::table::{self, Table};
+use tide_core::{table::{self, Table}, Sorted};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 /// The words of a file, as a worker read them.
@@ -285,9 +285,9 @@ pub fn inside(v: &[Entry], at: &str) -> Vec<(String, Option<usize>, bool, u64)> 
         if r.is_empty() { continue; }
         match r.split_once('\\') { Some((d, _)) => { let x = dirs.entry(d.into()).or_default(); x.1 += e.size } None if e.dir => { dirs.entry(r.into()).or_default().0 = Some(i) } None => files.push((r.to_string(), Some(i), false, e.size)) }
     }
-    files.sort_by(|a, b| dir::natural(&a.0, &b.0));
+    files.order(&mut |a, b| dir::natural(&a.0, &b.0));
     let mut d: Vec<_> = dirs.into_iter().map(|(n, (i, s))| (n, i, true, s)).collect();
-    d.sort_by(|a, b| dir::natural(&a.0, &b.0));
+    d.order(&mut |a, b| dir::natural(&a.0, &b.0));
     d.into_iter().chain(files).collect()
 }
 

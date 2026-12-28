@@ -1,5 +1,5 @@
 //! Real projects, with their extra working copies folded underneath.
-use crate::index::*;
+use crate::{index::*, Sorted};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -82,7 +82,7 @@ pub fn newest(vols: &[&Volume], projects: &[Project], n: usize, now: u32) -> Vec
         }
     }
     // Copies may lie on another drive.
-    for l in &mut out { l.sort_by(|a: &crate::dir::Item, b| b.landed.cmp(&a.landed)); l.truncate(n); }
+    for l in &mut out { l.order_by(&mut |i| std::cmp::Reverse(i.landed)); l.truncate(n); }
     out
 }
 /// `gitdir: D:/boat/.git/worktrees/boat-2` belongs to `D:/boat`.

@@ -10,7 +10,7 @@ use crate::prefs::*;
 use crate::shell::{self, Done, Op};
 use crate::work::*;
 use tide_core::dir::{self, Item, Sort};
-use tide_core::{git, index, kind::{Group, Kind}, now, paths, pics, rename, walk};
+use tide_core::{git, index, kind::{Group, Kind}, now, paths, pics, rename, walk, Sorted};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::cell::RefCell;
@@ -729,7 +729,7 @@ impl App {
         if let (Some(o), Place::Coll(id)) = (&self.only, &self.place) { if let Some(c) = self.prefs.coll(id) { v.retain(|i| c.source(&i.path).is_some_and(|n| c.from[n].path == *o)); } }
         dir::arrange(&mut v, how.0, how.2);
         let split = if how.2 { v.iter().position(|i| !i.dir).unwrap_or(v.len()) } else { 0 };
-        if how.0 == Sort::Largest && self.prefs.sums { let sums = &self.sums; v[..split].sort_by_key(|i| std::cmp::Reverse(sums.get(&i.path).copied().flatten().map_or(0, |t| t.bytes))); }
+        if how.0 == Sort::Largest && self.prefs.sums { let sums = &self.sums; v[..split].order_by(&mut |i| std::cmp::Reverse(sums.get(&i.path).copied().flatten().map_or(0, |t| t.bytes))); }
         // Folders stay in front, only the order within turns around.
         if how.3 { v[..split].reverse(); v[split..].reverse(); }
         self.heads = gather(&mut v, how.4, &self.place, how.3 && how.0 == Sort::Newest);
@@ -1611,9 +1611,9 @@ fn gather(v: &mut Vec<Item>, by: By, place: &Place, old_first: bool) -> Vec<(usi
         By::Size => if i.dir { (0, "Folders".into()) } else { let n = [1u64 << 30, 100 << 20, 1 << 20, 1].iter().position(|m| i.size >= *m).unwrap_or(4); (1 + n as u32, ["Over 1 GB", "100 MB to 1 GB", "1 to 100 MB", "Under 1 MB", "Empty"][n].into()) },
     } };
     match (by, place) {
-        (By::Nothing, Place::Agents) => { let mut first: Vec<String> = vec![]; for i in v.iter() { if !first.contains(&i.note) { first.push(i.note.clone()) } } v.sort_by_key(|i| first.iter().position(|f| *f == i.note)); }
+        (By::Nothing, Place::Agents) => { let mut first: Vec<String> = vec![]; for i in v.iter() { if !first.contains(&i.note) { first.push(i.note.clone()) } } v.order_by(&mut |i| first.iter().position(|f| *f == i.note)); }
         (By::Nothing, _) => return vec![],
-        _ => v.sort_by_key(|i| key(i).0),
+        _ => v.order_by(&mut |i| key(i).0),
     }
     let mut out: Vec<(usize, String)> = vec![];
     for (n, i) in v.iter().enumerate() { let k = key(i).1; if out.last().is_none_or(|o| o.1 != k) { out.push((n, k)) } }

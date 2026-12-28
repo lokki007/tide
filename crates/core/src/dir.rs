@@ -1,5 +1,5 @@
 //! Reading one folder, as fast as Windows allows, and putting it in the order people expect.
-use crate::kind::{self, Kind};
+use crate::{kind::{self, Kind}, Sorted};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::*;
@@ -145,12 +145,12 @@ pub fn sort(v: &mut [Item], by: Sort) { arrange(v, by, true) }
 pub fn arrange(v: &mut [Item], by: Sort, first: bool) {
     let up = |a: &Item, b: &Item| if first { b.dir.cmp(&a.dir) } else { Ordering::Equal };
     match by {
-        Sort::Name => v.sort_by(|a, b| up(a, b).then_with(|| natural(&a.name, &b.name))),
-        Sort::Newest => v.sort_by(|a, b| b.landed.cmp(&a.landed).then_with(|| natural(&a.name, &b.name))),
-        Sort::Changed => v.sort_by(|a, b| b.time.cmp(&a.time).then_with(|| natural(&a.name, &b.name))),
+        Sort::Name => v.order(&mut |a, b| up(a, b).then_with(|| natural(&a.name, &b.name))),
+        Sort::Newest => v.order(&mut |a, b| b.landed.cmp(&a.landed).then_with(|| natural(&a.name, &b.name))),
+        Sort::Changed => v.order(&mut |a, b| b.time.cmp(&a.time).then_with(|| natural(&a.name, &b.name))),
         Sort::Ending => v.sort_by_cached_key(|a| (first && !a.dir, crate::kind::ext(&a.name).to_lowercase(), a.name.to_lowercase())),
-        Sort::Largest => v.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| natural(&a.name, &b.name))),
-        Sort::Kind => v.sort_by(|a, b| up(a, b).then_with(|| a.kind.word().cmp(b.kind.word())).then_with(|| natural(&a.name, &b.name))),
+        Sort::Largest => v.order(&mut |a, b| b.size.cmp(&a.size).then_with(|| natural(&a.name, &b.name))),
+        Sort::Kind => v.order(&mut |a, b| up(a, b).then_with(|| a.kind.word().cmp(b.kind.word())).then_with(|| natural(&a.name, &b.name))),
     }
 }
 pub fn size_words(n: u64) -> String {

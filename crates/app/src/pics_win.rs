@@ -7,7 +7,7 @@ use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tide_core::{dir, pics};
+use tide_core::{dir, pics, Sorted};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Imaging::*;
@@ -322,7 +322,7 @@ fn in_order(mut v: Vec<Line>) -> String {
 }
 /// Parts of `v` that have nothing between them for longer than `gap`; `k` is 0 for left to right, 1 for down.
 fn apart(mut v: Vec<Line>, k: usize, gap: f32) -> Vec<Vec<Line>> {
-    v.sort_by(|a, b| a.0[k].total_cmp(&b.0[k]));
+    v.order(&mut |a, b| a.0[k].total_cmp(&b.0[k]));
     let (mut out, mut end): (Vec<Vec<Line>>, f32) = (vec![], f32::MIN);
     for l in v { let e = l.0[k + 2]; if out.is_empty() || l.0[k] - end > gap { out.push(vec![]); } end = if out.last().unwrap().is_empty() { e } else { end.max(e) }; out.last_mut().unwrap().push(l); }
     out
@@ -342,10 +342,10 @@ fn cut(v: Vec<Line>, line: f32, deep: u32, out: &mut Vec<String>) {
 }
 fn level(mut v: Vec<Line>, out: &mut Vec<String>) {
     let mid = |l: &Line| (l.0[1] + l.0[3]) / 2.0;
-    v.sort_by(|a, b| mid(a).total_cmp(&mid(b)));
+    v.order(&mut |a, b| mid(a).total_cmp(&mid(b)));
     let mut rows: Vec<Vec<Line>> = vec![];
     for l in v { match rows.last_mut() { Some(r) if mid(&l) < r[0].0[3] && mid(&r[0]) > l.0[1] => r.push(l), _ => rows.push(vec![l]) } }
-    for mut r in rows { r.sort_by(|a, b| a.0[0].total_cmp(&b.0[0])); out.push(r.into_iter().map(|l| l.1).collect::<Vec<_>>().join("  ")); }
+    for mut r in rows { r.order(&mut |a, b| a.0[0].total_cmp(&b.0[0])); out.push(r.into_iter().map(|l| l.1).collect::<Vec<_>>().join("  ")); }
 }
 
 /// Turns the picture a quarter, in its own file, without losing anything: a JPEG by its note about which way is up, a PNG,

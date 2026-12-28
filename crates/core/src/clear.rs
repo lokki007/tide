@@ -1,6 +1,6 @@
 //! Things that could go. This only ever makes a list; deleting stays a person's own act.
 use crate::dir::{self, Item};
-use crate::kind::Kind;
+use crate::{kind::Kind, Sorted};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ pub fn twins(downloads: &[PathBuf]) -> Vec<Item> {
     let mut out = Vec::new();
     for (_, mut v) in by {
         if v.len() < 2 { continue; }
-        v.sort_by(|a, b| a.landed.cmp(&b.landed).then_with(|| a.path.cmp(&b.path)));
+        v.order(&mut |a, b| a.landed.cmp(&b.landed).then_with(|| a.path.cmp(&b.path)));
         let mut firsts: Vec<Item> = Vec::new();
         for mut i in v {
             match firsts.iter().find(|f| same(&f.path, &i.path)) {

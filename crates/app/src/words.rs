@@ -1,6 +1,6 @@
 //! Reading the text inside screenshots, and finding out which agent made a file.
 use crate::shell;
-use tide_core::dir::Item;
+use tide_core::{dir::Item, Sorted};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -67,7 +67,7 @@ impl Words {
             i.note = format!("“{}”", s.trim());
             Some(i)
         }).collect();
-        out.sort_by(|a, b| b.landed.cmp(&a.landed));
+        out.order_by(&mut |i| std::cmp::Reverse(i.landed));
         out.truncate(60);
         out
     }
@@ -129,7 +129,7 @@ pub fn today(files: &HashMap<String, usize>, since: u32, stop: &dyn Fn() -> bool
                 if i.dir { if n > 0 { todo.push((i.path, n - 1)) } } else if i.name.ends_with(".jsonl") && i.time >= since { logs.push(i) }
             }
         }
-        logs.sort_by_key(|i| std::cmp::Reverse(i.time));
+        logs.order_by(&mut |i| std::cmp::Reverse(i.time));
         for l in logs {
             if stop() || l.size > budget { return out; }
             budget -= l.size;
