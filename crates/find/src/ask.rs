@@ -159,7 +159,7 @@ fn windows(y: i64, m: u32, d: i64) -> Option<u32> {
     u32::try_from(days(u.wYear as i64, u.wMonth as u32, u.wDay as u32) * DAY as i64 + u.wHour as i64 * 3600 + u.wMinute as i64 * 60).ok()
 }
 /// Where days begin here.
-struct Clock<'a> { today: (i64, u32, i64), ahead: i64, zone: Option<&'a dyn Fn(i64, u32, i64) -> Option<u32>> }
+struct Clock<'a> { midnight: u32, today: (i64, u32, i64), ahead: i64, zone: Option<&'a dyn Fn(i64, u32, i64) -> Option<u32>> }
 impl<'a> Clock<'a> {
     fn new(midnight: u32, zone: &'a dyn Fn(i64, u32, i64) -> Option<u32>) -> Clock<'a> {
         // Midnight at 5:00 in London is New York, at 15:00 it is Tokyo. From ten hours on it is the far side of the Pacific.
@@ -170,7 +170,14 @@ impl<'a> Clock<'a> {
         let today = (y, m, d as i64);
         // Only believed when it agrees about today.
         let same = zone(today.0, today.1, today.2).is_some_and(|z| z.abs_diff(midnight) <= 3600);
-        Clock { today, ahead, zone: same.then_some(zone) }
+        Clock { midnight, today, ahead, zone: same.then_some(zone) }
+    }
+    /// Midnight so many days ago. Two days a year are an hour longer or shorter.
+    fn ago(&self, d: i64) -> u32 {
+        let (y, m, n) = self.today;
+        let then = ymd((days(y, m, n as u32) - d).max(0));
+        let more = self.zone.and_then(|z| Some(z(y, m, n)? as i64 - z(then.0, then.1, then.2 as i64)? as i64 - d * DAY as i64)).filter(|s| s.abs() <= 7200).unwrap_or(0);
+        (self.midnight as i64 - d * DAY as i64 - more).clamp(0, u32::MAX as i64) as u32
     }
     fn begins(&self, y: i64, m: u32) -> u32 {
         let (y, m) = if m > 12 { (y + 1, 1) } else { (y, m) };
@@ -194,8 +201,8 @@ impl<'a> Clock<'a> {
     }
 }
 /// "today", "last week": from, until, and how many words that took.
-fn lately(a: &str, b: &str, midnight: u32) -> Option<(u32, u32, usize)> {
-    let ago = |d: u32| midnight.saturating_sub(d * DAY);
+fn lately(a: &str, b: &str, clock: &Clock) -> Option<(u32, u32, usize)> {
+    let (midnight, ago) = (clock.midnight, |d: i64| clock.ago(d));
     Some(match (a, b) {
         ("today", _) => (midnight, u32::MAX, 1),
         ("yesterday", _) => (ago(1), midnight, 1),
@@ -287,7 +294,7 @@ impl Ask {
             let mut used = 0;
             let next = w.get(i + 1).map_or("", |s| s.as_str());
             if !time {
-                let t = lately(&w[i], next, midnight).map(|(s, u, n)| (s, u, w[i..i + n].join(" "), n)).or_else(|| clock.when(&w, i));
+                let t = lately(&w[i], next, &clock).map(|(s, u, n)| (s, u, w[i..i + n].join(" "), n)).or_else(|| clock.when(&w, i));
                 if let Some((s, u, said, n)) = t { (a.since, a.until, time, used) = (s, u, true, n); heard.push((left[i], said)); }
             }
             if used == 0 {

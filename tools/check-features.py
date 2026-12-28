@@ -518,7 +518,7 @@ def _(t):
     t.first("", "version=3\nwords=no\nmakers=no\nstay=no\ncolls=own\ntoured=yes\n"); a, b = t.run("say x", "wait 100", "hot Cmd(\"keys"), t.run("say x"); t.ok("other keys are said once", "Some keys mean" in a and "Some keys mean" not in b and "Cmd(" in a, (a, b))
 @f(118)
 def _(t):
-    t.put("a.txt", "\n".join(f"line {n}" for n in range(900))); o = t.go("pick a.txt", "wait 500", "key 20", "wait 100", "looked", "key 22", "wait 300", "looked", "say x"); t.ok("Page Down reads on", len(set(re.findall(r"looked .*", o))) == 2 and 'sel ["a.txt"]' in o, o)
+    t.put("a.txt", "\n".join(f"line {n}" for n in range(900))); o = t.go("pick a.txt", "wait 500", "run big", "wait 300", "looked", "key 22", "wait 300", "looked", "say x"); t.ok("Page Down reads on", len(set(re.findall(r"looked .*", o))) == 2 and 'sel ["a.txt"]' in o, o)
     t.put("b.txt"); o = t.go("pick b.txt", "key shift+2E", "done", "say x", "key ctrl+5A", "done"); t.has("Shift and Delete asks the Recycle Bin, too", o, "Recycle Bin"); t.ok("so it comes back", "b.txt" in t.there(), t.there())
 def one(n):
     t = T(n)

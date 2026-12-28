@@ -1,9 +1,10 @@
 //! Things that could go. This only ever makes a list; deleting stays a person's own act.
 use crate::dir::{self, Item};
 use crate::{kind::Kind, Sorted};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub fn installers(downloads: &[PathBuf], now: u32) -> Vec<Item> {
     downloads.iter().flat_map(|d| dir::list(d).unwrap_or_default()).filter(|i| !i.dir && matches!(crate::kind::ext(&i.name).to_lowercase().as_str(), "exe" | "msi" | "msix") && now.saturating_sub(i.landed) > 30 * 86_400).collect()
@@ -34,20 +35,35 @@ fn same(a: &Path, b: &Path) -> bool {
     if dir::online(a) || dir::online(b) || dir::leads_out(a) || dir::leads_out(b) { return false; }
     let (Ok(mut x), Ok(mut y)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
     // One file reached by two ways is no copy: deleting "the copy" would delete the only one there is.
-    match (which(&x), which(&y)) { (Some(p), Some(q)) if p != q => {} _ => return false }
+    let (Some(p), Some(q)) = (which(&x), which(&y)) else { return false };
+    if p[..2] == q[..2] { return false; }
+    // Asked again every quarter of an hour, and equal ones are read to the end each time.
+    static KNOWN: Mutex<BTreeMap<[Which; 2], bool>> = Mutex::new(BTreeMap::new());
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&k) = known().get(&[p, q]) { return k; }
+    let Some(k) = equal(&mut x, &mut y) else { return false };
+    let mut all = known();
+    if all.len() > 20_000 { all.clear(); }
+    all.insert([p, q], k);
+    k
+}
+/// Whether every byte is the same, or `None` when one of them can't be read.
+fn equal(x: &mut std::fs::File, y: &mut std::fs::File) -> Option<bool> {
     let (mut p, mut q) = (vec![0u8; 1 << 18], vec![0u8; 1 << 18]);
     let fill = |f: &mut std::fs::File, b: &mut [u8]| -> Option<usize> { let mut n = 0; while n < b.len() { match f.read(&mut b[n..]).ok()? { 0 => break, k => n += k } } Some(n) };
     loop {
-        let (Some(n), Some(m)) = (fill(&mut x, &mut p), fill(&mut y, &mut q)) else { return false };
-        if n != m || p[..n] != q[..m] { return false; }
-        if n < p.len() { return true; }
+        let (n, m) = (fill(x, &mut p)?, fill(y, &mut q)?);
+        if n != m || p[..n] != q[..m] { return Some(false); }
+        if n < p.len() { return Some(true); }
     }
 }
-/// The drive and the number a file has on it, the same whatever way led there.
-fn which(f: &std::fs::File) -> Option<(u32, u64)> {
+/// The drive and the number a file has on it, the same whatever way led there. Then its size and when it was written, which
+/// say whether it is still what it was.
+type Which = [u64; 4];
+fn which(f: &std::fs::File) -> Option<Which> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::*;
-    unsafe { let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed(); (GetFileInformationByHandle(f.as_raw_handle() as _, &mut i) != 0).then(|| (i.dwVolumeSerialNumber, (i.nFileIndexHigh as u64) << 32 | i.nFileIndexLow as u64)) }
+    unsafe { let mut i: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed(); (GetFileInformationByHandle(f.as_raw_handle() as _, &mut i) != 0).then(|| { let w = |h: u32, l: u32| (h as u64) << 32 | l as u64; [i.dwVolumeSerialNumber as u64, w(i.nFileIndexHigh, i.nFileIndexLow), w(i.nFileSizeHigh, i.nFileSizeLow), w(i.ftLastWriteTime.dwHighDateTime, i.ftLastWriteTime.dwLowDateTime)] }) }
 }
 /// Where a browser says a file came from.
 pub fn source(p: &Path) -> Option<String> {

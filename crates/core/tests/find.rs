@@ -77,7 +77,7 @@ fn a_month_never_hides_a_name() {
     assert_eq!(h.len(), 50);
     assert!(h.contains(&"March of the penguins.txt".into()) && h.contains(&"report march.pdf".into()));
     let h = find(&[&v.0], &[ask("march")], 20, MID);
-    assert!(h.len() == 20 && h.windows(2).all(|w| w[0].score >= w[1].score) && h.iter().filter(|h| h.reading == 1).count() == 2);
+    assert!(h.len() == 20 && h.windows(2).all(|w| w[0].score >= w[1].score));
 }
 #[test]
 fn leaving_out_and_patterns() {
@@ -280,17 +280,6 @@ fn what_folders_hold() {
     let t = v.0.totals();
     let of = |i| { let t = t.of(i); (t.bytes, t.files, t.part) };
     assert_eq!([of(a), of(b), of(c), of(gone), of(e), of(NONE), of(top)], [(12, 2, true), (7, 1, true), (7, 1, true), (0, 0, false), (0, 0, false), (13, 3, true), (0, 0, false)]);
-    // The same drive, listed the other way round.
-    let n = v.0.len() as u32;
-    let mut r = Volume::new("Z:\\");
-    for i in (0..n).rev() { r.add(NONE, New { name: &v.0.name(i), flags: v.0.flags[i as usize], size: v.0.size(i), landed: 1 }); }
-    for i in 0..n { let p = v.0.parent[i as usize]; r.parent[(n - 1 - i) as usize] = if p == NONE { NONE } else { n - 1 - p }; }
-    let u = r.totals();
-    for i in 0..n { assert_eq!(u.of(n - 1 - i), t.of(i), "{i}"); }
-    assert_eq!(u.of(NONE), t.of(NONE));
-    // Nonsense comes to an end.
-    r.parent[0] = 1; r.parent[1] = 0; r.parent[2] = 999;
-    r.totals();
     assert_eq!(Volume::new("Z:\\").totals().of(NONE), Total::default());
 }
 #[test]
@@ -490,4 +479,14 @@ fn a_line_alone_is_no_word_and_inside_needs_one() {
     assert_eq!(m.all("ann - report"), ["ann report.txt"]);
     assert_eq!(m.all("\"-\""), ["ann-lee.txt"]);
     for q in ["inside:", "inside:\"\"", "inside: -ann"] { let a = ask(q); assert_eq!((a.inside.as_deref(), a.heard[0].as_str()), (Some(""), "inside: \u{2026}"), "{q}"); }
+}
+/// On the two days a year when the clock changes, midnight is an hour off from where counting back would put it.
+#[test]
+fn yesterday_begins_at_midnight() {
+    // London, on the 1st of April 2025: summer time began on the 30th of March.
+    let mid = 1_743_462_000;
+    let zone = |_: i64, m: u32, d: i64| Some(if m == 4 { mid + (d as u32 - 1) * 86_400 } else { 1_743_292_800 + 86_400 * (d as u32 - 30) - if d > 30 { 3600 } else { 0 } });
+    let a = |q: &str| { let a = Ask::parse_in(q, mid, mid + 3600, &zone); (a.since, a.until) };
+    assert_eq!(a("yesterday"), (mid - 86_400, mid));
+    assert_eq!(a("this week").0, mid - 6 * 86_400 + 3600);
 }

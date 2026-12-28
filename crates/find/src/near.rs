@@ -79,24 +79,24 @@ impl Volume {
     /// on. As (score, id), best first, and nothing that `search` finds. Meant for when that found next to nothing:
     /// it takes up to some 100 ms, so for a thread of its own.
     pub fn near(&self, ask: &Ask, limit: usize, now: u32) -> Vec<(i32, u32)> {
-        let mut v: Vec<(i32, u32)> = self.slips(ask, limit, now).into_iter().map(|(s, (i, _))| (s, i)).collect();
+        let mut v = self.slips(ask, limit, now);
         v.truncate(limit);
         v
     }
-    /// The same, with the number of the reading.
-    pub(crate) fn slips(&self, ask: &Ask, limit: usize, now: u32) -> Vec<(i32, (u32, u8))> {
+    /// The same, and perhaps more of them.
+    pub(crate) fn slips(&self, ask: &Ask, limit: usize, now: u32) -> Vec<(i32, u32)> {
         if self.is_empty() || limit == 0 { return vec![]; }
-        let mut out: Vec<(i32, (u32, u8))> = Vec::new();
-        for (n, a) in std::iter::once(ask).chain(&ask.also).take(u8::MAX as usize).enumerate() {
+        let mut out: Vec<(i32, u32)> = Vec::new();
+        for a in std::iter::once(ask).chain(&ask.also) {
             let words: Vec<Option<Slip>> = a.words.iter().filter(|w| !w.is_empty()).map(|w| Slip::new(&String::from_utf8_lossy(&fold(w).0))).collect();
             if words.len() > MOST || words.iter().all(|w| w.is_none()) { continue; }
             let Some(p) = Plan::new(self, ask, a) else { break };
-            out.extend(self.chunks(|lo, hi| self.best((lo as u32..hi as u32).filter_map(|i| Some((self.close(i, &words, &p, now)?, i))).collect(), limit, &p)).into_iter().map(|(s, i)| (s + LOW + a.rank, (i, n as u8))));
+            out.extend(self.chunks(|lo, hi| self.best((lo as u32..hi as u32).filter_map(|i| Some((self.close(i, &words, &p, now)?, i))).collect(), limit, &p)).into_iter().map(|(s, i)| (s + LOW + a.rank, i)));
         }
         if out.is_empty() { return out; }
         out.par_sort_unstable_by(|a, b| b.cmp(a));
         let mut have: HashSet<u32> = self.search(ask, limit.max(200), now).into_iter().map(|h| h.1).collect();
-        out.retain(|x| have.insert(x.1.0));
+        out.retain(|x| have.insert(x.1));
         out
     }
     fn close(&self, i: u32, words: &[Option<Slip>], p: &Plan, now: u32) -> Option<i32> {

@@ -1,5 +1,5 @@
 //! What Windows itself does for files: icons, thumbnails, the right-click menu, copying, the bin.
-use crate::gfx::Pixels;
+use crate::{gfx::Pixels, work::Held};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -859,26 +859,25 @@ impl Flow {
     pub fn left(&self) -> Option<Duration> { if self.worked.as_secs() < 1 || self.done == 0 || self.all < self.done { None } else { Some(self.worked.mul_f64((self.all - self.done) as f64 / self.done as f64)) } }
 }
 #[derive(Default)]
-pub struct Held { from: Option<Instant>, total: Duration }
-pub struct Live { id: u64, owner: isize, what: String, since: Instant, can_stop: bool, done: AtomicU64, all: AtomicU64, pub files: AtomicU64, pub of: AtomicU64, now: Mutex<String>, held: Mutex<Held>, bell: Condvar, stop: AtomicBool, asks: AtomicBool, /// It is writing over an older file, which would be lost if it stopped now.
+pub struct Rest { from: Option<Instant>, total: Duration }
+pub struct Live { id: u64, owner: isize, what: String, since: Instant, can_stop: bool, done: AtomicU64, all: AtomicU64, pub files: AtomicU64, pub of: AtomicU64, now: Mutex<String>, held: Mutex<Rest>, bell: Condvar, stop: AtomicBool, asks: AtomicBool, /// It is writing over an older file, which would be lost if it stopped now.
     over: AtomicBool }
 static FLOWS: Mutex<Vec<Arc<Live>>> = Mutex::new(vec![]);
 /// Ends the program when what is to be written is written. Not the gentle way, where every part of Windows that was used is asked
 /// to clean up after itself: one of them may wait for a thread that is no more, and then the program never ends.
 pub fn leave(code: i32) -> ! { tide_core::store::rest(); unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), code as u32); } std::process::exit(code) }
-pub fn sure<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 /// Everything under way, oldest first. Fast, for the drawing thread. Short things are in it, too: show what has `worked` for half a second.
 pub fn flows() -> Vec<Flow> {
-    sure(&FLOWS).iter().map(|l| {
-        let (paused, worked) = { let h = sure(&l.held); (h.from.is_some(), h.from.unwrap_or_else(Instant::now).saturating_duration_since(l.since).saturating_sub(h.total)) };
-        Flow { id: l.id, owner: l.owner, what: l.what.clone(), done: l.done.load(Relaxed), all: l.all.load(Relaxed), files: l.files.load(Relaxed), of: l.of.load(Relaxed), now: sure(&l.now).clone(), since: l.since, worked, paused, stop: l.stop.load(Relaxed), asks: l.asks.load(Relaxed), can_stop: l.can_stop }
+    FLOWS.hold().iter().map(|l| {
+        let (paused, worked) = { let h = l.held.hold(); (h.from.is_some(), h.from.unwrap_or_else(Instant::now).saturating_duration_since(l.since).saturating_sub(h.total)) };
+        Flow { id: l.id, owner: l.owner, what: l.what.clone(), done: l.done.load(Relaxed), all: l.all.load(Relaxed), files: l.files.load(Relaxed), of: l.of.load(Relaxed), now: l.now.hold().clone(), since: l.since, worked, paused, stop: l.stop.load(Relaxed), asks: l.asks.load(Relaxed), can_stop: l.can_stop }
     }).collect()
 }
-fn live(id: u64) -> Option<Arc<Live>> { sure(&FLOWS).iter().find(|l| l.id == id).cloned() }
+fn live(id: u64) -> Option<Arc<Live>> { FLOWS.hold().iter().find(|l| l.id == id).cloned() }
 /// Holds it, also in the middle of a large file, or lets it go on. Fast. The files it is at stay open meanwhile.
 pub fn hold(id: u64, on: bool) {
     let Some(l) = live(id) else { return };
-    let mut h = sure(&l.held);
+    let mut h = l.held.hold();
     match (on, h.from) { (true, None) if !l.stop.load(Relaxed) => h.from = Some(Instant::now()), (false, Some(f)) => { h.total += f.elapsed(); h.from = None } _ => {} }
     l.bell.notify_all();
 }
@@ -886,7 +885,7 @@ pub fn hold(id: u64, on: bool) {
 /// no half file is left. A file that is just being written over another one is finished first. Fast; false when it can't be stopped.
 pub fn cancel(id: u64) -> bool {
     let Some(l) = live(id).filter(|l| l.can_stop) else { return false };
-    let mut h = sure(&l.held);
+    let mut h = l.held.hold();
     l.stop.store(true, Relaxed);
     if let Some(f) = h.from.take() { h.total += f.elapsed(); }
     l.bell.notify_all();
@@ -894,18 +893,18 @@ pub fn cancel(id: u64) -> bool {
 }
 impl Live {
     /// Waits here for as long as somebody holds it.
-    pub fn wait(&self) { let mut h = sure(&self.held); while h.from.is_some() { h = self.bell.wait(h).unwrap_or_else(|e| e.into_inner()); } }
+    pub fn wait(&self) { let mut h = self.held.hold(); while h.from.is_some() { h = self.bell.wait(h).unwrap_or_else(|e| e.into_inner()); } }
     pub fn at(&self, done: u64, all: u64) { self.done.store(done, Relaxed); self.all.store(all, Relaxed); self.wait(); }
     pub fn stopped(&self) -> bool { self.stop.load(Relaxed) }
 }
 /// In the list for as long as this lives, whatever happens.
 pub struct Going(Arc<Live>);
 impl std::ops::Deref for Going { type Target = Arc<Live>; fn deref(&self) -> &Arc<Live> { &self.0 } }
-impl Drop for Going { fn drop(&mut self) { sure(&FLOWS).retain(|l| l.id != self.0.id); } }
+impl Drop for Going { fn drop(&mut self) { FLOWS.hold().retain(|l| l.id != self.0.id); } }
 pub fn going(owner: isize, what: String, can_stop: bool) -> Going {
     static NO: AtomicU64 = AtomicU64::new(1);
     let l = Arc::new(Live { id: NO.fetch_add(1, Relaxed), owner, what, since: Instant::now(), can_stop, done: Default::default(), all: Default::default(), files: Default::default(), of: Default::default(), now: Default::default(), held: Default::default(), bell: Condvar::new(), stop: Default::default(), asks: Default::default(), over: Default::default() });
-    sure(&FLOWS).push(l.clone());
+    FLOWS.hold().push(l.clone());
     Going(l)
 }
 /// Shows what the windows' own work is at on the button of `hwnd` in the taskbar. For the thread of that window; call it
@@ -1453,7 +1452,7 @@ impl IOperationsProgressDialog_Impl for Dial_Impl {
     fn SetOperation(&self, _: SPACTION) -> Result<()> { Ok(()) }
     fn SetMode(&self, _: u32) -> Result<()> { Ok(()) }
     fn UpdateProgress(&self, _: u64, _: u64, size: u64, of: u64, files: u64, all: u64) -> Result<()> { self.live.files.store(files, Relaxed); self.live.of.store(all, Relaxed); self.live.at(size, of); Ok(()) }
-    fn UpdateLocations(&self, _: Ref<IShellItem>, _: Ref<IShellItem>, i: Ref<IShellItem>) -> Result<()> { if let Some(p) = i.as_ref().and_then(on_disk) { *sure(&self.live.now) = file_name(&p); } Ok(()) }
+    fn UpdateLocations(&self, _: Ref<IShellItem>, _: Ref<IShellItem>, i: Ref<IShellItem>) -> Result<()> { if let Some(p) = i.as_ref().and_then(on_disk) { *self.live.now.hold() = file_name(&p); } Ok(()) }
     fn ResetTimer(&self) -> Result<()> { Ok(()) }
     // The clock stands still while Windows waits for an answer.
     fn PauseTimer(&self) -> Result<()> { self.live.asks.store(true, Relaxed); Ok(()) }

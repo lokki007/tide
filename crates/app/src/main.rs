@@ -673,6 +673,7 @@ fn ending(h: HWND, yes: bool) {
     if !yes { return; }
     for f in shell::flows() { shell::cancel(f.id); }
     for _ in 0..40 { if !WORK.with(|w| w.borrow().as_ref().is_some_and(|w| w.busy.load(std::sync::atomic::Ordering::SeqCst) > 0)) { break; } let mut m = MSG::default(); unsafe { let _ = PeekMessageW(&mut m, None, 0, 0, PM_NOREMOVE); } std::thread::sleep(std::time::Duration::from_millis(100)); }
+    WORK.with(|w| if let Some(w) = &*w.borrow() { w.close() });
 }
 fn host() -> HWND { HWND(HOST.get() as _) }
 extern "system" fn hostproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {

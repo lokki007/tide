@@ -27,10 +27,10 @@ pub fn find(vols: &[&Volume], days: u32, limit: usize, now: u32) -> Vec<Item> {
     let mut copy: HashMap<(usize, u32), bool> = HashMap::new();
     for (t, n, i) in all {
         let v = vols[n];
-        let name = v.name(i);
-        let k = kind::of(&name);
+        let low = std::str::from_utf8(v.lower(i)).unwrap_or("");
+        let k = kind::of(low);
         // Notes that agents and tools drop into every folder they set up.
-        if !k.result() || name.starts_with("~$") || matches!(std::str::from_utf8(v.lower(i)), Ok("agents.md" | "claude.md" | "gemini.md" | "skill.md" | "license.md" | "license.txt")) || !v.alive(i) { continue; }
+        if !k.result() || low.starts_with("~$") || matches!(low, "agents.md" | "claude.md" | "gemini.md" | "skill.md" | "license.md" | "license.txt") || !v.alive(i) { continue; }
         let mut group = v.parent[i as usize];
         let mut up = group;
         while up != NONE && !roots.contains_key(&(n, up)) { up = v.parent[up as usize]; }
@@ -41,6 +41,7 @@ pub fn find(vols: &[&Volume], days: u32, limit: usize, now: u32) -> Vec<Item> {
             if extra { continue; }
         }
         if let Some(e) = seen.get_mut(&(n, group)) { e.1 += 1; continue; }
+        let name = v.name(i);
         // Keep counting for the ones already shown, but only while it is cheap.
         // The same name written to many places at once is one thing that happened, not many.
         if out.iter().any(|o| o.landed - t < 900 && o.name == name) { continue; }

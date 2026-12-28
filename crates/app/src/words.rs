@@ -1,53 +1,47 @@
 //! Reading the text inside screenshots, and finding out which agent made a file.
-use crate::shell;
+use crate::{shell, work::Open};
 use tide_core::{dir::Item, Sorted};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{OnceLock, RwLock};
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
+/// The text of each picture, and when the picture was changed last. Read from the disk when it is first needed.
 #[derive(Default)]
-pub struct Words { map: RwLock<HashMap<PathBuf, (u32, String)>> }
+pub struct Words { map: OnceLock<RwLock<Texts>> }
+type Texts = HashMap<PathBuf, (u32, String)>;
 fn file() -> PathBuf { crate::work::store().join("picture-words.txt") }
 impl Words {
-    pub fn load() -> Words {
-        let mut m = HashMap::new();
-        // Text from when reading was still on has no business here once it is off, whatever switched it off.
-        match std::fs::read(crate::work::store().join("tide.txt")) {
-            Ok(b) if crate::prefs::Prefs::read(&String::from_utf8_lossy(&b)).words => {}
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Words::default(),
-            _ => { let _ = std::fs::remove_file(file()); return Words::default() }
-        }
-        for l in std::fs::read_to_string(file()).unwrap_or_default().lines() {
+    fn map(&self) -> &RwLock<Texts> {
+        self.map.get_or_init(|| RwLock::new(std::fs::read_to_string(file()).unwrap_or_default().lines().filter_map(|l| {
             let mut p = l.splitn(3, '\t');
-            if let (Some(t), Some(f), Some(w)) = (p.next().and_then(|t| t.parse().ok()), p.next(), p.next()) { m.insert(PathBuf::from(f), (t, w.to_string())); }
-        }
-        Words { map: RwLock::new(m) }
+            Some((p.next()?.parse().ok()?, p.next()?, p.next()?)).map(|(t, f, w)| (PathBuf::from(f), (t, w.to_string())))
+        }).collect()))
     }
-    pub fn forget(&self) { let mut m = self.map.write().unwrap(); m.clear(); let _ = std::fs::remove_file(file()); }
+    pub fn forget(&self) { let m = self.map.get().map(|m| m.change()); if let Some(mut m) = m { m.clear(); } let _ = std::fs::remove_file(file()); }
     /// The text of a picture that was deleted goes, too.
     pub fn tidy(&self) {
-        let gone: Vec<PathBuf> = self.map.read().unwrap().keys().filter(|p| matches!(tide_core::dir::itself(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).cloned().collect();
+        let gone: Vec<PathBuf> = self.map().look().keys().filter(|p| matches!(tide_core::dir::itself(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)).cloned().collect();
         if gone.is_empty() { return; }
-        let mut m = self.map.write().unwrap();
+        let mut m = self.map().change();
         for p in gone { m.remove(&p); }
         Words::keep(&m);
     }
-    fn keep(m: &HashMap<PathBuf, (u32, String)>) {
+    fn keep(m: &Texts) {
         let all: String = m.iter().map(|(p, (t, w))| format!("{t}\t{}\t{w}\n", p.display())).collect();
-        if m.is_empty() { let _ = std::fs::remove_file(file()); } else if std::fs::write(file().with_extension("new"), all).is_ok() { let _ = std::fs::rename(file().with_extension("new"), file()); }
+        let _ = if m.is_empty() { std::fs::remove_file(file()) } else { tide_core::store::save(&file(), all.as_bytes()) };
     }
-    pub fn known(&self, i: &Item) -> bool { self.map.read().unwrap().get(&i.path).is_some_and(|w| w.0 == i.time) }
+    pub fn known(&self, i: &Item) -> bool { self.map().look().get(&i.path).is_some_and(|w| w.0 == i.time) }
     /// Everything stays on this PC: this is the reader built into Windows.
     pub fn read(&self, engine: &OcrEngine, i: &Item, may: &std::sync::atomic::AtomicBool) {
         let t = see(engine, &i.path).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
         // A name with a line break in it could pass for another line of the list.
         if i.path.to_string_lossy().chars().any(|c| c.is_control()) { return; }
         // It may have been switched off and forgotten while this picture was read.
-        let mut m = self.map.write().unwrap();
+        let mut m = self.map().change();
         if !may.load(std::sync::atomic::Ordering::SeqCst) { return; }
         let line = format!("{}\t{}\t{}", i.time, i.path.display(), t);
         // A picture that was changed, perhaps to hide something, must not leave its old text behind.
@@ -58,17 +52,17 @@ impl Words {
         let w: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
         // One or two letters turn up in every picture.
         if w.iter().map(|w| w.len()).max().unwrap_or(0) < 3 { return vec![]; }
-        let mut out: Vec<Item> = self.map.read().unwrap().iter().filter_map(|(p, (_, t))| {
+        let mut fits: Vec<(u32, PathBuf, String)> = self.map().look().iter().filter_map(|(p, (time, t))| {
             let low = t.to_lowercase();
             if !w.iter().all(|w| low.contains(w.as_str())) { return None; }
-            let mut i = Item::at(p.clone())?;
             let at = low[..low.find(&w[0])?].chars().count();
             let s: String = t.chars().skip(at.saturating_sub(18)).take(56).collect();
-            i.note = format!("“{}”", s.trim());
-            Some(i)
+            Some((*time, p.clone(), format!("“{}”", s.trim())))
         }).collect();
+        // The disk is asked about the newest ones only, and with nothing in hand that others wait for.
+        fits.sort_by(|a, b| b.cmp(a));
+        let mut out: Vec<Item> = fits.into_iter().filter_map(|(_, p, note)| Some(Item { note, ..Item::at(p)? })).take(60).collect();
         out.order_by(&mut |i| std::cmp::Reverse(i.landed));
-        out.truncate(60);
         out
     }
 }
@@ -104,15 +98,28 @@ pub fn agent(p: &Path, landed: u32) -> Option<String> {
     // The session that went quiet soonest after the file appeared is the likeliest.
     logs.sort();
     let mut budget = 1_200_000_000u64;
-    let mut buf = Vec::new();
+    let lap = forms.iter().map(|f| f.len()).max().unwrap_or(0);
     for (_, size, f, who) in logs {
         if size > budget { break; }
         budget -= size;
-        buf.clear();
-        if std::fs::File::open(&f).and_then(|mut f| f.read_to_end(&mut buf)).is_err() { continue; }
-        if find.iter().any(|x| x.find(&buf).is_some()) { return Some(who.to_string()); }
+        let mut told = false;
+        pieces(&f, 8 << 20, lap, &mut |b| { told = find.iter().any(|x| x.find(b).is_some()); !told });
+        if told { return Some(who.to_string()); }
     }
     None
+}
+/// Hands over a file a piece at a time, until `f` has had enough. `lap`: so much of the end of a piece comes again with the
+/// next one, because what is looked for may be cut in two there.
+fn pieces(p: &Path, size: usize, lap: usize, f: &mut dyn FnMut(&[u8]) -> bool) {
+    let Ok(mut r) = std::fs::File::open(p) else { return };
+    let (mut buf, mut had) = (vec![0u8; size.max(lap * 2)], 0);
+    while let Ok(n) = r.read(&mut buf[had..]) {
+        if n == 0 { return; }
+        let end = had + n;
+        if !f(&buf[..end]) { return; }
+        had = end.min(lap);
+        buf.copy_within(end - had..end, 0);
+    }
 }
 fn created(p: &Path) -> u32 { tide_core::dir::itself(p).and_then(|m| m.created()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as u32) }
 /// The files of today that the agents' own records of today name, each with the agent.
@@ -133,17 +140,7 @@ pub fn today(files: &HashMap<String, usize>, since: u32, stop: &dyn Fn() -> bool
         for l in logs {
             if stop() || l.size > budget { return out; }
             budget -= l.size;
-            let Ok(mut f) = std::fs::File::open(&l.path) else { continue };
-            let (mut buf, mut had) = (vec![0u8; 8 << 20], 0);
-            while let Ok(n) = f.read(&mut buf[had..]) {
-                if n == 0 { break; }
-                let end = had + n;
-                named(&buf[..end], &mut |p| if let Some(i) = files.get(p) { out.entry(*i).or_insert(who); });
-                // A path may be cut in two by the end of the piece.
-                had = end.min(2048);
-                buf.copy_within(end - had..end, 0);
-                if stop() { return out; }
-            }
+            pieces(&l.path, 8 << 20, 2048, &mut |b| { named(b, &mut |p| if let Some(i) = files.get(p) { out.entry(*i).or_insert(who); }); !stop() });
         }
     }
     out
@@ -183,5 +180,17 @@ mod said {
         super::named(br#"{"file_path":"C:\\Work\\My File.txt","cmd":"cat /g/tide/a.rs, and D:/x/y.png) http://a.b/c E:\\last."}"#, &mut |p| v.push(p.to_string()));
         for p in [r"c:\work\my file.txt", r"g:\tide\a.rs", r"d:\x\y.png", r"e:\last"] { assert!(v.iter().any(|x| x == p), "{p} in {v:?}"); }
         assert!(!v.iter().any(|x| x.contains("a.b")), "{v:?}");
+    }
+    /// Wherever the pieces end, a word is found whole.
+    #[test]
+    fn nothing_is_lost_between_two_pieces() {
+        let p = std::env::temp_dir().join(format!("tide-pieces-{}", std::process::id()));
+        for n in 0..64 {
+            std::fs::write(&p, format!("{}needle{}", "x".repeat(n), "y".repeat(90))).unwrap();
+            let (mut hit, mut most) = (0, 0);
+            super::pieces(&p, 32, 6, &mut |b| { most = most.max(b.len()); hit += b.windows(6).any(|w| w == b"needle") as usize; hit == 0 });
+            assert!(hit == 1 && most <= 32, "at {n}");
+        }
+        std::fs::remove_file(&p).unwrap();
     }
 }
