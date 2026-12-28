@@ -110,31 +110,32 @@ pub fn list(p: &Path) -> std::io::Result<Vec<Item>> {
     Ok(out)
 }
 
-/// "file 9" before "file 10", and capitals do not matter.
+/// "file 9" before "file 10", and capitals do not matter. Looks at the bytes where it can and keeps nothing: a long folder
+/// is put in order while a person waits.
 pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    // The digits from here on, without zeros in front.
+    fn run<'a>(s: &'a [u8], k: &mut usize) -> &'a [u8] {
+        let from = *k;
+        while s.get(*k).is_some_and(u8::is_ascii_digit) { *k += 1; }
+        &s[from + s[from..*k].iter().take_while(|&&c| c == b'0').count()..*k]
+    }
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        let o = match (x.get(i), y.get(j)) {
             (None, None) => return a.cmp(b),
             (None, _) => return Ordering::Less,
             (_, None) => return Ordering::Greater,
-            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let run = |i: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut s = String::new();
-                    while let Some(c) = i.next_if(|c| c.is_ascii_digit()) { if !(s.is_empty() && c == '0') { s.push(c) } }
-                    s
-                };
-                let (m, n) = (run(&mut x), run(&mut y));
-                let o = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
-                if o != Ordering::Equal { return o; }
+            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => { let (m, n) = (run(x, &mut i), run(y, &mut j)); m.len().cmp(&n.len()).then_with(|| m.cmp(n)) }
+            (Some(p), Some(q)) if p.is_ascii() && q.is_ascii() => { i += 1; j += 1; p.to_ascii_lowercase().cmp(&q.to_ascii_lowercase()) }
+            _ => {
+                let (Some(p), Some(q)) = (a[i..].chars().next(), b[j..].chars().next()) else { return a.cmp(b) };
+                i += p.len_utf8();
+                j += q.len_utf8();
+                p.to_lowercase().cmp(q.to_lowercase())
             }
-            (Some(p), Some(q)) => {
-                let o = p.to_lowercase().cmp(q.to_lowercase());
-                if o != Ordering::Equal { return o; }
-                x.next();
-                y.next();
-            }
-        }
+        };
+        if o != Ordering::Equal { return o; }
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -245,6 +246,36 @@ pub fn leads_out(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The order is the one of the plain way, letter by letter, which is slow and easy to believe.
+    #[test]
+    fn the_quick_order_is_the_plain_one() {
+        fn plain(a: &str, b: &str) -> Ordering {
+            let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
+            loop {
+                match (x.peek().copied(), y.peek().copied()) {
+                    (None, None) => return a.cmp(b),
+                    (None, _) => return Ordering::Less,
+                    (_, None) => return Ordering::Greater,
+                    (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
+                        let run = |i: &mut std::iter::Peekable<std::str::Chars>| { let mut s = String::new(); while let Some(c) = i.next_if(|c| c.is_ascii_digit()) { if !(s.is_empty() && c == '0') { s.push(c) } } s };
+                        let (m, n) = (run(&mut x), run(&mut y));
+                        let o = m.len().cmp(&n.len()).then_with(|| m.cmp(&n));
+                        if o != Ordering::Equal { return o; }
+                    }
+                    (Some(p), Some(q)) => { let o = p.to_lowercase().cmp(q.to_lowercase()); if o != Ordering::Equal { return o; } x.next(); y.next(); }
+                }
+            }
+        }
+        const BITS: [&str; 28] = ["a", "A", "b", "B", "0", "00", "1", "2", "10", "9", "é", "É", "ß", "İ", "ǅ", "я", "Я", " ", ".", "_", "-", "z", "Z", "文", "😀", "007", "x", "\u{212a}"];
+        let mut s = 0x1234_5678_9abc_def0u64;
+        let mut rnd = |n: usize| { s ^= s << 13; s ^= s >> 7; s ^= s << 17; (s % n as u64) as usize };
+        for _ in 0..200_000 {
+            let mut word = |n: usize| (0..n).map(|_| BITS[rnd(BITS.len())]).collect::<String>();
+            // Many share a beginning, so that the comparison goes deep.
+            let (a, b, same) = (word(4), word(5), word(3));
+            for (a, b) in [(a.clone(), b.clone()), (format!("{same}{a}"), format!("{}{b}", same.to_uppercase())), (same.clone(), format!("{same}{b}"))] { assert_eq!(natural(&a, &b), plain(&a, &b), "{a:?} {b:?}"); }
+        }
+    }
     #[test]
     fn paths_as_windows_compares_them() {
         let p = Path::new;
