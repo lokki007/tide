@@ -74,7 +74,7 @@ How this works, and how to report a problem in private: [SECURITY.md](SECURITY.m
 
 - Nobody who depends on a screen reader has tried it yet. Please [tell us](https://github.com/lokki007/tide/issues) what is missing.
 - The six languages besides English were translated by an AI, and no native speaker has read them. Each is one text file in `crates/app/lang`; corrections are welcome. Search understands phrases such as "last week" in English only.
-- Locked archives and a few rare kinds of zip can't be opened, and old `.xls` files can't be shown as a table.
+- Locked archives and a few rare kinds of zip can't be opened, and old `.xls` files can't be shown as a table. For 7z and rar files Tide asks Windows, and a Windows 11 without recent updates can't read those with names in another alphabet.
 - It is young. Undo and the Recycle Bin are there for a reason; so are backups.
 
 ## Say thanks

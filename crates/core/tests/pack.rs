@@ -485,13 +485,15 @@ fn seven_zip_and_rar() {
     let block = |head: &[u8], data: &[u8]| { let mut h = vec![head.len() as u8]; h.extend(head); [&sum(&h).to_le_bytes()[..], &h, data].concat() };
     let mut file = vec![2, 2, 5, 4, 5, 0x20];
     file.extend(sum(b"rared").to_le_bytes());
-    let name = "../ж.txt".as_bytes();
+    let name = if worldly() { "../ж.txt" } else { "../z.txt" };
+    let known = format!("_\\{}", &name[3..]);
+    let name = name.as_bytes();
     file.extend([0, 0, name.len() as u8]);
     file.extend(name);
     let rar = [&b"Rar!\x1a\x07\x01\x00"[..], &block(&[1, 0, 0], b""), &block(&file, b"rared"), &block(&[5, 0, 0], b"")].concat();
     let z = r.put("x.rar", rar);
     let p = Pack::open(&z).unwrap();
-    assert_eq!((p.entries()[0].name.as_str(), p.read(0, 99).unwrap()), (r"_\ж.txt", b"rared".to_vec()));
+    assert_eq!((p.entries()[0].name.as_str(), p.read(0, 99).unwrap()), (known.as_str(), b"rared".to_vec()));
 }
 /// Needs 14 GB for a minute: `cargo test --release --test pack -- --ignored`.
 #[test]

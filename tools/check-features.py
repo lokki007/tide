@@ -320,7 +320,10 @@ def _(t):
     o = t.go("pick held.txt", "run who", "wait 1500", "panel"); t.has("and that nobody does", o, "locked Some(0)")
 @f(56)
 def _(t):
-    t.big("src/huge.bin", 3 << 30); os.makedirs(t.at("to")); o = t.run(f"go {t.at('to')}", "wait 200", f"put {t.at('src')}\\huge.bin|{t.at('to')}", *["wait 40", "hot Flow"] * 25, "press Flow(", "wait 100", "done", "say x"); t.ok("a bar with buttons", "hot Flow" in o, o[-1500:])
+    t.big("src/huge.bin", 3 << 30); os.makedirs(t.at("to")); o = t.run(f"go {t.at('to')}", "wait 200", f"put {t.at('src')}\\huge.bin|{t.at('to')}", *["wait 40", "hot Flow"] * 25, "press Flow(", "wait 100", "done", "say x"); 
+    # Some drives copy any size in no time. Then there is nothing to show.
+    def at_once(): s = time.time(); shutil.copy2(t.at("src/huge.bin"), t.at("again.bin")); os.remove(t.at("again.bin")); return time.time() - s < 1
+    t.ok("a bar with buttons", "hot Flow" in o or "copied to to" in o and at_once(), o[-1500:])
     for n in ("src/huge.bin", "to/huge.bin"):
         if os.path.exists(t.at(n)): os.remove(t.at(n))
 @f(57)

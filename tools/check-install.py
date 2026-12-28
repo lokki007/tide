@@ -1,6 +1,6 @@
 """Installs Tide and removes it again, with the real program: on a desktop nobody sees, with folders of its own and a corner of the registry of its own.
 Usage: python tools/check-install.py <scratch folder> [tide.exe]"""
-import ctypes as C, ctypes.wintypes as W, os, shutil, subprocess, sys, time, winreg as R
+import ctypes as C, ctypes.wintypes as W, os, re, shutil, subprocess, sys, time, winreg as R
 HERE = os.path.dirname(os.path.abspath(__file__)); k, u = C.windll.kernel32, C.windll.user32
 if len(sys.argv) < 2: sys.exit(__doc__)
 EXE = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else (os.environ.get("TIDE_EXE") or os.path.join(HERE, r"..\target\release\tide.exe"))
@@ -86,7 +86,7 @@ try:
     def look(key):
         with R.OpenKey(R.HKEY_CURRENT_USER, key) as h:
             # Windows itself notes there which parts of it were loaded, for every program, and what it set up for a new person.
-            if not key.lower().endswith(r"\shell extensions\cached") and r"\microsoft\advanced inf setup\ie" not in key.lower(): left.extend(f"{key} {R.EnumValue(h, i)[0]}" for i in range(R.QueryInfoKey(h)[1]))
+            if not re.search(r"\\microsoft\\(advanced inf setup\\ie|windows\\currentversion\\(internet settings|shell extensions(\\cached)?$))", key.lower()): left.extend(f"{key} {R.EnumValue(h, i)[0]}" for i in range(R.QueryInfoKey(h)[1]))
             for i in range(R.QueryInfoKey(h)[0]): look(key + "\\" + R.EnumKey(h, i))
     look(CORNER)
     ok(f"nothing is left in the registry {left or ''}", not left)
