@@ -209,34 +209,57 @@ fn upright(w: &IWICImagingFactory, pic: &Pic) -> Said<Pixels> {
 fn write(w: &IWICImagingFactory, px: &Pixels, jpg: Option<u8>, table: Option<IWICColorContext>) -> Said<Vec<u8>> {
     let see = clear(&px.data);
     // Three bytes to a dot, on white where one could see through.
-    let (bits, data, mut fmt) = if see && jpg.is_none() { (4, std::borrow::Cow::Borrowed(&px.data), GUID_WICPixelFormat32bppBGRA) } else {
+    let (bits, data, fmt) = if see && jpg.is_none() { (4, std::borrow::Cow::Borrowed(&px.data), GUID_WICPixelFormat32bppBGRA) } else {
         let on = |c: u8, a: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32) + 127) / 255) as u8;
         (3, std::borrow::Cow::Owned(px.data.chunks_exact(4).flat_map(|c| [on(c[0], c[3]), on(c[1], c[3]), on(c[2], c[3])]).collect::<Vec<u8>>()), GUID_WICPixelFormat24bppBGR)
     };
-    let want = fmt;
-    (|| -> Result<Vec<u8>> { unsafe {
-        let out = StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let e = w.CreateEncoder(if jpg.is_some() { &GUID_ContainerFormatJpeg } else { &GUID_ContainerFormatPng }, std::ptr::null())?;
-        e.Initialize(&out, WICBitmapEncoderNoCache)?;
-        let (mut f, mut o) = (None, None);
-        e.CreateNewFrame(&mut f, &mut o)?;
-        let f = f.ok_or_else(Error::empty)?;
-        if let (Some(q), Some(o)) = (jpg, &o) {
-            let set = |name: PCWSTR, v: windows::Win32::System::Variant::VARIANT| o.Write(1, &StructuredStorage::PROPBAG2 { pstrName: PWSTR(name.0 as _), ..Default::default() }, &v);
-            set(w!("ImageQuality"), (q.clamp(1, 100) as f32 / 100.0).into())?;
-            // Colours at full size where somebody asked for the best.
-            set(w!("JpegYCrCbSubsampling"), (if q >= 90 { WICJpegYCrCbSubsampling444 } else { WICJpegYCrCbSubsampling420 }.0 as u8).into())?;
-        }
-        f.Initialize(o.as_ref())?;
-        f.SetSize(px.w, px.h)?;
-        f.SetPixelFormat(&mut fmt)?;
-        if fmt != want { return Err(Error::empty()); }
-        if table.is_some() { f.SetColorContexts(&[table])?; }
-        f.WritePixels(px.h, px.w * bits, &data)?;
-        f.Commit()?;
-        e.Commit()?;
-        taken(&out)
-    } })().map_err(told("The new picture could not be made"))
+    encode(w, if jpg.is_some() { &GUID_ContainerFormatJpeg } else { &GUID_ContainerFormatPng }, &|o| {
+        let Some(q) = jpg else { return Ok(()) };
+        let set = |name: PCWSTR, v: windows::Win32::System::Variant::VARIANT| unsafe { o.Write(1, &StructuredStorage::PROPBAG2 { pstrName: PWSTR(name.0 as _), ..Default::default() }, &v) };
+        set(w!("ImageQuality"), (q.clamp(1, 100) as f32 / 100.0).into())?;
+        // Colours at full size where somebody asked for the best.
+        set(w!("JpegYCrCbSubsampling"), (if q >= 90 { WICJpegYCrCbSubsampling444 } else { WICJpegYCrCbSubsampling420 }.0 as u8).into())
+    }, &|f| unsafe {
+        shape(f, px.w, px.h, &fmt)?;
+        if table.is_some() { f.SetColorContexts(&[table.clone()])?; }
+        f.WritePixels(px.h, px.w * bits, &data)
+    }).map_err(told("The new picture could not be made"))
+}
+/// Has Windows write one picture and gives the bytes of the file. `ask` says how it is to be packed, `fill` hands over the
+/// size, the kind and the dots, in this order: Windows wants it so.
+fn encode(w: &IWICImagingFactory, kind: &GUID, ask: &dyn Fn(&StructuredStorage::IPropertyBag2) -> Result<()>, fill: &dyn Fn(&IWICBitmapFrameEncode) -> Result<()>) -> Result<Vec<u8>> { unsafe {
+    let out = StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
+    let e = w.CreateEncoder(kind, std::ptr::null())?;
+    e.Initialize(&out, WICBitmapEncoderNoCache)?;
+    let (mut f, mut o) = (None, None);
+    e.CreateNewFrame(&mut f, &mut o)?;
+    let f = f.ok_or_else(Error::empty)?;
+    if let Some(o) = &o { ask(o)?; }
+    f.Initialize(o.as_ref())?;
+    fill(&f)?;
+    f.Commit()?;
+    e.Commit()?;
+    taken(&out)
+} }
+/// Fails where Windows would write another kind of dots than these.
+fn shape(f: &IWICBitmapFrameEncode, x: u32, y: u32, want: &GUID) -> Result<()> { unsafe {
+    f.SetSize(x, y)?;
+    let mut fmt = *want;
+    f.SetPixelFormat(&mut fmt)?;
+    if fmt == *want { Ok(()) } else { Err(Error::empty()) }
+} }
+/// `dib`: a bitmap without its file header, as the clipboard keeps it. Read by Windows itself.
+pub fn to_png(dib: &[u8]) -> Option<Vec<u8>> {
+    let n = |i: usize| dib.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let (head, bits, pack, used) = (n(0)?, n(12)? >> 16, n(16)?, n(32)?);
+    if head < 40 || head > 200 || dib.len() > 1 << 30 { return None; }
+    let table = if bits <= 8 { if used == 0 { 1u32 << bits } else { used.min(256) } } else { 0 } * 4 + if pack == 3 && head == 40 { 12 } else { 0 };
+    let mut f = b"BM".to_vec();
+    for v in [14 + dib.len() as u32, 0, 14 + head + table] { f.extend(v.to_le_bytes()); }
+    f.extend_from_slice(dib);
+    let w = factory().ok()?;
+    let from = first(&w, &f).ok()?.0;
+    encode(&w, &GUID_ContainerFormatPng, &|_| Ok(()), &|f| unsafe { f.WriteSource(&from, std::ptr::null()) }).ok()
 }
 
 /// Puts the picture itself on the clipboard, for programs that take PNG and for all others. Only what is seen
@@ -404,25 +427,12 @@ fn move_dots(b: &[u8], right: bool, kind: &GUID, odd: &str, join: fn(&[u8], &[u8
     if n > 1 { return Err("This picture has several pages, and only all of them could be turned together".into()); }
     let o = Own::of(&w, &old)?;
     let (px, x, y) = pics::spin(&o.px, o.x, o.y, o.bits, o.row, 1, if right { 6 } else { 8 });
-    let made = (|| -> Result<Vec<u8>> { unsafe {
-        let out = StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let e = w.CreateEncoder(kind, std::ptr::null())?;
-        e.Initialize(&out, WICBitmapEncoderNoCache)?;
-        let (mut fr, mut op) = (None, None);
-        e.CreateNewFrame(&mut fr, &mut op)?;
-        let fr = fr.ok_or_else(Error::empty)?;
-        fr.Initialize(op.as_ref())?;
-        fr.SetSize(x as u32, y as u32)?;
-        let mut fmt = o.fmt;
-        fr.SetPixelFormat(&mut fmt)?;
-        if fmt != o.fmt { return Err(Error::empty()); }
+    let made = encode(&w, kind, &|_| Ok(()), &|f| unsafe {
+        shape(f, x as u32, y as u32, &o.fmt)?;
         let table = w.CreatePalette()?;
-        if old.CopyPalette(&table).is_ok() { fr.SetPalette(&table)?; }
-        fr.WritePixels(y as u32, (x * o.bits).div_ceil(8) as u32, &px)?;
-        fr.Commit()?;
-        e.Commit()?;
-        taken(&out)
-    } })().map_err(told(odd))?;
+        if old.CopyPalette(&table).is_ok() { f.SetPalette(&table)?; }
+        f.WritePixels(y as u32, (x * o.bits).div_ceil(8) as u32, &px)
+    }).map_err(told(odd))?;
     let new = join(b, &made)?;
     // This file replaces the only one there is, so every dot is compared, both as stored and as seen.
     let again = first(&w, &new).map_err(told(odd))?.0;
@@ -635,6 +645,22 @@ mod tests {
             let s = seen(&p);
             assert_eq!((s.w, s.h), if n == "t.avif" { (16, 24) } else { (24, 16) }, "{n}");
         }
+    }
+    /// What a program put on the clipboard as a bitmap: with colours of its own, with a table of them, or nonsense.
+    #[test]
+    fn bitmaps_without_a_beginning() {
+        let r = Room::new("dib");
+        let head = |w: u32, h: u32, bits: u32, used: u32| [40, w, h, 1 | bits << 16, 0, 0, 0, 0, used, 0].iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+        // From the bottom up, and every row ends at a whole four bytes.
+        let full = [head(2, 2, 24, 0), vec![1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12, 0, 0]].concat();
+        let table = [head(2, 2, 8, 2), vec![9, 8, 7, 0, 60, 50, 40, 0], vec![1, 0, 0, 0, 0, 1, 0, 0]].concat();
+        for (n, dib, want) in [("full", &full, [7, 8, 9, 255, 10, 11, 12, 255, 1, 2, 3, 255, 4, 5, 6, 255]), ("table", &table, [9, 8, 7, 255, 60, 50, 40, 255, 60, 50, 40, 255, 9, 8, 7, 255])] {
+            let p = to_png(dib).unwrap();
+            assert_eq!(pics::sort_in(&p), Some(pics::Sort::Png));
+            let s = seen(&r.put(n, &p));
+            assert_eq!((s.w, s.h, &s.data[..]), (2, 2, &want[..]), "{n}");
+        }
+        for bad in [&[][..], &full[..30], &full[..44], &[255; 60]] { assert!(to_png(bad).is_none()); }
     }
     #[test]
     fn every_step_of_what_moves() {

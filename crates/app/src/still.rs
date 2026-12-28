@@ -103,7 +103,7 @@ pub fn run(args: &[String]) -> Result<()> {
             // What the window would do with these, without a window.
             "put" | "move" => { let (f, t) = v.split_once('|').unwrap(); let v = f.split(';').map(Into::into).collect(); a.work.push(work::Job::Op(crate::shell::Op::Put(v, t.into(), c == "move"))); }
             "told" => a.told(v),
-            "picture" => { let mut d = 40u32.to_le_bytes().to_vec(); for n in [2u32, 2, 1 | 32 << 16, 0, 16, 0, 0, 0, 0] { d.extend(n.to_le_bytes()); } d.extend([200u8, 90, 30, 255].repeat(4)); match crate::shell::to_png(&d) { Some(p) => a.work.push(work::Job::Op(crate::shell::Op::Picture(v.into(), p))), None => println!("no picture") } }
+            "picture" => { let mut d = 40u32.to_le_bytes().to_vec(); for n in [2u32, 2, 1 | 32 << 16, 0, 16, 0, 0, 0, 0] { d.extend(n.to_le_bytes()); } d.extend([200u8, 90, 30, 255].repeat(4)); match crate::pics_win::to_png(&d) { Some(p) => a.work.push(work::Job::Op(crate::shell::Op::Picture(v.into(), p))), None => println!("no picture") } }
             "done" => { let t = Instant::now(); while a.work.busy.load(std::sync::atomic::Ordering::SeqCst) > 0 && t.elapsed().as_secs() < 20 { std::thread::sleep(Duration::from_millis(5)); } print!("[{} ms] ", t.elapsed().as_millis()); settle(&mut a, 120)?; }
             "shot" => write(v, &paint(&mut a)?),
             "say" => println!("{v}: {} | {} rows, sel {:?}, {:.1} ms, says {:?}, first {:?}", match &a.place { work::Place::Dir(d) => d.display().to_string(), p => format!("{p:?}") }, a.rows().len(), a.chosen().iter().map(|p| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()).collect::<Vec<_>>(), a.took, a.toast.as_ref().map(|t| &t.0), a.rows().iter().take(5).map(|r| r.name.clone()).collect::<Vec<_>>()),

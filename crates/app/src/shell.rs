@@ -1738,39 +1738,6 @@ pub fn clip_picture() -> Option<Vec<u8>> {
         };
         let r = get(png).filter(|v| v.starts_with(b"\x89PNG\r\n\x1a\n")).map(Ok).or_else(|| get(CF_DIB.0 as u32).map(Err));
         let _ = CloseClipboard();
-        match r? { Ok(v) => Some(v), Err(dib) => to_png(&dib) }
+        match r? { Ok(v) => Some(v), Err(dib) => crate::pics_win::to_png(&dib) }
     }
-}
-/// `dib`: a bitmap without its file header, as the clipboard keeps it. Read by Windows itself.
-pub fn to_png(dib: &[u8]) -> Option<Vec<u8>> {
-    use windows::Win32::Graphics::Imaging::*;
-    let n = |i: usize| dib.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
-    let (head, bits, pack, used) = (n(0)?, n(12)? >> 16, n(16)?, n(32)?);
-    if head < 40 || head > 200 || dib.len() > 1 << 30 { return None; }
-    let table = if bits <= 8 { if used == 0 { 1u32 << bits } else { used.min(256) } } else { 0 } * 4 + if pack == 3 && head == 40 { 12 } else { 0 };
-    let mut f = b"BM".to_vec();
-    for v in [14 + dib.len() as u32, 0, 14 + head + table] { f.extend(v.to_le_bytes()); }
-    f.extend_from_slice(dib);
-    (|| -> Result<Vec<u8>> { unsafe {
-        let w: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let s = w.CreateStream()?;
-        s.InitializeFromMemory(&f)?;
-        let from = w.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
-        let out = windows::Win32::System::Com::StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let e = w.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-        e.Initialize(&out, WICBitmapEncoderNoCache)?;
-        let (mut fr, mut o) = (None, None);
-        e.CreateNewFrame(&mut fr, &mut o)?;
-        let fr = fr.ok_or_else(Error::empty)?;
-        fr.Initialize(o.as_ref())?;
-        fr.WriteSource(&from, std::ptr::null())?;
-        fr.Commit()?;
-        e.Commit()?;
-        let mut st = STATSTG::default();
-        out.Stat(&mut st, STATFLAG_NONAME)?;
-        let mut v = vec![0u8; st.cbSize as usize];
-        out.Seek(0, STREAM_SEEK_SET, None)?;
-        out.Read(v.as_mut_ptr() as _, v.len() as u32, None).ok()?;
-        Ok(v)
-    } })().ok()
 }
