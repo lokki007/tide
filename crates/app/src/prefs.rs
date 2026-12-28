@@ -221,7 +221,7 @@ pub fn scale_in(dpi: f32, w: f32, h: f32, bar: bool) -> f32 {
 }
 pub fn zoom() -> f32 { ZOOM.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0 }
 /// The settings could not be read this time, so they are not written either.
-static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub static BLIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 impl Kept { /// Rather than one of Tide's own places.
     pub fn is_folder(&self) -> bool { self.place.contains('\\') } }
 /// A line of its own in the file. Other systems allow line breaks in names; those are not remembered.

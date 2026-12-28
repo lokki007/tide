@@ -7,7 +7,7 @@ use tide_core::{ask::{Ask, Mark}, clear, dir, dir::Item, index::{self, Volume}, 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
-use std::sync::{mpsc, Arc, Condvar, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 #[derive(Clone, PartialEq, Eq, Debug, Hash, Default)]
 pub enum Place { #[default] Home, Dir(PathBuf), Coll(String), Projects, Landed, Copies(PathBuf), /// Old installers, exact copies, leftover logs, large old files, empty folders, pictures that look alike.
@@ -110,6 +110,12 @@ struct Slot { root: String, spins: bool, vol: RwLock<Option<Volume>>, scanning: 
     lost: AtomicBool }
 /// The most files a collection shows at once: the newest ones.
 pub const MOST: usize = 20_000;
+/// A thread that fell over must not take along everybody who needs the same thing later: what it held is still good.
+pub trait Open<T> { fn look(&self) -> RwLockReadGuard<'_, T>; fn change(&self) -> RwLockWriteGuard<'_, T>; }
+impl<T> Open<T> for RwLock<T> {
+    fn look(&self) -> RwLockReadGuard<'_, T> { self.read().unwrap_or_else(PoisonError::into_inner) }
+    fn change(&self) -> RwLockWriteGuard<'_, T> { self.write().unwrap_or_else(PoisonError::into_inner) }
+}
 pub struct Work {
     /// Lane 0 answers clicks, lane 1 fetches pictures, so neither waits for the other.
     jobs: [Mutex<VecDeque<(isize, Job)>>; 2],
@@ -151,7 +157,7 @@ impl Work {
         let drives = walk::drives();
         let mut slots: Vec<Slot> = drives.into_iter().filter(|d| d.fixed).map(|d| Slot { root: d.root, spins: d.spins, vol: RwLock::new(None), scanning: AtomicBool::new(false), lost: AtomicBool::new(false) }).collect();
         slots.sort_by_key(|s| s.spins);
-        let w = Arc::new(Work { jobs: Default::default(), bell: Default::default(), home_due: Mutex::new(false), home_bell: Condvar::new(), words: crate::words::Words::load(), clear: Default::default(), marks: Mutex::new(Marks::load(&store().join("marks.txt"))), wants: Default::default(), hunts: Default::default(), sums: Default::default(), made: Default::default(), tidied: Default::default(), busy: AtomicUsize::new(0), ask: Default::default(), ask_bell: Condvar::new(), slots, seen: AtomicUsize::new(0), colls: Default::default(), reads: AtomicBool::new(false), desks: Default::default(), watch_no: AtomicU64::new(0), stop: AtomicBool::new(false) });
+        let w = Arc::new(Work { jobs: Default::default(), bell: Default::default(), home_due: Mutex::new(false), home_bell: Condvar::new(), words: Default::default(), clear: Default::default(), marks: Mutex::new(Marks::load(&store().join("marks.txt"))), wants: Default::default(), hunts: Default::default(), sums: Default::default(), made: Default::default(), tidied: Default::default(), busy: AtomicUsize::new(0), ask: Default::default(), ask_bell: Condvar::new(), slots, seen: AtomicUsize::new(0), colls: Default::default(), reads: AtomicBool::new(false), desks: Default::default(), watch_no: AtomicU64::new(0), stop: AtomicBool::new(false) });
         for lane in [0, 0, 0, 1, 1, 1, 1] { let w = w.clone(); named(if lane == 0 { "lists" } else { "pictures" }, move || w.labour(lane)); }
         { let w = w.clone(); named("home", move || w.homemaker()); }
         if live { let w = w.clone(); named("words", move || w.reader()); }
@@ -168,6 +174,9 @@ impl Work {
     }
     /// What the collections are now. Every window that shows one is told.
     pub fn collect(&self, v: &[Coll]) {
+        // Text from when reading was still on has no business here once it is off, whatever switched it off. Settings that
+        // can't be read say nothing about it.
+        if !self.reads.load(SeqCst) && !crate::prefs::BLIND.load(Relaxed) { self.words.forget(); }
         { let mut c = self.colls.write().unwrap(); if *c == v { return; } *c = v.to_vec(); }
         self.tidied.lock().unwrap().0 = None;
         self.all(|| News::Colls);
