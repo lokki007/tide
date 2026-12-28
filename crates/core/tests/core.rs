@@ -138,6 +138,20 @@ fn learn(v: Volume, root: &str, rels: &[&str]) -> Volume {
     v
 }
 #[test]
+fn new_capitals_make_no_second_file() {
+    let root = std::env::temp_dir().join(format!("tide-capitals-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("Report.txt"), "x").unwrap();
+    let r = root.to_string_lossy().into_owned();
+    // Windows tells of both names, and the disk finds the file under either of them.
+    for order in [["report.TXT", "Report.txt"], ["Report.txt", "report.TXT"]] {
+        let v = learn(Volume::new(&r), &r, &order);
+        let names: Vec<String> = (0..v.len() as u32).filter(|&i| v.path(i).extension().is_some()).map(|i| v.name(i).to_string()).collect();
+        assert_eq!(names, ["Report.txt"], "{order:?}");
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[test]
 fn many_changes_at_once() {
     let root = std::env::temp_dir().join(format!("tide-many-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();

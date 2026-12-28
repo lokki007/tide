@@ -685,7 +685,6 @@ Count from
 and {} more
 {} can't be named like that
 Can be undone in one go
-A name that ends in a dot or a space can't be handled safely. Rename it first
 Renamed {} to {}
 Renamed {n}
 Made {n}
@@ -1165,3 +1164,6 @@ Places with a view of their own
 {} newer things are undone first, but what can't be undone stays as it is.
 the newest 20,000 files
 locked
+{} ends in a dot or a space, which Windows mixes up with other names. Rename it first
+{} of {} moved to the Recycle Bin, the rest are not there any more
+Something else has that name now. It is still in the Recycle Bin

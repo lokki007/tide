@@ -25,8 +25,23 @@ fn plain_names<'a>(v: impl IntoIterator<Item = &'a PathBuf>) -> std::result::Res
     match v.into_iter().find(|p| slips(p)) {
         None => Ok(()),
         Some(p) if p.to_str().is_none() => Err(format!("{} has a sign in its name that Windows can't read. Rename it first", file_name(p))),
-        Some(_) => Err("A name that ends in a dot or a space can't be handled safely. Rename it first".into()),
+        Some(p) => Err(format!("{} ends in a dot or a space, which Windows mixes up with other names. Rename it first", p.components().filter_map(|c| match c { std::path::Component::Normal(n) => Some(n.to_string_lossy()), _ => None }).find(|n| n.ends_with(['.', ' '])).unwrap_or_default())),
     }
+}
+/// The same for all that lies in these folders: Windows copies one that is called `a.` as if it were `a`, and doesn't say so.
+/// Looked for only so long that nobody has to wait.
+fn plain_inside(paths: &[PathBuf]) -> std::result::Result<(), String> {
+    let t = Instant::now();
+    let mut todo: Vec<PathBuf> = paths.iter().filter(|p| tide_core::dir::itself(p).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())).cloned().collect();
+    while let Some(d) = todo.pop() {
+        if t.elapsed().as_millis() > 400 { break; }
+        for e in std::fs::read_dir(tide_core::dir::exact(&d)).into_iter().flatten().flatten() {
+            let p = d.join(e.file_name());
+            if e.file_name().to_string_lossy().ends_with(['.', ' ']) { return plain_names([&p]); }
+            if e.file_type().is_ok_and(|t| t.is_dir()) { todo.push(p); }
+        }
+    }
+    Ok(())
 }
 pub fn item(p: &Path) -> Result<IShellItem> {
     if slips(p) { return Err(E_INVALIDARG.into()); }
@@ -526,6 +541,62 @@ pub mod tests {
         assert_eq!(r.unwrap_err(), "Nothing was deleted");
     }
     #[test]
+    fn what_somebody_else_took_was_not_deleted_here() {
+        let d = Own::new("took");
+        let (here, a, b, c) = (d.put("here.txt", b"x"), d.0.join("A.txt"), d.0.join("b.txt"), d.0.join("c.txt"));
+        let low = |p: &Path| p.to_string_lossy().to_lowercase();
+        let all = || vec![here.clone(), a.clone(), b.clone(), c.clone()];
+        let log = std::collections::HashMap::from([(low(&a), PathBuf::from("bin"))]);
+        let lost = std::collections::HashSet::from([low(&b)]);
+        assert_eq!(went(all(), &log, &lost, true), (vec![(a.clone(), Some("bin".into())), (b.clone(), None)], 1), "nobody deleted c");
+        assert_eq!(went(all(), &Default::default(), &Default::default(), false), (vec![], 1));
+        assert_eq!(went(all(), &Default::default(), &Default::default(), true).0.len(), 3, "a drive that doesn't tell");
+    }
+    #[test]
+    fn a_name_windows_mixes_up_stops_it_before_it_begins() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("dots");
+        let p = |n: &str| d.0.join(n);
+        d.put(r"from\sub\ok.txt", b"ok");
+        d.put(r"to\sub\ok2.txt", b"ok");
+        let odd = p(r"from\sub\same.");
+        std::fs::write(tide_core::dir::exact(&odd), "odd").unwrap();
+        d.put(r"from\sub\same", b"plain");
+        let no = "same. ends in a dot or a space, which Windows mixes up with other names. Rename it first";
+        // Joined with a folder of that name, copied as a whole, and doubled.
+        for op in [Op::Put(vec![p(r"from\sub")], p("to"), true), Op::Put(vec![p("from")], p("to"), false), Op::Copy2(vec![p("from")])] { let r = run_op(0, op).unwrap_err(); assert_eq!(r, no); }
+        assert_eq!(tree(&p("to")), [r"sub\", r"sub\ok2.txt"]);
+        // On one drive a folder just goes elsewhere, and comes back.
+        let (u, _) = run_op(0, Op::Put(vec![p("from")], p("to"), true)).unwrap();
+        run_op(0, Op::Undo(u.unwrap())).unwrap();
+        assert_eq!(std::fs::read(tide_core::dir::exact(&odd)).unwrap(), b"odd");
+        for bad in ["x.", "x ", "a:b", ""] { assert!(run_op(0, Op::Renames(vec![(p(r"from\sub\ok.txt"), "fine".into()), (p(r"from\sub\same"), bad.into())])).is_err(), "{bad:?}"); }
+        assert!(p(r"from\sub\ok.txt").exists() && p(r"from\sub\same").exists());
+        std::fs::remove_file(tide_core::dir::exact(&odd)).unwrap();
+    }
+    #[test]
+    fn undo_finds_a_way_back_or_says_why_not() {
+        let _alone = quiet();
+        unseen();
+        let d = Own::new("wayback");
+        let a = d.put("a.txt", b"mine");
+        let (u, _) = run_op(0, Op::Bin(vec![a.clone()])).unwrap();
+        std::fs::write(&a, "other").unwrap();
+        let u = u.unwrap();
+        assert_eq!(run_op(0, Op::Undo(u.clone())).unwrap_err(), "Something else has that name now. It is still in the Recycle Bin");
+        std::fs::remove_file(&a).unwrap();
+        run_op(0, Op::Undo(u)).unwrap();
+        assert_eq!(std::fs::read(&a).unwrap(), b"mine");
+        // The folder it came from was deleted since.
+        let b = d.put(r"old\b.txt", b"b");
+        std::fs::create_dir(d.0.join("new")).unwrap();
+        let (u, _) = run_op(0, Op::Put(vec![b.clone()], d.0.join("new"), true)).unwrap();
+        std::fs::remove_dir(d.0.join("old")).unwrap();
+        run_op(0, Op::Undo(u.unwrap())).unwrap();
+        assert_eq!(std::fs::read(&b).unwrap(), b"b");
+    }
+    #[test]
     fn many_deletions_at_once_all_reach_the_bin() {
         let _alone = quiet();
         let d = Own::new("atonce");
@@ -965,8 +1036,8 @@ fn plain(e: Error) -> String { let m = e.message(); if m.is_empty() { "Windows w
 /// Nobody wants to hear about a mistake after pressing "Cancel".
 fn called_off(e: &Error) -> bool { matches!(e.code().0 as u32, 0x8007_04C7 | 0x8027_0000) }
 /// What came of it: from where, and what it is called now.
-struct Ran { log: Vec<(Option<PathBuf>, PathBuf)>, wrong: Option<Error>, /// How many went for good.
-    lost: usize }
+struct Ran { log: Vec<(Option<PathBuf>, PathBuf)>, wrong: Option<Error>, /// What went for good.
+    lost: Vec<PathBuf> }
 /// Lets Windows do it, and listens. `into`: only what ends up directly in one of these is noted down, which is enough for copies.
 fn engine(owner: isize, live: &Arc<Live>, flags: FILEOPERATION_FLAGS, into: Option<Vec<PathBuf>>, add: impl FnOnce(&IFileOperation) -> Result<()>) -> Result<Ran> {
     unsafe {
@@ -978,12 +1049,12 @@ fn engine(owner: isize, live: &Arc<Live>, flags: FILEOPERATION_FLAGS, into: Opti
         let d: IOperationsProgressDialog = Dial { live: live.clone() }.into();
         f.SetProgressDialog(&d)?;
         let log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>> = Default::default();
-        let lost: std::rc::Rc<std::cell::Cell<usize>> = Default::default();
+        let lost: std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>> = Default::default();
         let sink: IFileOperationProgressSink = Sink { log: log.clone(), lost: lost.clone(), into, live: live.clone(), was: Default::default() }.into();
         let c = f.Advise(&sink)?;
         let r = add(&f).and_then(|_| f.PerformOperations());
         let _ = f.Unadvise(c);
-        Ok(Ran { log: log.take(), wrong: r.err(), lost: lost.get() })
+        Ok(Ran { log: log.take(), wrong: r.err(), lost: lost.take() })
     }
 }
 /// What a move did, exactly, also when it was stopped or failed half way: whole things that are gone from where they were,
@@ -1034,6 +1105,7 @@ fn act(owner: isize, op: Op) -> Out {
             Ok((Some(Done::Renamed(from, to)), if cut { format!("Renamed to {name}, because Windows can't keep a dot at the end") } else { format!("Renamed to {name}") }))
         }
         Op::Renames(v) => {
+            for (p, n) in &v { if let Some(w) = tide_core::rename::wrong(n) { return Err(w); } plain_names([&p.with_file_name(n)])?; }
             let v: Vec<(PathBuf, PathBuf)> = v.into_iter().map(|(p, n)| { let t = p.with_file_name(n); (p, t) }).filter(|(a, b)| a != b).collect();
             if v.is_empty() { return Ok((None, String::new())); }
             many_names(&v, false)?;
@@ -1085,6 +1157,19 @@ fn act(owner: isize, op: Op) -> Out {
         }
     }
 }
+/// What a deletion really took away, each with its place in the bin, and how many are still where they were.
+fn went(paths: Vec<PathBuf>, log: &std::collections::HashMap<String, PathBuf>, lost: &std::collections::HashSet<String>, well: bool) -> (Vec<(PathBuf, Option<PathBuf>)>, usize) {
+    // Some drives do the work and don't tell. Else, what Windows says nothing about was taken by somebody else meanwhile.
+    let mute = well && log.is_empty() && lost.is_empty();
+    let (mut gone, mut left) = (vec![], 0);
+    for p in paths {
+        if tide_core::dir::here(&p) { left += 1; continue; }
+        let l = p.to_string_lossy().to_lowercase();
+        let b = log.get(&l).cloned();
+        if mute || b.is_some() || lost.contains(&l) { gone.push((p, b)) }
+    }
+    (gone, left)
+}
 fn bin(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     plain_names(&paths)?;
     paths.retain(|p| tide_core::dir::here(p));
@@ -1097,13 +1182,14 @@ fn bin(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     let ran = engine(owner, &l, FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE, None, |f| unsafe { f.DeleteItems(&a) }).map_err(plain)?;
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
     let log: std::collections::HashMap<String, PathBuf> = ran.log.into_iter().filter_map(|(f, b)| Some((low(&f?), b))).collect();
-    let gone: Vec<(PathBuf, Option<PathBuf>)> = paths.into_iter().filter(|p| !tide_core::dir::here(p)).map(|p| { let b = log.get(&low(&p)).cloned(); (p, b) }).collect();
+    let lost: std::collections::HashSet<String> = ran.lost.iter().map(|p| low(p)).collect();
+    let (gone, left) = went(paths, &log, &lost, ran.wrong.is_none());
     if gone.is_empty() {
         // Folders that were being deleted for good and are not empty yet.
-        if ran.lost > 0 { let t = format!("Stopped. {} {} already deleted for good", ran.lost, if ran.lost == 1 { "file was" } else { "files were" }); return Ok((Some(Done::Fixed(t.clone())), t)); }
-        return Err(ran.wrong.filter(|e| !called_off(e)).map(plain).unwrap_or_else(|| "Nothing was deleted".into()));
+        if !lost.is_empty() { let t = format!("Stopped. {} {} already deleted for good", lost.len(), if lost.len() == 1 { "file was" } else { "files were" }); return Ok((Some(Done::Fixed(t.clone())), t)); }
+        return Err(ran.wrong.filter(|e| !called_off(e)).map(plain).unwrap_or_else(|| if left == 0 { "It is not there any more" } else { "Nothing was deleted" }.into()));
     }
-    let words = if gone.len() < n { format!("{} of {n} moved to the Recycle Bin, {}", gone.len(), if l.stopped() { "then stopped" } else { "the rest are in use" }) } else if n == 1 { format!("{} moved to the Recycle Bin", file_name(&gone[0].0)) } else { format!("{n} items moved to the Recycle Bin") };
+    let words = if gone.len() < n { format!("{} of {n} moved to the Recycle Bin, {}", gone.len(), if l.stopped() { "then stopped" } else if left == 0 { "the rest are not there any more" } else { "the rest are in use" }) } else if n == 1 { format!("{} moved to the Recycle Bin", file_name(&gone[0].0)) } else { format!("{n} items moved to the Recycle Bin") };
     // Windows asks before it deletes something for good. Then it must not be said to lie in the bin.
     let lost = gone.iter().filter(|g| g.1.is_none()).count();
     let words = if lost == 0 { words } else if lost == gone.len() { if lost == 1 { format!("{} deleted for good", file_name(&gone[0].0)) } else { format!("{lost} items deleted for good") } } else { format!("{words}, {lost} of them deleted for good") };
@@ -1138,13 +1224,16 @@ fn put(owner: isize, paths: Vec<PathBuf>, to: PathBuf, moving: bool) -> Out {
     if paths.iter().any(|p| tide_core::dir::inside(&to, p) || alike(&to, p)) { return Err("A folder can't go into itself".into()); }
     let l = going(owner, format!("{} {} to {}", if moving { "Moving" } else { "Copying" }, so_many(paths.iter()), place(&to)), true);
     let (v, empty) = joined(&paths, &to, &|| l.stopped());
+    plain_names(v.iter().map(|x| &x.0))?;
+    // On its own drive a folder only gets another place, with whatever is in it.
+    if !moving || paths.iter().any(|p| p.components().next() != to.components().next()) { plain_inside(&paths)?; }
     let mut by: std::collections::BTreeMap<PathBuf, Vec<PathBuf>> = Default::default();
     for (p, d) in v { by.entry(d).or_default().push(p); }
     let into: Vec<PathBuf> = by.keys().cloned().collect();
     // Whatever is here already belongs to somebody. What takes such a place replaces it, and undo can't bring that back.
     let low = |p: &Path| p.to_string_lossy().to_lowercase();
     let there: std::collections::HashSet<String> = if same { Default::default() } else { by.iter().flat_map(|(d, v)| v.iter().map(|p| d.join(p.file_name().unwrap_or_default()))).filter(|t| tide_core::dir::here(t)).map(|t| low(&t)).collect() };
-    let mut ran = if by.is_empty() { Ran { log: vec![], wrong: None, lost: 0 } } else {
+    let mut ran = if by.is_empty() { Ran { log: vec![], wrong: None, lost: vec![] } } else {
         engine(owner, &l, if same { FOF_RENAMEONCOLLISION } else { FILEOPERATION_FLAGS(0) }, (!moving).then(|| into.clone()), |f| unsafe {
             for (d, a) in &by {
                 let a = many(a)?;
@@ -1213,6 +1302,7 @@ fn copy2(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     plain_names(&paths)?;
     paths.retain(|p| tide_core::dir::here(p) && p.parent().is_some());
     if paths.is_empty() { return Err("It is not there any more".into()); }
+    plain_inside(&paths)?;
     let mut taken = std::collections::HashSet::new();
     let v: Vec<(PathBuf, PathBuf)> = paths.into_iter().filter_map(|p| {
         let to = tide_core::rename::free(p.parent()?, &file_name(&p), tide_core::dir::itself(&p).is_ok_and(|m| m.is_dir()), &|t| tide_core::dir::here(t) || taken.contains(&t.to_string_lossy().to_lowercase()));
@@ -1230,7 +1320,7 @@ fn copy2(owner: isize, mut paths: Vec<PathBuf>) -> Out {
     }).map_err(plain)?;
     if ran.log.is_empty() { return match ran.wrong { Some(e) if !called_off(&e) => Err(plain(e)), _ => Ok((None, "Stopped, nothing changed".into())) }; }
     let said = format!("Made a copy of {}", so_many(v.iter().map(|x| &x.0)));
-    let words = if l.stopped() { "Stopped. Undo takes away what was copied by then".into() } else if ran.log.len() < v.len() { format!("{} of {} copied", ran.log.len(), v.len()) } else { said.clone() };
+    let words = if ran.wrong.is_some() || l.stopped() { "Stopped. Undo takes away what was copied by then".into() } else if ran.log.len() < v.len() { format!("{} of {} copied", ran.log.len(), v.len()) } else { said.clone() };
     Ok((Some(step(said, vec![Done::Put(ran.log)])), words))
 }
 fn gather(owner: isize, mut paths: Vec<PathBuf>) -> Out {
@@ -1313,8 +1403,12 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
             for (from, to) in v {
                 if let Err(e) = sure(&to) { no = Some(e); continue; }
                 match from {
-                    Some(f) if !here(&f) && here(&to) => if move_exact(&to, &f).is_ok() || move_far(owner, &l, &to, &f) { put.push((Some(to), f)) },
-                    Some(_) => {}
+                    Some(f) if !here(&f) && here(&to) => {
+                        // The folder it came from may be gone as well.
+                        if let Some(Err(w)) = f.parent().map(|d| make_way(d, &mut vec![])) { no = Some(w); continue; }
+                        if move_exact(&to, &f).is_ok() || move_far(owner, &l, &to, &f) { put.push((Some(to), f)) }
+                    }
+                    Some(_) => if !here(&to) { no = Some("It is not there any more".into()) },
                     // A copy goes to the bin, never straight away: it may have been changed since.
                     None => away.push(to),
                 }
@@ -1345,9 +1439,10 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
         Done::Turned(p, right) => { if seals.get(&p).is_some_and(|s| here(&p) && !s.untouched(&p)) { return Err(format!("{} was changed since, so it was left alone", file_name(&p))); } (makers()?.turn)(&p, !right)?; let d = Done::Turned(p, !right); let w = d.said(); Ok((Some(d), w)) }
         Done::Binned(v) => {
             let n = v.len();
-            let (mut left, mut back) = (vec![], vec![]);
+            let (mut left, mut back, mut other) = (vec![], vec![], false);
             // What was deleted for good has no name in the bin, and what lies there under its old place is another one.
             for (p, b) in v.iter().filter_map(|(p, b)| Some((p, b.as_ref()?))) {
+                if here(p) && here(b) { other = true; }
                 if here(p) || !here(b) || sure(b).is_err() { continue; }
                 match b.file_name().and_then(|n| n.to_str()?.strip_prefix("$R")) {
                     Some(id) if move_exact(b, p).is_ok() => {
@@ -1359,6 +1454,7 @@ fn undo(owner: isize, d: Done, seals: &Seals) -> Out {
                 }
             }
             if !left.is_empty() { restore(&left).map_err(plain)?; back.extend(left.into_iter().map(|x| x.0).filter(|p| here(p))); }
+            if back.is_empty() && other { return Err("Something else has that name now. It is still in the Recycle Bin".into()); }
             if back.is_empty() { return Err("Not found in the Recycle Bin any more".into()); }
             let w = if back.len() == n { format!("Put back {}", if n == 1 { file_name(&v[0].0) } else { format!("{n} items") }) } else { format!("Put back {} of {n}", back.len()) };
             Ok((Some(Done::Put(back.into_iter().map(|p| (None, p)).collect())), w))
@@ -1457,7 +1553,7 @@ fn unshort(p: PathBuf) -> PathBuf {
 }
 /// Hears from Windows what every file ended up being called.
 #[implement(IFileOperationProgressSink)]
-struct Sink { log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>>, lost: std::rc::Rc<std::cell::Cell<usize>>, into: Option<Vec<PathBuf>>, live: Arc<Live>, /// Shortened names, and the real ones, asked while the thing was still there.
+struct Sink { log: std::rc::Rc<std::cell::RefCell<Vec<(Option<PathBuf>, PathBuf)>>>, lost: std::rc::Rc<std::cell::RefCell<Vec<PathBuf>>>, into: Option<Vec<PathBuf>>, live: Arc<Live>, /// Shortened names, and the real ones, asked while the thing was still there.
     was: std::cell::RefCell<std::collections::HashMap<PathBuf, PathBuf>> }
 impl Sink {
     /// `meant`: where it was to go. Windows gives no answer for a path that is longer than it likes, though the file is there.
@@ -1510,7 +1606,12 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
     fn PreCopyItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, n: &PCWSTR) -> Result<()> { self.before(i.as_ref(), d.as_ref(), n); Ok(()) }
     fn PostCopyItem(&self, _: u32, i: Ref<IShellItem>, d: Ref<IShellItem>, w: &PCWSTR, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { self.add(None, hr, n.as_ref(), Sink::meant(i.as_ref(), d.as_ref(), w)); Ok(()) }
     fn PreDeleteItem(&self, _: u32, i: Ref<IShellItem>) -> Result<()> { self.note(i.as_ref()); Ok(()) }
-    fn PostDeleteItem(&self, _: u32, i: Ref<IShellItem>, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> { if hr.is_ok() && n.is_none() { self.lost.set(self.lost.get() + 1) } self.add(i.as_ref(), hr, n.as_ref(), None); Ok(()) }
+    fn PostDeleteItem(&self, _: u32, i: Ref<IShellItem>, hr: HRESULT, n: Ref<IShellItem>) -> Result<()> {
+        // "I will ask about this one" counts as a success, too. Gone is what was deleted (0), or a folder with all in it (270008).
+        if matches!(hr.0 as u32, 0 | 0x0027_0008) && n.is_none() { if let Some(p) = i.as_ref().and_then(called).filter(|p| !tide_core::dir::here(p)) { let p = self.was.borrow().get(&p).cloned().unwrap_or(p); self.lost.borrow_mut().push(p) } }
+        self.add(i.as_ref(), hr, n.as_ref(), None);
+        Ok(())
+    }
     fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> { Ok(()) }
     fn PostNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Ref<IShellItem>) -> Result<()> { Ok(()) }
     fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> { Ok(()) }

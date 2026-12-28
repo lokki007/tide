@@ -53,6 +53,16 @@ pub fn is_link(p: &Path) -> bool { itself(p).is_ok_and(|m| m.file_type().is_syml
 /// Whether some part of it ends in a dot or a space. One part of Windows reads such a name as it is and another
 /// without its end, so what was looked at may not be what gets opened.
 pub fn slippery(p: &Path) -> bool { p.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().ends_with(['.', ' ']))) }
+/// What it is really called, capitals and all.
+pub fn called(p: &Path) -> Option<String> {
+    unsafe {
+        let mut d: WIN32_FIND_DATAW = std::mem::zeroed();
+        let h = FindFirstFileExW(wide(p, "").as_ptr(), FindExInfoBasic, &mut d as *mut _ as *mut _, FindExSearchNameMatch, std::ptr::null(), 0);
+        if h == INVALID_HANDLE_VALUE { return None; }
+        FindClose(h);
+        Some(String::from_utf16_lossy(&d.cFileName[..d.cFileName.iter().position(|c| *c == 0).unwrap_or(d.cFileName.len())]))
+    }
+}
 pub fn each(p: &Path, mut f: impl FnMut(Raw)) -> std::io::Result<()> {
     unsafe {
         let w = wide(p, "*");

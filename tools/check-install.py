@@ -47,7 +47,7 @@ at, menu, store = os.path.join(APP, r"Programs\Tide\tide.exe"), os.path.join(APP
 def entry(): return value(ENTRY, "UninstallString")
 def write():
     os.makedirs(os.path.join(store, "kinds"), exist_ok=True)
-    for n in ("tide.txt", "marks.txt", "C.idx", r"kinds\file.txt", "mine.txt"): open(os.path.join(store, n), "w").write("x")
+    for n in ("tide.txt", "marks.txt", "marks-not-read (2).txt", "C.idx", r"kinds\file.txt", "mine.txt"): open(os.path.join(store, n), "w").write("x")
 try:
     drop(CORNER)
     ok("it installs", run(EXE, "--install") == 0 and os.path.exists(at) and open(at, "rb").read() == open(EXE, "rb").read())

@@ -48,6 +48,14 @@ gone() {
     new gone; for n in one two; do echo $n > "$P/gone/a/$n.txt"; done; echo x > "$P/gone/b/x.txt"
     O=$(T gone "go $W\\a" "wait 300" "place home" "wait 200" "type This PC" "key alt+25" "wait 400" "names"); says "an answer to words that were left behind does not take the place of a folder" '"one.txt"' "$O"
 }
-for f in late back colls words blocks gone; do $f > "$P/$f.out" & done; wait
+held() {
+    # Another program, a backup for example, has the stash open while Tide begins.
+    new held; echo x > "$P/held/a/x.txt"; echo y > "$P/held/a/y.txt"; printf '%s\\a\\x.txt\n' "$W" > "$P/held/store/stash.txt"
+    powershell -NoProfile -Command "\$f=[IO.File]::Open('$W\\store\\stash.txt','Open','Read','None'); New-Item '$W\\ready' | Out-Null; Start-Sleep 8; \$f.Close()" & H=$!
+    for _ in $(seq 100); do [ -e "$P/held/ready" ] && break; sleep 0.1; done
+    T held "go $W\\a" "wait 300" "pick y.txt" "run stash" "wait 100" >/dev/null; wait $H
+    is "a stash that can't be read just now is not written over" "$W\\a\\x.txt" "$(tr -d '\r' < "$P/held/store/stash.txt")"
+}
+for f in late back colls words blocks gone held; do $f > "$P/$f.out" & done; wait
 cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
 [ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

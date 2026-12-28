@@ -104,6 +104,16 @@ pub fn ask(root: &str, rels: impl IntoIterator<Item = (String, u8)>) -> Vec<Seen
         };
         Some(Seen { rel, how, now, all: None })
     }).collect();
+    // One file reported under two spellings, because its name got other capitals a moment later: the disk knows which one holds.
+    let mut same: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, s) in out.iter().enumerate() { if s.now.is_some() { same.entry(s.rel.to_lowercase()).or_default().push(i); } }
+    let mut less = HashSet::new();
+    for v in same.into_values().filter(|v| v.len() > 1) {
+        let Some(n) = crate::dir::called(&Path::new(root).join(&out[v[0]].rel)) else { continue };
+        let Some(&keep) = v.iter().find(|&&i| split(&out[i].rel).1 == n) else { continue };
+        for i in v { if i != keep { out[keep].how |= out[i].how; less.insert(i); } }
+    }
+    if !less.is_empty() { let mut i = 0; out.retain(|_| { i += 1; !less.contains(&(i - 1)) }); }
     // Everything is missing from a drive that was pulled out, and yet nothing was deleted.
     if out.iter().any(|s| s.now.is_none()) && !crate::dir::here(Path::new(root)) { out.clear(); }
     out

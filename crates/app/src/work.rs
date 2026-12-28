@@ -175,10 +175,12 @@ struct Slot { root: String, spins: bool, vol: RwLock<Option<Volume>>,
     /// More changed at once than could be followed, or nobody listened for a while.
     lost: Mutex<bool>, bell: Condvar,
     /// The file no longer says the same.
-    dirty: AtomicBool }
+    dirty: AtomicBool,
+    /// The drive was taken away, and those who look after it may stop.
+    gone: AtomicBool }
 type Rels = HashMap<String, u8>;
 impl Slot {
-    fn new(root: String, spins: bool) -> Slot { Slot { root, spins, vol: Default::default(), pen: Default::default(), due: Default::default(), heard: Condvar::new(), scanning: AtomicBool::new(false), missed: Default::default(), lost: Mutex::new(true), bell: Condvar::new(), dirty: AtomicBool::new(false) } }
+    fn new(root: String, spins: bool) -> Slot { Slot { root, spins, vol: Default::default(), pen: Default::default(), due: Default::default(), heard: Condvar::new(), scanning: AtomicBool::new(false), gone: AtomicBool::new(false), missed: Default::default(), lost: Mutex::new(true), bell: Condvar::new(), dirty: AtomicBool::new(false) } }
     fn file(&self) -> PathBuf { store().join(format!("{}.idx", &self.root[..1])) }
     fn lose(&self) { *self.lost.hold() = true; self.bell.notify_one(); }
     /// Takes in what the disk said. `haste`: a person waits for it.
@@ -574,12 +576,31 @@ impl Work {
         *self.made.hold() = Some((Instant::now(), v.clone()));
         v
     }
+    /// A drive is not there any more, so nothing on it is found. What is known of it is kept for when it comes back.
+    pub fn part(&self, root: &str) {
+        let Some(s) = self.drives().into_iter().find(|s| s.root == root) else { return };
+        s.save();
+        self.slots.change().retain(|x| !Arc::ptr_eq(x, &s));
+        s.gone.store(true, SeqCst);
+        // Wakes those who wait for something to do there.
+        s.due.hold().insert(String::new(), 0);
+        s.heard.notify_all();
+        s.lose();
+        self.all(|| News::Index);
+        self.refresh_home();
+    }
     /// Now and then: marks follow files that moved behind our back.
     fn keeper(self: Arc<Self>) {
         unsafe { use windows::Win32::System::Threading::*; let _ = windows::Win32::System::Ole::OleInitialize(None); let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+        let mut away: Vec<String> = vec![];
         for n in 0u64.. {
             std::thread::sleep(Duration::from_secs(10));
             if self.stop.load(Relaxed) { return; }
+            if marks::late(&self.marks) { self.write_marks(); self.all(|| News::Marks); }
+            // Twice in a row: some drives are away for a moment when the PC wakes up.
+            let gone = walk::gone(&self.drives().iter().map(|s| s.root.clone()).collect::<Vec<_>>());
+            for r in gone.iter().filter(|r| away.contains(r)) { self.part(r); }
+            away = gone;
             // Plugged in or unlocked since: asking for the letters wakes no disk.
             for d in walk::others(&self.drives().iter().map(|s| s.root.clone()).collect::<Vec<_>>()) {
                 let (s, w) = (Arc::new(Slot::new(d.root, d.spins)), self.clone());
@@ -615,14 +636,14 @@ impl Work {
                 for d in me.desks.hold().values_mut() { d.touched |= !d.open.is_empty() || !d.deep.is_empty(); }
             }
             me.desk_bell.notify_one();
-            !me.stop.load(Relaxed)
+            !me.stop.load(Relaxed) && !s2.gone.load(Relaxed)
         }));
         let (me, s2) = (self.clone(), s.clone());
         // Builds and agents write thousands of files a minute: take the changes in rounds.
         named("follows", move || {
             let s = &*s2;
             let mut told = Instant::now();
-            while !me.stop.load(Relaxed) {
+            while !me.stop.load(Relaxed) && !s.gone.load(Relaxed) {
                 drop(wait(&s.heard, s.due.hold(), |d| d.is_empty()));
                 std::thread::sleep(Duration::from_millis(800));
                 let c = std::mem::take(&mut *s.due.hold());
@@ -666,8 +687,9 @@ impl Work {
             let flood = *g;
             drop(g);
             // Much at once goes on for a while.
+            if s.gone.load(Relaxed) { return; }
             if flood { std::thread::sleep(Duration::from_secs(180).saturating_sub(round.elapsed())); }
-            if self.stop.load(Relaxed) { return; }
+            if self.stop.load(Relaxed) || s.gone.load(Relaxed) { return; }
         }
     }
     fn list(&self, p: &Place) -> Result<Vec<Item>, String> {

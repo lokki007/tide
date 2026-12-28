@@ -109,6 +109,28 @@ fn a_file_of_marks_from_elsewhere() {
     for i in 0..whole.len() { std::fs::write(&f, &whole[..i]).unwrap(); let _ = Marks::load(&f).with(|_| true); for c in [0u8, b'\t', b'%', 0xff] { let mut w = whole.to_vec(); w[i] = c; std::fs::write(&f, w).unwrap(); let _ = Marks::load(&f).with(|_| true); } }
 }
 #[test]
+fn marks_somebody_holds_are_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let d = Own::new("held");
+    let f = d.0.join("marks.txt");
+    std::fs::write(&f, "tide-marks 1\nat=C:\\a.txt\tstar\nat=C:\\b.txt\tstar\n").unwrap();
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+    let m = Mutex::new(Marks::load(&f));
+    assert!(!late(&m), "still held");
+    assert!(m.lock().unwrap().star(Path::new("C:\\c.txt"), true));
+    assert!(save(&m).is_err());
+    drop(held);
+    save(&m).unwrap();
+    let t = std::fs::read_to_string(&f).unwrap();
+    for w in ["C:\\a.txt", "C:\\b.txt", "C:\\c.txt"] { assert!(t.contains(w), "{w} in {t}"); }
+    assert!(!d.0.join("marks-not-read.txt").exists() && !late(&m));
+    // Without a change it is taken in all the same.
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&f).unwrap();
+    let m = Mutex::new(Marks::load(&f));
+    drop(held);
+    assert!(late(&m) && m.lock().unwrap().len() == 3);
+}
+#[test]
 fn marks_go_along() {
     let mut m = Marks::default();
     let p = |s: &str| PathBuf::from(format!(r"C:\{s}"));

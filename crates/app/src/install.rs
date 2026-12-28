@@ -150,7 +150,7 @@ pub fn remove(quiet: bool, all: bool) -> i32 {
 }
 /// Everything Tide writes for itself, and nothing somebody else put there.
 fn forget(d: &Path) {
-    let ours = |n: &str| matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "stash.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt") || [".idx", ".new", ".old"].iter().any(|e| n.ends_with(e));
+    let ours = |n: &str| matches!(n, "tide.txt" | "tide-damaged.txt" | "marks.txt" | "stash.txt" | "picture-words.txt" | "resume.txt" | "wallpaper.jpg" | "last-crash.txt") || n.starts_with("marks-not-read") || [".idx", ".new", ".old"].iter().any(|e| n.ends_with(e));
     for (d, kinds) in [(d.join("kinds"), true), (d.to_path_buf(), false)] {
         for e in std::fs::read_dir(&d).into_iter().flatten().flatten() { let n = e.file_name().to_string_lossy().into_owned(); if kinds && (n == "file" || n.starts_with("file.")) || !kinds && ours(&n) { let _ = std::fs::remove_file(e.path()); } }
         let _ = std::fs::remove_dir(&d);

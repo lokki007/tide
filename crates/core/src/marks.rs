@@ -35,7 +35,8 @@ struct Entry { path: PathBuf, mark: Mark, id: Option<Id>, /// When it was delete
 /// All marks. One of these is shared by all windows, as a `Mutex<Marks>`; `get` is quick enough for the drawing thread.
 #[derive(Default)]
 pub struct Marks { file: PathBuf, all: BTreeMap<String, Entry>, tags: Vec<Tag>, version: u32, more: Vec<String>, changed: bool, /// The file was there but could not be made sense of: it is kept beside the new one.
-    strange: bool }
+    strange: bool, /// The file is there and could not be read yet. Until it is, nothing takes its place.
+    blind: bool }
 
 fn low(s: &str) -> String { s.to_lowercase() }
 /// How a path is looked up: capitals, slashes and a slash at the end make no difference. A name that is no proper text has no key.
@@ -54,8 +55,8 @@ impl Marks {
         let mut m = Marks { file: file.into(), version: VERSION, ..Default::default() };
         let mut b = vec![];
         match std::fs::File::open(file) {
-            Err(e) => { m.strange = e.kind() != std::io::ErrorKind::NotFound; return m; }
-            Ok(f) => if f.take(MOST_BYTES).read_to_end(&mut b).is_err() || b.len() as u64 == MOST_BYTES { m.strange = true; return m; }
+            Err(e) => { m.blind = e.kind() != std::io::ErrorKind::NotFound; return m; }
+            Ok(f) => match f.take(MOST_BYTES).read_to_end(&mut b) { Err(_) => { m.blind = true; return m; } Ok(n) => if n as u64 == MOST_BYTES { m.strange = true; return m; } }
         }
         let t = String::from_utf8_lossy(&b);
         let mut lines = t.lines();
@@ -194,12 +195,27 @@ pub fn colour_of(tag: &str) -> u32 {
     match low(tag).as_str() { "red" => 0xe08585, "orange" => 0xe3aa5c, "yellow" => 0xd9c98a, "green" => 0xa9c76b, "blue" => 0x7db3e0, "purple" | "violet" => 0xb39ddb, "pink" => 0xd890b8, "grey" | "gray" => 0xb7b9b4, t => C[t.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) as usize % C.len()] }
 }
 
+static ONE: Mutex<()> = Mutex::new(());
+/// Another program had the file open when Tide began: this reads it after all. Whether something came of it. A worker's job.
+pub fn late(m: &Mutex<Marks>) -> bool { let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); hold(m).blind && see(m) }
+/// What was marked meanwhile counts more than what the file says about the same thing.
+fn see(m: &Mutex<Marks>) -> bool {
+    let file = hold(m).file.clone();
+    let mut n = Marks::load(&file);
+    if n.blind { return false; }
+    let mut m = hold(m);
+    for t in std::mem::take(&mut m.tags) { if !n.tags.iter().any(|x| low(&x.name) == low(&t.name)) { n.tags.push(t) } }
+    n.all.append(&mut m.all);
+    n.changed = m.changed;
+    *m = n;
+    true
+}
 /// Writes the marks if something changed: first beside the old file, then in its place, so that a power cut leaves one of
 /// the two whole. A worker's job. The marks are only held for the moment it takes to write them down in memory.
 pub fn save(m: &Mutex<Marks>) -> std::io::Result<()> {
     // One at a time, or an older state could be written over a newer one.
-    static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if hold(m).blind && hold(m).changed && !see(m) { return Err(std::io::Error::from_raw_os_error(32)); }
     let (file, text, strange) = { let mut m = hold(m); if !m.changed { return Ok(()); } m.changed = false; (m.file.clone(), m.text(), std::mem::take(&mut m.strange)) };
     let r = (|| {
         if strange && dir::here(&file) { std::fs::rename(&file, crate::rename::free(file.parent().unwrap_or(Path::new("")), "marks-not-read.txt", false, &dir::here))?; }

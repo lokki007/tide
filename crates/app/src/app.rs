@@ -46,6 +46,8 @@ pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<P
     With(PathBuf), Props(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max, SaveSettings, LoadSettings, SaveLook, LoadLook, /// A place only Windows has, such as This PC with its phones and cameras.
     Windows(String) }
 
+/// The stash of last time is there but could not be read.
+static UNREAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The lines between the pieces, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Grip { Side, Preview, Column(u8), Split, Wide(Field) }
@@ -1103,13 +1105,20 @@ impl App {
     }
     /// The stash is there again after a restart.
     fn keep_stash(&self) {
+        if UNREAD.load(std::sync::atomic::Ordering::Relaxed) { return; }
         let t: String = self.stash.borrow().iter().map(|p| p.to_string_lossy().into_owned()).filter(|p| !p.chars().any(char::is_control)).map(|p| p + "\n").collect();
         tide_core::store::later(crate::work::store().join("stash.txt"), t.into());
         NUDGE.set(true);
     }
     /// What was thrown away meanwhile leaves the stash. A drive that isn't there now may come back, so its files stay.
     fn fetch_stash(&mut self) {
-        let v: Vec<PathBuf> = String::from_utf8_lossy(&tide_core::store::read(&crate::work::store().join("stash.txt"), 4 << 20).unwrap_or_default()).lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+        let read = || tide_core::store::read(&crate::work::store().join("stash.txt"), 4 << 20);
+        let wait = |e: &std::io::Error| !matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidData);
+        let mut t = read();
+        // Another program has it open for a moment. If it stays so, nothing is written over it this time.
+        for _ in 0..20 { if !t.as_ref().is_err_and(wait) { break; } std::thread::sleep(std::time::Duration::from_millis(50)); t = read(); }
+        UNREAD.store(t.as_ref().is_err_and(wait), std::sync::atomic::Ordering::Relaxed);
+        let v: Vec<PathBuf> = String::from_utf8_lossy(&t.unwrap_or_default()).lines().map(PathBuf::from).filter(|p| p.is_absolute()).collect();
         if v.is_empty() { return; }
         *self.stash.borrow_mut() = v.clone();
         self.work.later(move |_| v.into_iter().filter(|p| tide_core::dir::thrown_away(p)).collect::<Vec<_>>(), |a, gone| if !gone.is_empty() { a.stash.borrow_mut().retain(|p| !gone.contains(p)); a.keep_stash(); });

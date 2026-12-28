@@ -102,6 +102,8 @@ fn letters() -> impl Iterator<Item = (String, bool)> {
     (0..26u32).filter(move |i| mask >> i & 1 == 1).map(|i| (format!("{}:\\", (b'A' + i as u8) as char), unsafe { GetDriveTypeW([65 + i as u16, 58, 92, 0].as_ptr()) } == 3))
 }
 pub fn drives() -> Vec<Drive> { WORLD.get().cloned().unwrap_or_else(|| letters().filter_map(|(root, fixed)| drive(root, fixed)).collect()) }
+/// Which of these are not there any more. No disk is asked for that either.
+pub fn gone(had: &[String]) -> Vec<String> { if WORLD.get().is_some() { return vec![]; } let now: Vec<String> = letters().map(|l| l.0).collect(); had.iter().filter(|r| !now.contains(r)).cloned().collect() }
 /// Those that stay in the PC, came later or were locked before, and are not among `had`.
 pub fn others(had: &[String]) -> Vec<Drive> { if WORLD.get().is_some() { return vec![]; } letters().filter(|l| l.1 && !had.contains(&l.0)).filter_map(|(root, fixed)| drive(root, fixed)).collect() }
 fn drive(root: String, fixed: bool) -> Option<Drive> {

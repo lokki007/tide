@@ -64,6 +64,7 @@ odd() { part odd
     O=$(T "told select:$W\\a\\semi;colon\\in.txt" "wait 300" "say x"); says "show in folder with an odd name" 'sel ["in.txt"]' "$O"
     O=$(T "go $W\\not there at all" "wait 300" "say x"); not "a path that is not there leads nowhere" "Dir" "$O"
     mkdir -p "$D/pic"; O=$(T "go $W\\pic" "wait 200" "picture $W\\pic" "done"); [ "$(ls "$D/pic" | grep -c png)" = 1 ] && head -c 8 "$D/pic/"*.png | grep -q PNG && ok "a copied picture becomes a file" || bad "picture" "$O $(ls "$D/pic")"
+    O=$(T "wait 1200" "type sys" "wait 50" "part G:\\\\" "wait 300" "say x"); not "a drive that is taken away takes nothing down" "panicked" "$O"; says "and the rest goes on" "rows" "$O"
     # Broken files in the store.
     head -c 300000 /dev/urandom > "$D/store/G.idx"; head -c 5000 /dev/urandom > "$D/store/words.txt"; head -c 5000 /dev/urandom > "$D/store/tide.txt"
     O=$(T "go $W\\a" "wait 300" "type one" "wait 200" "key 1b" "say x"); says "broken files of its own do not stop it" "rows" "$O"; not "or make it fall over" "panicked" "$O"
