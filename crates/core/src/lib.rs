@@ -5,9 +5,11 @@ pub mod dir;
 pub mod index;
 pub mod kind;
 pub mod landed;
+pub mod pack;
 pub mod paths;
 pub mod projects;
 pub mod rename;
+pub mod sheet;
 pub mod walk;
 
 /// Seconds since 1970, which fit a u32 until 2106.
