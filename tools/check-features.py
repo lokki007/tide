@@ -1,0 +1,496 @@
+"""One check per feature of 0.4, with the real program but without a window, several at a time.
+Files are made in a scratch folder, and the clipboard belongs to a window station of its own, so the one in use stays as it is.
+Usage: python tools/check-features.py <scratch folder> [numbers of features, such as 1 13 41]"""
+import ctypes as C, ctypes.wintypes as W, io, os, re, shutil, struct, subprocess, sys, threading, time, traceback, wave, zipfile, zlib
+from concurrent.futures import ThreadPoolExecutor
+HERE = os.path.dirname(os.path.abspath(__file__)); EXE = os.path.join(HERE, r"..\target\release\tide.exe"); PICS = os.path.join(HERE, r"..\crates\core\tests\pics")
+k, u = C.windll.kernel32, C.windll.user32
+
+if len(sys.argv) < 2: sys.exit(__doc__)
+if sys.argv[1] != "--inside":
+    # The same again on a window station of its own: it has its own clipboard.
+    for f in (u.CreateWindowStationW, u.CreateDesktopW, u.GetProcessWindowStation): f.restype = C.c_void_p
+    u.SetProcessWindowStation.argtypes = [C.c_void_p]; u.GetUserObjectInformationW.argtypes = [C.c_void_p, C.c_int, C.c_void_p, W.DWORD, C.c_void_p]
+    was = u.GetProcessWindowStation(); st = u.CreateWindowStationW(None, 0, 0xF037F, None); assert st, C.GetLastError()
+    u.SetProcessWindowStation(st); assert u.CreateDesktopW("d", None, None, 0, 0xF01FF, None); u.SetProcessWindowStation(was)
+    name = C.create_unicode_buffer(200); u.GetUserObjectInformationW(st, 2, name, 400, None)
+    class S(C.Structure): _fields_ = [("cb", W.DWORD), ("r", W.LPWSTR), ("desk", W.LPWSTR), ("t", W.LPWSTR)] + [(x, W.DWORD) for x in "abcdefgh"] + [("sh", W.WORD), ("r2", W.WORD), ("r3", C.c_void_p), ("i", C.c_void_p), ("o", C.c_void_p), ("e", C.c_void_p)]
+    class I(C.Structure): _fields_ = [("p", C.c_void_p), ("t", C.c_void_p), ("a", W.DWORD), ("b", W.DWORD)]
+    out = os.path.join(os.path.abspath(sys.argv[1]), "features.txt"); os.makedirs(os.path.dirname(out), exist_ok=True)
+    s, i = S(), I(); s.cb = C.sizeof(S); s.desk = name.value + "\\d"
+    line = subprocess.list2cmdline([sys.executable, os.path.abspath(__file__), "--inside", out, *sys.argv[1:]])
+    assert k.CreateProcessW(None, C.create_unicode_buffer(line), None, None, False, 0x08000000, None, None, C.byref(s), C.byref(i)), C.GetLastError()
+    k.WaitForSingleObject.argtypes = [C.c_void_p, W.DWORD]; k.GetExitCodeProcess.argtypes = [C.c_void_p, C.c_void_p]; k.TerminateProcess.argtypes = [C.c_void_p, W.UINT]
+    if k.WaitForSingleObject(i.p, 600_000): k.TerminateProcess(i.p, 9)
+    x = W.DWORD(); k.GetExitCodeProcess(i.p, C.byref(x)); sys.stdout.reconfigure(encoding="utf8", errors="replace"); print(open(out, encoding="utf8").read()); sys.exit(x.value)
+OUT = open(sys.argv[2], "w", encoding="utf8", buffering=1); sys.stdout = sys.stderr = OUT
+ROOT = os.path.join(os.path.abspath(sys.argv[3]), f"features-{os.getpid()}"); ONLY = {int(x) for x in sys.argv[4:]}
+os.makedirs(ROOT)
+CLIP = threading.Lock(); SAID = threading.Lock()
+
+# ---- files to look at ----
+def png(w, h, f, more=b""):
+    def part(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    rows = b"".join(b"\0" + b"".join(bytes(f(x, y)) for x in range(w)) for y in range(h))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + more + part(b"IDAT", zlib.compress(rows, 1)) + part(b"IEND", b"")
+def flat(w, h, c=(90, 120, 160)):
+    def part(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress((b"\0" + bytes(c) * w) * h, 1)) + part(b"IEND", b"")
+def scene(shift=0, dim=0):
+    """Something with shapes in it, so that two of them can look alike or not."""
+    def f(x, y):
+        a = 220 if (x - 40 - shift) ** 2 + (y - 40) ** 2 < 500 else 60 + x // 2
+        return (max(0, a - dim), max(0, 40 + y * 2 - dim) % 256, 200 if x > 70 and y > 50 else 30)
+    return png(120, 90, f)
+def sound(sec=3):
+    b = io.BytesIO(); w = wave.open(b, "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000); w.writeframes(b"\0\1" * 8000 * sec); w.close(); return b.getvalue()
+def pdf(n):
+    o = ["<</Type/Catalog/Pages 2 0 R>>", f"<</Type/Pages/Count {n}/Kids[{' '.join(f'{4 + 2 * i} 0 R' for i in range(n))}]>>", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    for i in range(n): t = f"BT /F1 40 Tf 60 700 Td (Page number {i + 1}) Tj ET"; o += [f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents {5 + 2 * i} 0 R>>", f"<</Length {len(t)}>>stream\n{t}\nendstream"]
+    b, at = "%PDF-1.4\n", []
+    for i, x in enumerate(o): at.append(len(b)); b += f"{i + 1} 0 obj\n{x}\nendobj\n"
+    end = len(b); b += f"xref\n0 {len(o) + 1}\n0000000000 65535 f \n" + "".join(f"{a:010} 00000 n \n" for a in at) + f"trailer<</Size {len(o) + 1}/Root 1 0 R>>\nstartxref\n{end}\n%%EOF"
+    return b.encode()
+def pack(v):
+    b = io.BytesIO(); z = zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED)
+    for n, d in v.items(): z.writestr(n, d)
+    z.close(); return b.getvalue()
+def sheet():
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    return pack({"[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+        "_rels/.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook {ns} xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Costs" sheetId="1" r:id="r1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet {ns}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Price</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Lamp</t></is></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>'})
+def photo(turn=None, camera=True):
+    """A real JPEG with what a camera writes beside it."""
+    b = open(os.path.join(PICS, "turned.jpg"), "rb").read()
+    out, i = b[:2], 2
+    while b[i] == 0xFF and b[i + 1] != 0xDA:
+        n = struct.unpack(">H", b[i + 2:i + 4])[0]
+        if b[i + 1] != 0xE1: out += b[i:i + 2 + n]
+        i += 2 + n
+    def ifd(v, at):
+        t, data, end = struct.pack("<H", len(v)), b"", at + 2 + 12 * len(v) + 4
+        for tag, kind, val in v:
+            if kind == 2: val += b"\0"; n = len(val)
+            else: n = 1
+            raw = val if kind == 2 else struct.pack("<HH" if kind == 3 else "<I", *((val, 0) if kind == 3 else (val,)))
+            if len(raw) > 4: t += struct.pack("<HHII", tag, kind, n, end + len(data)); data += raw + b"\0" * (len(raw) % 2)
+            else: t += struct.pack("<HHI", tag, kind, n) + raw.ljust(4, b"\0")
+        return t + b"\0\0\0\0" + data
+    main = [(0x10F, 2, b"Leaf"), (0x110, 2, b"Leaf One")] if camera else []
+    if turn: main.append((0x112, 3, turn))
+    probe = ifd(main + [(0x8769, 4, 0)], 8); sub = 8 + len(probe)
+    tiff = b"II*\0\x08\0\0\0" + ifd(main + [(0x8769, 4, sub)], 8) + ifd([(0x9003, 2, b"2025:03:14 09:26:53")], sub)
+    e = b"Exif\0\0" + tiff
+    return out[:2] + b"\xff\xe1" + struct.pack(">H", len(e) + 2) + e + out[2:] + b[i:]
+
+# ---- one feature at a time ----
+WALL = os.path.join(ROOT, "wall.bmp"); w0 = 64
+open(WALL, "wb").write(struct.pack("<2sIHHI", b"BM", 54 + w0 * w0 * 4, 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, w0, -w0, 1, 32, 0, w0 * w0 * 4, 0, 0, 0, 0) + b"\x60\x50\x40\0" * w0 * w0)
+FIRST = "version=3\nwords=no\nmakers=no\nstay=no\ncolls=own\ntoured=yes\n"
+def age(p, days):
+    """Written and made that long ago: what counts for Tide is when a file came, whichever is later."""
+    n = int((time.time() - days * 86400 + 11644473600) * 1e7); f = W.FILETIME(n & 0xFFFFFFFF, n >> 32); k.CreateFileW.restype = C.c_void_p
+    h = k.CreateFileW(p, 0x100, 7, None, 3, 0x02000000, None); k.SetFileTime(C.c_void_p(h), C.byref(f), C.byref(f), C.byref(f)); k.CloseHandle(C.c_void_p(h))
+class T:
+    def __init__(s, n):
+        s.n, s.said, s.bad = n, [], 0; s.d = os.path.join(ROOT, f"f{n}"); s.l = f"{LETTER}:\\f{n}"; s.store = os.path.join(ROOT, f"store{n}"); os.makedirs(s.d); os.makedirs(s.store); s.first()
+    def first(s, more="", base=FIRST): open(os.path.join(s.store, "tide.txt"), "w", encoding="utf8", newline="\n").write(base + more)
+    def put(s, name, data=b"x", days=0):
+        p = os.path.join(s.d, name); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "wb").write(data.encode() if isinstance(data, str) else data)
+        if days: age(p, days)
+        return p
+    def big(s, name, size, days=0):
+        p = s.put(name, b""); f = open(p, "r+b"); f.truncate(size); f.close(); age(p, days); return p
+    def at(s, name): return os.path.join(s.d, name)
+    def text(s, name): return open(s.at(name), encoding="utf8", errors="replace").read()
+    def there(s): return sorted(os.path.relpath(os.path.join(d, f), s.d).replace("\\", "/") for d, _, v in os.walk(s.d) for f in v)
+    def run(s, *a, live=False, size="1300x760@1", env={}, clip=False):
+        e = dict(os.environ, TIDE_STORE=s.store, TIDE_WORLD=f"{LETTER}:\\=Small=1=2" if live else "C:\\=System=90=400", **env)
+        if live: e["TIDE_LIVE"] = "1"; a = ("ready", *a)
+        if clip: CLIP.acquire()
+        try: r = subprocess.run([EXE, "--still", size, WALL, *a], env=e, capture_output=True, timeout=80, creationflags=0x08000000); o = (r.stdout + r.stderr).decode("utf8", "replace")
+        except subprocess.TimeoutExpired as x: o = (x.stdout or b"").decode("utf8", "replace") + "[DID NOT END]"
+        finally:
+            if clip: CLIP.release()
+        c = os.path.join(s.store, "last-crash.txt")
+        if os.path.exists(c): o += "\n[CRASHED] " + open(c, encoding="utf8").read(); os.remove(c); s.ok("no crash", False, o)
+        return o
+    def go(s, *a, **k): return s.run(f"go {s.d}", "wait 350", *a, **k)
+    def ok(s, what, good, more=""):
+        s.said.append(("ok   " if good else "BAD  ") + f"{s.n} {what}" + ("" if good else "\n       " + str(more)[:1500].replace("\n", "\n       "))); s.bad += not good
+    def has(s, what, o, *w): s.ok(what, all(x in o for x in w), f"wanted {[x for x in w if x not in o]}\n{o}")
+    def no(s, what, o, *w): s.ok(what, not any(x in o for x in w), f"did not want {[x for x in w if x in o]}\n{o}")
+LIST = {}
+def f(n): return lambda g: LIST.__setitem__(n, g)
+KEY = lambda *a: " ".join(a)
+def names(o, last=True):
+    v = re.findall(r"^names \[(.*)\]\r?$", o, re.M); return re.findall(r'"((?:[^"\\]|\\.)*)"', v[-1 if last else 0]) if v else ["no names: " + o]
+
+@f(1)
+def _(t):
+    t.put("notes/plan.txt", "first line\nthe zanzibar contract is here\nlast\n"); t.put("notes/other.txt", "nothing to see\n"); t.put("notes/deep/code.py", "x = 'zanzibar'\n"); t.put("a.png", flat(9, 9) + b"zanzibar")
+    o = t.run("type inside: zanzibar", "wait 1500", "names", "say x", live=True); v = names(o)
+    t.ok("words inside files are found", "plan.txt" in v and "code.py" in v and "other.txt" not in v and "a.png" not in v, o)
+    o = t.run("type inside: zanzibar", "wait 1500", "pick plan.txt", "wait 700", "looked", live=True); t.has("and shown at the place", o, "text 3 lines")
+    o = t.run('type inside: "contract is"', "wait 1500", "names", live=True); t.ok("words in quotes", names(o) == ["plan.txt"], o)
+    o = t.go("run inside", "wait 200", "type zanzibar", "wait 1500", "names", live=True); t.ok("a key begins it", "plan.txt" in names(o), o)
+@f(2)
+def _(t):
+    t.big("sizetest one.bin", 3 << 20); t.big("sizetest two.bin", 40 << 20); t.big("sizetest three.bin", 900)
+    for q, want in {"over 20 mb": ["sizetest two.bin"], "under 1 mb": ["sizetest three.bin"], "between 2 and 10 mb": ["sizetest one.bin"], "> 2mb": ["sizetest one.bin", "sizetest two.bin"]}.items(): o = t.run(f"type sizetest {q}", "wait 500", "names", live=True); t.ok(q, sorted(names(o)) == sorted(want), o)
+@f(3)
+def _(t):
+    y, m = time.localtime().tm_year - 1, 3
+    def when(y, m): return (time.time() - time.mktime((y, m, 15, 12, 0, 0, 0, 0, -1))) / 86400
+    t.put("montest d.txt", days=when(y + 1, 3)); t.put("montest a.txt", days=when(y, 3)); t.put("montest b.txt", days=when(y - 1, 3)); t.put("montest c.txt", days=when(y, 7)); t.put(f"montest {y} plan.txt")
+    o = t.run(f"type montest march {y}", "wait 500", "names", live=True); t.ok("a month of a year", names(o)[:1] == ["montest a.txt"] and "montest b.txt" not in names(o) and "montest c.txt" not in names(o), o)
+    o = t.run(f"type montest {y}", "wait 500", "names", live=True); t.ok("a year is found by date and by name", {"montest a.txt", "montest c.txt", f"montest {y} plan.txt"} <= set(names(o)) and "montest b.txt" not in names(o), o)
+    o = t.run("type montest march", "wait 500", "names", live=True); t.ok("a month of any year or the last one", "montest d.txt" in names(o) and "montest c.txt" not in names(o), o)
+@f(4)
+def _(t):
+    t.put("bill final.txt"); t.put("bill draft.txt"); o = t.run("type bill -draft", "wait 500", "names", live=True); t.ok("a minus leaves out", names(o) == ["bill final.txt"], o)
+@f(5)
+def _(t):
+    t.put("red big car.txt"); t.put("big red car.txt"); o = t.run('type "big red"', "wait 500", "names", live=True); t.ok("words in that order", names(o) == ["big red car.txt"], o)
+@f(6)
+def _(t):
+    t.put("wildone.psdx"); t.put("wildtwo.psdx.txt"); t.put("wild1.zzq"); o = t.run("type *.psdx", "wait 500", "names", live=True); t.ok("a star", names(o) == ["wildone.psdx"], o)
+    o = t.run("type wild?.zzq", "wait 500", "names", live=True); t.ok("a question mark", names(o) == ["wild1.zzq"], o)
+@f(7)
+def _(t):
+    t.put("kaleidoscope.txt"); o = t.run("type kaliedoscope", "wait 700", "names", "say x", live=True); t.has("two letters swapped", o, '"kaleidoscope.txt"')
+    t.put("kaliedoscope real.txt"); o = t.run("type kaliedoscope", "wait 700", "names", live=True); t.ok("what fits comes first", names(o)[0] == "kaliedoscope real.txt", o)
+@f(8)
+def _(t):
+    os.makedirs(t.at("remembered thing")); o = t.run("type remembered", "wait 500", "key 0D", "wait 300", "key alt+24", "key ctrl+4C", "wait 200", "hot Seek", "press Seek", "wait 500", "say x", "set rows 35", live=True); t.has("offered in the empty bar", o, 'hot Seek("remembered")', '"remembered thing"')
+    o = t.run("set remember no", "run asked", "panel"); s = open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(); t.no("nothing is kept when remembering is off", o + s, "remembered")
+@f(9)
+def _(t):
+    t.put("keepsearch a.txt"); o = t.run("type keepsearch", "wait 400", "key ctrl+53", "panel", "type  mine", "key 0D", "wait 500", "names", "colls", live=True); t.ok("it is a collection with the finds", "keepsearch a.txt" in names(o), o)
+    t.put("keepsearch b.txt"); i = re.search(r"coll (own\d+)", o); o = t.run(f"place {i and i[1]}", "wait 600", "names", live=True); t.ok("and stays up to date", sorted(names(o)) == ["keepsearch a.txt", "keepsearch b.txt"], o)
+@f(10)
+def _(t):
+    t.put("sorttest a.txt", b"x" * 10, days=1); t.put("sorttest b.txt", b"x" * 5000, days=30); t.put("sorttest c.txt", b"x" * 300, days=2)
+    o = t.run("type sorttest", "wait 500", "view 2", "wait 200", "press Order(Largest", "wait 400", "names", "press Order(Newest", "wait 400", "names", "press Order(Name", "wait 400", "names", live=True); v = re.findall(r"^names .*$", o, re.M)
+    t.ok("by size", len(v) == 3 and v[0].index(" b.txt") < v[0].index(" c.txt") < v[0].index(" a.txt"), o); t.ok("by date", len(v) == 3 and v[1].index(" a.txt") < v[1].index(" c.txt") < v[1].index(" b.txt"), o); t.ok("by name", len(v) == 3 and v[2].index(" a.txt") < v[2].index(" b.txt"), o)
+@f(11)
+def _(t):
+    t.put("quiet/leftout one.txt"); t.put("loud/leftout two.txt"); o = t.run(f"go {t.l}", "wait 300", "pick quiet", "run skip", "wait 200", "type leftout", "wait 500", "names", live=True); t.ok("a folder left out", names(o) == ["leftout two.txt"], o)
+    o = t.run(f"go {t.l}\\quiet", "wait 300", "names", "setup search", "wait 200", "hot Unskip", "press Unskip", "wait 200", "key 1B", "type leftout", "wait 500", "names", live=True); t.ok("it still opens", "leftout one.txt" in names(o, False), o); t.ok("and comes back from the settings", len(names(o)) == 2, o)
+@f(12)
+def _(t):
+    t.put("dimtest wide.png", flat(2600, 300)); t.put("dimtest small.png", flat(200, 100)); t.put("dimtest hd.png", flat(1920, 1080)); t.put("dimtest four.png", flat(3840, 2160))
+    for q, want in {"wider than 1920": ["dimtest four.png", "dimtest wide.png"], "1920x1080": ["dimtest hd.png"], "4k": ["dimtest four.png"]}.items(): o = t.run(f"type dimtest {q}", "wait 1500", "names", live=True); t.ok(q, sorted(names(o)) == want, o)
+@f(13)
+def _(t):
+    t.put("tone.wav", sound(6)); t.put("z.txt", "words")
+    o = t.go("pick tone.wav", "wait 1200", "looked", "run play", "wait 1800", "looked", "run play", "wait 300", "looked", "pick z.txt", "wait 400", "looked"); v = re.findall(r"^looked (.*?)\r?$", o, re.M)
+    t.ok("nothing plays by itself", len(v) == 4 and ("None" in v[0] or "true, false" in v[0]), o); t.ok("it plays", len(v) == 4 and "(true, true" in v[1] and not re.search(r"true, 0,", v[1]), o); t.ok("it pauses", len(v) == 4 and "(true, false" in v[2], o); t.ok("and stops with another file", len(v) == 4 and v[3].startswith("text"), o)
+    o = t.go("pick tone.wav", "wait 700", "run play", "wait 900", "hot Cmd(\"play", "hot Slide(\"@seek", "hot Slide(\"loud"); t.ok("a button, a slider and the volume", o.count("hot ") >= 3, o)
+@f(14)
+def _(t):
+    t.put("doc.pdf", pdf(5)); o = t.go("pick doc.pdf", "wait 1200", "looked", "press Cmd(\"page-next", "wait 300", "looked", "key 22", "wait 300", "looked", "key 21", "looked", "hot Cmd(\"page"); v = re.findall(r"pdf page (\d) of 5", o); t.ok("pages turn", v[:2] == ["1", "2"], o); t.ok("by key as well", len(v) == 4 and v[2] == "3" and v[3] == "2", o)
+@f(15)
+def _(t):
+    t.put("box.zip", pack({"in/one.txt": "one", "two.txt": "two"})); o = t.go("pick box.zip", "wait 700", "looked", "hot Peek", "press Peek(Dir", "wait 200", "press Peek(Row", "wait 200", "hot Peek", "hot Do", "hot Cmd"); t.has("what is in it", o, "pack [", "two.txt"); t.ok("nothing is unpacked by looking", t.there() == ["box.zip"], t.there())
+@f(16)
+def _(t):
+    t.put("a.py", "# a note\ndef f(x):\n    return 'text' + str(12)\n"); t.put("big.js", "const a = 'b'; // c\n" * 19000); o = t.go("pick a.py", "wait 500", "looked"); t.has("colours", o, "3 coloured"); o = t.go("pick big.js", "wait 1200", "looked", "time"); m = re.search(r"([\d.]+) ms a frame", o); t.ok("a large file stays quick", bool(m) and float(m[1]) < 40, o)
+@f(17)
+def _(t):
+    t.put("n.md", "# Big\n\nSome *words* and [a link](https://example.org).\n\n- one\n- [x] two\n\n```\ncode\n```\n![x](http://example.org/a.png)\n"); o = t.go("pick n.md", "wait 500", "looked", "preview", "run plain", "wait 300", "preview"); v = re.findall(r"^preview (.*)$", o, re.M); t.ok("set out nicely, and plain", len(v) == 2 and "# Big" not in v[0] and "Big" in v[0] and "# Big" in v[1], o)
+@f(18)
+def _(t):
+    t.put("a.csv", "Name;Price\nLamp;42\nChair;7\n"); t.put("b.xlsx", sheet()); o = t.go("pick a.csv", "wait 500", "looked", "pick b.xlsx", "wait 600", "looked"); t.has("CSV and Excel", o, "table Some((3", "table Some((2", "Costs")
+@f(19)
+def _(t):
+    t.put("moves.gif", open(os.path.join(PICS, "moves.gif"), "rb").read()); o = t.go("pick moves.gif", "wait 600", "looked"); t.has("it moves", o, "moving "); a, b, c = (t.at(f"../m{i}.bmp") for i in "123"); t.go("pick moves.gif", "wait 700", f"shot {a}", *["wait 130", f"shot {b}"] * 1); t.go("set feel none", "pick moves.gif", "wait 700", f"shot {b}", "wait 330", f"shot {c}"); t.ok("and stands still when movement is off", open(b, "rb").read() == open(c, "rb").read())
+@f(20)
+def _(t):
+    t.put("face.ttf", open(r"C:\Windows\Fonts\arial.ttf", "rb").read()); o = t.go("pick face.ttf", "wait 700", "looked"); t.has("a sample", o, 'fonts ["Arial"')
+@f(21)
+def _(t):
+    t.put("a.txt", "one cat\ntwo Cats\nno dog\ncat again\n"); o = t.go("pick a.txt", "wait 400", "run big", "wait 300", "key ctrl+46", "wait 100", "type cat", "wait 300", "looked", "key 0D", "wait 100", "looked"); v = re.findall(r"found (\d+) at (\d+)", o); t.ok("all marked, Enter goes on", len(v) == 2 and v[0][0] == "3" and v[0][1] != v[1][1], o)
+@f(22)
+def _(t):
+    t.put("a.txt", "alpha beta gamma\nsecond line\n"); o = t.go("pick a.txt", "wait 400", "hot Peek(Text", "inside")
+    m = re.search(r"inside (\d+),(\d+) (\d+)x(\d+)", o); x, y = (int(m[1]), int(m[2])) if m else (0, 0)
+    o = t.go("pick a.txt", "wait 400", *[z for dy in range(8, 60, 8) for z in (f"double {x + 24},{y + dy}", "looked")]); w = re.findall(r'chosen Some\("([^"]*)"\)', o); t.ok("two clicks choose a word", any(q in ("alpha", "beta") for q in w), o)
+    o = t.go("pick a.txt", "wait 400", f"drag {x + 14},{y + 10} {x + 260},{y + 60}", "looked", "key ctrl+43", "clip", clip=True); t.ok("drag and copy", bool(re.search(r'clip Some\("[^"]*(alpha|beta|second)', o)), o)
+@f(23)
+def _(t):
+    t.put("a.txt", "The quick brown fox jumps over the lazy dog\n" * 3); s = t.at("shot.bmp"); t.go("set print 200", "pick a.txt", "wait 500", f"shot {s}", size="1300x700@1.5")
+    o = t.go("pick shot.bmp", "wait 700", "hot Cmd(\"picture-words", "run picture-words", "wait 5000", "say x", "clip", clip=True); t.has("the words of a picture", o, "quick brown fox"); t.has("one button", o, "hot Cmd(\"picture-words")
+@f(24)
+def _(t):
+    t.put("a.png", scene()); o = t.go("pick a.png", "wait 500", "hot Cmd(\"copy-picture", "run copy-picture", "wait 1200", "say x", "clip", clip=True); t.has("the picture itself", o, "picture true", "hot Cmd(\"copy-picture")
+@f(25)
+def _(t):
+    t.put("a.jpg", photo()); t.put("b.png", scene()); o = t.go("pick a.jpg", "wait 700", "looked", "pick b.png", "wait 500", "looked"); t.has("camera and date", o, "Leaf One", "120")
+@f(26)
+def _(t):
+    t.put("a.png", scene()); t.put("b.png", scene(9)); o = t.go("pick a.png", "ctrl b.png", "key ctrl+4B", "wait 900", "panel", "over 400,400", "wheel 3", "wait 200", "panel"); t.has("side by side with their facts", o, "compare [", "120 \u00d7 90")
+@f(27)
+def _(t):
+    for n in "abc": t.put(n + ".png", scene(ord(n)))
+    o = t.go("pick a.png", "set secs 1", "key 76", "panel", "wait 1500", "panel", "key 20", "panel", "key 27", "panel", "key 1B", "panel"); v = re.findall(r"slides (\d) of 3 (\w+)", o); t.ok("goes on, pauses, steps, ends", len(v) == 4 and v[0] == ("1", "true") and v[1][0] == "2" and v[2][1] == "false" and v[3][0] != v[2][0] and "panel none" in o, o); t.has("on the whole screen", o, "after Full(true)")
+@f(28)
+def _(t):
+    p = t.put("a.jpg", photo()); was = open(p, "rb").read(); o = t.go("pick a.jpg", "wait 400", "key ctrl+52", "done", "wait 400", "say x"); now = open(p, "rb").read(); t.ok("turned", now != was, o)
+    i = was.rindex(b"\xff\xda"); t.ok("the picture itself is not written anew", now[-(len(was) - i):] == was[i:], f"{len(was)} {len(now)}")
+    p2 = t.put("b.jpg", photo()); o = t.go("pick b.jpg", "wait 400", "key ctrl+52", "done", "key ctrl+5A", "done", "wait 300", "say x"); o += t.go("pick b.jpg", "wait 500", "looked"); now = open(p2, "rb").read(); t.ok("and undone", now[-(len(was) - i):] == was[i:] and "turned: 1," in o, o)
+@f(30)
+def _(t):
+    for n in "abc": os.makedirs(t.at(n))
+    o = t.run(*[x for n in "abc" for x in (f"go {t.at(n)}", "wait 200")], "key alt+28", "wait 100", "panel", "key 28", "key 0D", "wait 200", "say x"); t.has("a list of where one was", o, "Back to"); t.has("several steps at once", o, f"x: {t.at('a')} |")
+@f(31)
+def _(t):
+    for n in ("left", "right"): os.makedirs(t.at(n))
+    o = t.run(f"go {t.at('left')}", "wait 300", "hot Beside", "press Beside", "wait 400", "panel", "type rig", "key 0D", "wait 300", "say x"); t.has("the folders beside it", o, "right", f"x: {t.at('right')} |")
+@f(32)
+def _(t):
+    for n in ("one", "two"): os.makedirs(t.at(n))
+    t.run(f"go {t.at('one')}", "wait 300", f"go {t.at('two')}", "wait 300", "set rows 35"); os.rmdir(t.at("one")); o = t.run("key ctrl+shift+52", "wait 200", "panel"); t.has("recent folders", o, "two"); t.no("without one that is gone", o, "one (")
+@f(33)
+def _(t):
+    for n in ("p1", "p2", "p3"): os.makedirs(t.at(n))
+    t.first("".join(f"pin={t.at(n)}\n" for n in ("p1", "p2", "p3"))); o = t.run("wait 200", "hot Go(Dir", "hot Take", "hot Reach"); v = re.findall(r'hot \w+\(.*?p([123])"\).*? (\d+),(\d+)\r?$', o, re.M)
+    if len(v) < 3: return t.ok("pins are in the side bar", False, o)
+    a, c = v[0], v[2]; o = t.run("wait 200", f"drag {a[1]},{a[2]} {c[1]},{int(c[2]) + 10}", "wait 200", "hot Go(Dir"); w = re.findall(r"p([123])\"\)", o); s = open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(); t.ok("pins move", w[:3] == ["2", "3", "1"] and s.index("p2") < s.index("p1"), o + s)
+@f(34)
+def _(t):
+    os.makedirs(t.at("ugly_name")); t.first(f"pin={t.at('ugly_name')}\n"); o = t.run("wait 200", "hot Go(Dir"); m = re.search(r"(\d+),(\d+)\r?$", o.strip().splitlines()[0]) if "hot " in o else None
+    if not m: return t.ok("the pin is there", False, o)
+    o = t.run("wait 200", f"right {m[1]},{m[2]}", "wait 100", "panel", "key 0D", "panel", "type Nice name", "key 0D", "wait 200", "hot Go(Dir"); t.has("another name", o, '"Nice name"'); t.ok("the folder keeps its own", os.path.isdir(t.at("ugly_name")))
+@f(35)
+def _(t):
+    for n in ("p1", "p2"): os.makedirs(t.at(n))
+    t.first("".join(f"pin={t.at(n)}\n" for n in ("p1", "p2"))); o = t.run("wait 200", "hot Go(Dir"); m = re.search(r"p2.*? (\d+),(\d+)\r?$", o, re.M)
+    if not m: return t.ok("the pin is there", False, o)
+    o = t.run("wait 200", f"right {m[1]},{m[2]}", "type heading", "key 0D", "panel", "type Clients", "key 0D", "wait 200", "hot Fold", "press FoldPart(\"pins:Clients", "wait 300", "hot Go(Dir"); t.has("a heading of its own", o, "Clients"); t.no("which folds", o.split("hot Fold")[-1], "p2\")")
+@f(36)
+def _(t):
+    for n in ("p1", "p2"): os.makedirs(t.at(n))
+    t.first("".join(f"pin={t.at(n)}\n" for n in ("p1", "p2"))); o = t.run("wait 100", "key alt+32", "wait 200", "say x"); t.has("Alt+2", o, f"x: {t.at('p2')} |")
+@f(37)
+def _(t):
+    os.makedirs(t.at("aa/bb/cc")); t.put("aa/bb/cc/x.txt"); t.first("parts=tree\n"); o = t.run(f"go {t.l}\\aa\\bb", "wait 1200", "hot Branch", "hot Go(Dir", live=True); t.has("the tree is open where one is", o, "\\\\aa\\\\bb\""); t.ok("folders can be opened", "hot Branch" in o, o)
+@f(38)
+def _(t):
+    o = t.go("key ctrl+shift+50", "wait 100", "panel", "type undo", "panel", "key 1B", "key ctrl+shift+50", "type new fold", "key 0D", "done"); t.has("finds things to do, with their keys", o, "Undo (Ctrl+Z)"); t.ok("and does them", os.path.isdir(t.at("New folder")), o)
+@f(39)
+def _(t):
+    n = "a very long name that can never fit into the narrow list of a small window because it goes on and on and on and on.txt"; t.put(n); t.put("ok.txt"); s = t.at("..\\tip%d.bmp"); o = t.go("wait 200", "hot Item(0)", size="700x500@1"); m = re.search(r"(\d+),(\d+)\r?$", o.strip()); a, b = s % 1, s % 2
+    t.go(f"over {m[1]},{m[2]}", "wait 60", f"shot {a}", "wait 1500", f"shot {b}", size="700x500@1"); t.ok("the whole name shows after a while", open(a, "rb").read() != open(b, "rb").read())
+@f(40)
+def _(t):
+    o = t.go("hot Views"); m = re.search(r"(\d+),(\d+)\r?$", o.strip()); a, b = t.at("..\\h1.bmp"), t.at("..\\h2.bmp"); t.go(f"over {m[1]},{m[2]}", "wait 60", f"shot {a}", "wait 1500", f"shot {b}"); t.ok("a hint on a button", open(a, "rb").read() != open(b, "rb").read())
+    o = t.go("pick x", "hot "); bad = [l for l in o.splitlines() if l.startswith("hot ") and re.match(r'hot .* "" (Button|Switch|Slider)', l) and not l.startswith(("hot Nothing", "hot Grip", "hot Pan", "hot Drag"))]; t.ok("every button has a name", not bad, "\n".join(bad))
+@f(41)
+def _(t):
+    t.put("many.zip", pack({"one.txt": "1", "two.txt": "2"})); t.put("single.zip", pack({"alone.txt": "a"})); t.put("evil.zip", pack({"../../out.txt": "x", "good.txt": "g"})); o = t.go("pick many.zip", "key ctrl+55", "done", "wait 200", "say x", "pick single.zip", "key ctrl+55", "done", "pick evil.zip", "key ctrl+55", "done", "wait 200", "say y")
+    v = t.there(); t.ok("several things get a folder", "many/one.txt" in v and "many/two.txt" in v, (v, o)); t.ok("one thing stands alone", "alone.txt" in v, (v, o)); t.ok("nothing gets out", not os.path.exists(os.path.join(ROOT, "out.txt")) and not os.path.exists(os.path.join(os.path.dirname(ROOT), "out.txt")), v)
+    o = t.go("pick many.zip", "key ctrl+55", "done", "key ctrl+5A", "done", "say x"); t.ok("undo", "many (2)/one.txt" not in t.there() and "many/one.txt" in t.there(), (t.there(), o))
+@f(42)
+def _(t):
+    t.put("a.txt", "A"); t.put("sub/b.txt", "B"); o = t.go("key ctrl+41", "key ctrl+shift+4B", "panel", "type packed", "key 0D", "done", "wait 200", "say x"); p = t.at("packed.zip"); t.ok("one zip with both", os.path.exists(p) and sorted(n for n in zipfile.ZipFile(p).namelist() if not n.endswith("/")) == ["a.txt", "sub/b.txt"], (t.there(), o))
+@f(43)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); t.put("c.txt"); o = t.go("pick a.txt", "ctrl b.txt", "key ctrl+shift+47", "done", "wait 200", "type Together", "key 0D", "done", "say x"); t.ok("they are in it", t.there() == ["Together/a.txt", "Together/b.txt", "c.txt"], (t.there(), o))
+@f(44)
+def _(t):
+    t.put("a.txt", "A"); o = t.go("pick a.txt", "key ctrl+shift+44", "done", "wait 200", "say x"); t.ok("a second one", t.there() == ["a (2).txt", "a.txt"], (t.there(), o)); t.has("which is selected", o, 'sel ["a (2).txt"]')
+@f(45)
+def _(t):
+    o = t.go("key ctrl+alt+4E", "done", "wait 200", "type list", "key 0D", "done", "say x"); t.ok("a text file with that name", t.there() == ["list.txt"], (t.there(), o))
+@f(46)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); os.makedirs(t.at("target spot")); t.first(f"recent={t.at('target spot')}\n"); o = t.go("pick a.txt", "key ctrl+4D", "wait 300", "panel", "type target", "wait 300", "key 0D", "done", "pick b.txt", "key ctrl+shift+4D", "wait 200", "type target", "wait 300", "key 0D", "done", "say x"); t.ok("moved and copied", t.there() == ["b.txt", "target spot/a.txt", "target spot/b.txt"], (t.there(), o))
+@f(47)
+def _(t):
+    t.put("a.txt"); o = t.go("pick a.txt", "key 71", "key ctrl+41", "type b.txt", "key 0D", "done", "key ctrl+5A", "done", "key ctrl+59", "done", "say x"); t.ok("done again", t.there() == ["b.txt"], (t.there(), o))
+    o = t.go("pick b.txt", "key 71", "key ctrl+41", "type c.txt", "key 0D", "done", "key ctrl+5A", "done", "key ctrl+shift+4E", "done", "key 1B", "key ctrl+59", "done", "say x"); t.ok("not after something new", "b.txt" in t.there(), (t.there(), o))
+@f(48)
+def _(t):
+    t.put("a.txt"); o = t.go("pick a.txt", "key 71", "key ctrl+41", "type b.txt", "key 0D", "done", "wait 200", "key ctrl+shift+4E", "done", "key 1B", "wait 200", "pick b.txt", "key ctrl+shift+44", "done", "key ctrl+alt+5A", "wait 100", "panel", "key 28", "key 28", "key 0D", "panel", "key 0D", "done", "done", "done", "wait 300", "say x"); t.has("in plain words, with a warning", o, "newer things are undone first"); t.ok("back to the first step", t.there() == ["a.txt"] and not os.path.exists(t.at("New folder")), (t.there(), os.listdir(t.d), o))
+@f(49)
+def _(t):
+    for n in "abc": t.put(n + ".txt", n)
+    o = t.go("pick a.txt", "key 71", "type 1", "key 09", "done", "wait 200", "type 2", "key 0D", "done", "say x"); t.ok("Tab goes to the next", t.there() == ["1.txt", "2.txt", "c.txt"], (t.there(), o))
+@f(50)
+def _(t):
+    t.put("ONE THING.TXT"); t.put("two Things.txt"); o = t.go("key ctrl+41", "key 71", "wait 200", "hot BatchPick", "press BatchPick(0, 3", "wait 100", "key 0D", "done", "say x"); v = os.listdir(t.d); t.ok("capitals in many names", v != ["ONE THING.TXT", "two Things.txt"] and len(v) == 2, (v, o))
+@f(51)
+def _(t):
+    t.put("a.txt", days=400); t.put("b.txt", days=400); y = time.strftime("%Y-%m-%d", time.localtime(time.time() - 400 * 86400)); o = t.go("key ctrl+41", "key 71", "wait 200", "hot BatchPick", "type {date} {n}", "wait 300", "key 0D", "done", "say x"); v = os.listdir(t.d); t.ok("dates in names", len(v) == 2 and all(x.startswith(y) for x in v), (v, o))
+@f(52)
+def _(t):
+    t.put("a.png", flat(800, 400)); o = t.go("pick a.png", "run convert", "wait 100", "panel", "press Panel(Pick(0, 5", "press Panel(Pick(1, 1", "panel", "key 0D", "wait 1500", "done", "say x"); v = t.there(); t.ok("a new file, the old one stays", len(v) == 2 and "a.png" in v and any(x.endswith(".jpg") for x in v), (v, o))
+    b = open(t.at(next(x for x in v if x != "a.png")), "rb").read() if len(v) == 2 else b""; i = max(b.find(b"\xff\xc0"), b.find(b"\xff\xc2")); t.ok("as large as asked", i > 0 and struct.unpack(">HH", b[i + 5:i + 9]) == (320, 640), len(b))
+@f(53)
+def _(t):
+    p = t.put("held.txt"); h = subprocess.Popen([sys.executable, "-c", f"import time;f=open({p!r},'a');time.sleep(12)"], creationflags=0x08000000); time.sleep(1); o = t.go("pick held.txt", "run who", "wait 1500", "panel", "hot Panel"); h.kill(); t.has("who holds it", o, "locked Some(1)")
+    o = t.go("pick held.txt", "run who", "wait 1500", "panel"); t.has("and that nobody does", o, "locked Some(0)")
+@f(54)
+def _(t):
+    for n in "abc": t.put(n + ".txt")
+    o = t.go("pick a.txt", "key ctrl+shift+49", "say x"); t.has("the others", o, 'sel ["b.txt", "c.txt"]')
+@f(55)
+def _(t):
+    for n in ("a.txt", "b.png", "c.txt"): t.put(n)
+    o = t.go("pick a.txt", "key ctrl+shift+41", "say x"); t.has("the same ending", o, 'sel ["a.txt", "c.txt"]')
+@f(56)
+def _(t):
+    t.big("src/huge.bin", 3 << 30); os.makedirs(t.at("to")); o = t.run(f"go {t.at('to')}", "wait 200", f"put {t.at('src')}\\huge.bin|{t.at('to')}", *["wait 40", "hot Flow"] * 25, "press Flow(", "wait 100", "done", "say x"); t.ok("a bar with buttons", "hot Flow" in o, o[-1500:])
+    for n in ("src/huge.bin", "to/huge.bin"):
+        if os.path.exists(t.at(n)): os.remove(t.at(n))
+@f(57)
+def _(t):
+    o = t.go("run empty-bin", "wait 2500", "panel", "key 1B", "panel", "say x"); t.ok("asked first, with how much it is", ("This can't be undone" in o and "Empty the Recycle Bin?" in o) or "is empty" in o, o)
+@f(58)
+def _(t):
+    n = f"tide check {os.getpid()}.txt"; t.put(n, "back"); o = t.go(f"pick {n}", "key 2E", "done", "place home", "run bin", "wait 2500", f"pick {n}", "wait 400", "say x", "hot Cmd(\"put-back", "run put-back", "wait 1500"); t.has("it is in the Recycle Bin", o, f'first ["{n}"'); t.ok("and back again", t.there() == [n] and t.text(n) == "back", (t.there(), o))
+@f(59)
+def _(t):
+    for n in "abc": t.put(n + ".txt")
+    o = t.go("set first no", "view 2", "press Order(Name", "wait 200", "names", "press Order(Name", "wait 200", "names"); v = re.findall(r"^names .*$", o, re.M); t.ok("turned around", len(v) == 2 and v[0] != v[1], o)
+@f(60)
+def _(t):
+    t.put("a.txt"); t.put("b.png", scene()); t.put("c.txt", b"x" * 3000000); o = t.go("run groups", "panel", "key 28", "key 28", "key 0D", "wait 200", "hot Fold", "press Fold(", "wait 300", "hot Item"); t.ok("headings by kind", "hot Fold" in o and o.count("hot Fold") >= 2, o); t.ok("which fold", o.count("hot Item") < 3, o)
+@f(61)
+def _(t):
+    t.put("sub/deep/a.bin", b"x" * 300000); t.put("other/b.bin", b"x" * 5000); a, b = t.at("../s1.bmp"), t.at("../s2.bmp"); t.run(f"go {t.l}", "view 2", "wait 900", f"shot {a}", "set sums yes", "wait 900", f"shot {b}", live=True); t.ok("sizes on folders", open(a, "rb").read() != open(b, "rb").read())
+    o = t.run(f"go {t.l}", "view 2", "set sums yes", "wait 900", "press Order(Largest", "wait 500", "names", live=True); t.ok("and sorting by them", names(o)[:2] == ["sub", "other"], o)
+@f(62)
+def _(t):
+    t.put("a.bin", b"x" * 900000); t.put("b.bin", b"x" * 90000); a, b = t.at("../s1.bmp"), t.at("../s2.bmp"); a, b = a.replace("s1", "b1"), b.replace("s2", "b2"); t.go("view 2", "wait 200", f"shot {a}", "set bars yes", "wait 400", f"shot {b}"); t.ok("a faint bar", open(a, "rb").read() != open(b, "rb").read())
+@f(63)
+def _(t):
+    t.put("a.txt"); os.makedirs(t.at("in")); o = t.go("view 2", "wait 200", "hot Order", "run columns", "wait 100", "panel", "type ending", "key 0D", "key 1B", "wait 200", "hot Order", f"go {t.at('in')}", "wait 300", "hot Order", f"go {t.d}", "wait 300", "hot Order"); t.has("the columns can be chosen", o, "list columns"); s = open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(); t.ok("and are kept for that folder", "cols" in s or "end" in s, s + o)
+@f(64)
+def _(t):
+    p = t.put("tagme colour.txt"); t.put("tagme plain.txt"); o = t.run(f"go {t.l}", "wait 300", "pick tagme colour.txt", "key ctrl+shift+4C", "panel", "type blue", "key 0D", "key 1B", "key ctrl+shift+4C", "type Family", "key 0D", "key 1B", "wait 200", "pick tagme colour.txt", "key 71", "type tagme new", "key 0D", "done", "wait 300", live=True)
+    o += t.run("type tag:blue", "wait 600", "names", live=True); t.ok("still there with another name", names(o) == ["tagme new.txt"], o); o = t.run("type tagme tag:family", "wait 600", "names", live=True); t.ok("several, found by name", names(o) == ["tagme new.txt"], o)
+    o = t.run(f"go {t.l}", "wait 300", f"move {t.l}\\tagme new.txt|{t.l}\\far", "done", live=True) if os.makedirs(t.at("far")) is None else ""; o = t.run("type tag:blue", "wait 600", "names", live=True); t.ok("and in another folder", names(o) == ["tagme new.txt"], o)
+@f(65)
+def _(t):
+    t.put("s.txt"); t.put("n.txt"); o = t.go("pick s.txt", "key ctrl+42", "wait 200", "run starred", "wait 500", "names"); t.ok("a place with what has a star", names(o) == ["s.txt"], o)
+@f(66)
+def _(t):
+    t.put("noted file.txt"); o = t.run(f"go {t.l}", "wait 300", "pick noted file.txt", "key ctrl+shift+45", "panel", "type call the plumber", "key 0D", "wait 200", "key 1B", "type plumber", "wait 600", "names", live=True); t.ok("found by its note", names(o) == ["noted file.txt"], o)
+@f(67)
+def _(t):
+    os.makedirs(t.at("sub")); a, b = t.at("../c1.bmp"), t.at("../c2.bmp"); t.go("wait 300", "pick sub", "wait 500", f"shot {a}", "run colour", "key 28", "key 0D", "key 1B", "wait 500", f"shot {b}"); t.ok("another colour in Tide", open(a, "rb").read() != open(b, "rb").read()); t.ok("nothing in the folder itself", os.listdir(t.at("sub")) == [])
+@f(68)
+def _(t):
+    for n in range(7): t.put(f"sub/{n}.txt")
+    a, b = t.at("../n1.bmp"), t.at("../n2.bmp"); t.run(f"go {t.l}", "wait 700", f"shot {a}", "set counts yes", "wait 700", f"shot {b}", live=True); t.ok("numbers on folders", open(a, "rb").read() != open(b, "rb").read())
+@f(69)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); a, b, c = (t.at(f"../x{i}.bmp") for i in "123"); o = t.go("wait 300", "pick a.txt", "wait 500", f"shot {a}", "key ctrl+58", "cuts", "wait 9000", f"shot {b}", "pick b.txt", "key ctrl+43", "cuts", clip=True); v = re.findall(r"^cuts (.*)$", o, re.M); t.ok("faded until something else is copied", len(v) == 2 and "a.txt" in v[0] and "a.txt" not in v[1], o); t.ok("and it shows", open(a, "rb").read() != open(b, "rb").read())
+@f(70)
+def _(t):
+    t.big("old large.bin", 60 << 20, 900); t.big("new large.bin", 60 << 20); t.big("old small.bin", 1 << 20, 900); o = t.run("set large 50", "set months 12", "run large-old", "wait 1500", "names", live=True); t.ok("large and old only", [x for x in names(o) if x.startswith(("old", "new"))] == ["old large.bin"], o)
+@f(71)
+def _(t):
+    t.put("a.png", scene()); t.put("b.png", scene(1, 3)); t.put("c.png", png(120, 90, lambda x, y: ((x * 7) % 256, (y * 11) % 256, (x * y) % 256))); t.first(f"coll=pics|pictures|yes|0|Pics\nfrom=7fc9b8|{t.l}\n"); o = t.run(f"go {t.l}", "wait 300", "run alike", "wait 5000", "names", "say x", live=True); v = names(o); t.ok("the two that look alike", "a.png" in v and "b.png" in v and "c.png" not in v, o)
+@f(72)
+def _(t):
+    os.makedirs(t.at("hollow")); os.makedirs(t.at("proj/.git/hooksx")); t.put("full/a.txt"); o = t.run("run empties", "wait 1500", "names", live=True); v = names(o); t.ok("empty ones, none of a project's own", "hollow" in v and "full" not in v and "hooksx" not in v, o)
+@f(73)
+def _(t):
+    t.put("dl/a.jpg", photo()); t.put("dl/b.pdf", pdf(1)); t.put("dl/c.zip", pack({"a": "b"})); t.first(f"coll=downloads|all|no|0|Downloads\nfrom=7fc9b8|{t.at('dl')}\n"); o = t.run(f"go {t.at('dl')}", "wait 300", "run sort-downloads", "wait 600", "panel", "key 0D", "done", "wait 200", "say x"); v = t.there(); t.has("shown first", o, "plan "); t.ok("in folders by kind", len(v) == 3 and all(x.count("/") == 2 for x in v), (v, o))
+    o = t.run(f"go {t.at('dl')}", "wait 200", "say x")
+@f(74)
+def _(t):
+    os.makedirs(t.at("land")); os.makedirs(t.at("bills")); t.put("land/invoice 1.pdf"); t.put("land/other.txt"); o = t.run("setup rules", "wait 200", "hot RuleDo", "hot Set(\"rules"); t.ok("off at first", "rules\", \"yes\"" in o or "Switch(false)" in o, o); t.has("rules can be made", o, "hot RuleDo")
+@f(75)
+def _(t):
+    o = t.run("set full 200", "wait 1200", "say x"); t.ok("a quiet word about a drive with little room", "C:" in (re.search(r"says Some\((.*?)\), first", o) or [""])[0] or "room" in o or "left" in o, o); o = t.run("set full 200", "wait 1200", "say x"); t.has("once per drive", o, "says None")
+@f(76)
+def _(t):
+    t.put("a.zip", pack({"one.txt": "1", "two.txt": "2"})); t.put("bad.zip", pack({"one.txt": "1" * 9000})[:-60]); o = t.go("set binzip yes", "pick a.zip", "key ctrl+55", "done", "wait 500", "pick bad.zip", "key ctrl+55", "done", "wait 300", "say x"); v = t.there(); t.ok("gone only when all went well", "a.zip" not in v and "a/one.txt" in v and "bad.zip" in v, (v, o))
+@f(77)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); t.go("key ctrl+41", "key ctrl+44", "wait 300"); os.remove(t.at("b.txt")); o = t.run("wait 600", "hot StashDrop"); t.ok("there again, without what is gone", o.count("hot StashDrop") == 1, o)
+@f(78)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); o = t.go("pick a.txt", "key ctrl+44", "key ctrl+shift+53", "panel", "type Trip", "wait 100", "panel", "key 0D", "wait 200", "pick b.txt", "key ctrl+44", "key ctrl+shift+53", "panel"); t.has("two stashes with names", o, "Trip (1)", "Stash (1)")
+@f(79)
+def _(t):
+    t.put("a.txt", "A"); os.makedirs(t.at("to")); o = t.go("pick a.txt", "key ctrl+44", f"go {t.at('to')}", "wait 300", "hot StashHere", "press StashHere(false", "done", "wait 200"); t.ok("copied here", "to/a.txt" in t.there() and "a.txt" in t.there(), (t.there(), o)); t.ok("two buttons", o.count("hot StashHere") == 2, o)
+@f(80)
+def _(t):
+    t.put("a.txt"); t.put("b.txt"); o = t.go("key ctrl+41", "key ctrl+44", "wait 200", "press StashDrop(0", "wait 200", "hot StashDrop"); t.ok("one leaves the stash, the file stays", o.count("hot StashDrop") == 1 and len(t.there()) == 2, o)
+@f(81)
+def _(t):
+    t.put("src/main.py"); t.put("node_modules/x/y.js"); t.put("read.md"); o = t.go("run copy-tree", "panel", "key 23", "key 28", "key 28", "key 28", "key 28", "key 0D", "wait 800", "clip", "say x", clip=True); t.has("the layout", o, "src", "main.py", "read.md"); t.no("without the noise", o.split("clip ")[-1], "y.js")
+@f(82)
+def _(t):
+    t.put("a.txt", "AAA"); t.put("b.txt", "BBB"); t.put("c.png", scene()); o = t.go("pick a.txt", "ctrl b.txt", "ctrl c.png", "key ctrl+alt+43", "wait 800", "clip", "say x", clip=True); t.has("both with their paths", o, "AAA", "BBB", "a.txt"); t.has("and what was left out", o, "1 left out")
+@f(83)
+def _(t):
+    t.put("a b.txt"); o = t.go("pick a b.txt", "run copy-linux", "clip", "set linux short", "run copy-linux", "clip", clip=True); d = t.d[0].lower(); t.ok("both ways of writing it", f"/mnt/{d}/" in o and re.search(rf"clip Some\(\"'?/{d}/", o) and "a b.txt" in o, o)
+@f(84)
+def _(t):
+    def git(*a): return subprocess.run(["git", "-C", t.d, "-c", "user.name=x", "-c", "user.email=x@example.org", *a], capture_output=True, creationflags=0x08000000)
+    t.put("same.txt"); t.put("old.txt"); git("init", "-q"); git("add", "."); git("commit", "-qm", "x"); t.put("old.txt", "changed"); t.put("new.txt"); a, b = t.at("../g1.bmp"), t.at("../g2.bmp"); o = t.go("wait 900", f"shot {a}", "set git yes", "wait 2500", f"shot {b}", "hot Item"); t.ok("marks on changed files", open(a, "rb").read() != open(b, "rb").read(), o)
+@f(85)
+def _(t):
+    o = t.run("run agents", "say x"); t.has("behind its switch", o, "Switch on"); o = t.run("set makers yes", "run agents", "wait 2500", "say x"); t.has("a place of its own", o, "x: Agents")
+@f(86)
+def _(t):
+    t.put("a.txt", "one\ntwo\nthree\nfour\n" + "same\n" * 30 + "end\n"); t.put("b.txt", "one\nTWO\nthree\nfour\n" + "same\n" * 30 + "END\n"); o = t.go("pick a.txt", "ctrl b.txt", "key ctrl+4B", "wait 600", "panel", "key 0D", "panel"); t.has("both changes, one after the other", o, "2 changes, at 0", "2 changes, at 1")
+@f(87)
+def _(t):
+    a, b = t.at("../l1.bmp"), t.at("../l2.bmp"); t.run("set auto yes", "wait 200", f"shot {a}", env={"TIDE_LIGHT": "1"}); t.run("wait 200", f"shot {b}", env={"TIDE_LIGHT": "0"}); m = lambda p: sum(open(p, "rb").read()[54::997]); t.ok("light by day, dark by night", m(a) > m(b) * 1.3, (m(a), m(b)))
+@f(88)
+def _(t):
+    a, b = t.at("../o1.bmp"), t.at("../o2.bmp"); o = t.run("setup look", "set look own", "wait 200", "hot Slide(\"@own", f"shot {a}", "set @own00 240", "set @own01 40", "wait 200", "get own", f"shot {b}"); t.ok("own colours, seen at once", o.count("hot Slide") == 9 and open(a, "rb").read() != open(b, "rb").read(), o)
+    o = t.run("setup look", "wait 100", "run name-look", "panel", "type Evening", "key 0D", "wait 200", "hot Set(\"own", size="1300x2600@1"); t.has("kept under a name", o, "Evening")
+@f(89)
+def _(t):
+    a, b = t.at("../f1.bmp"), t.at("../f2.bmp"); o = t.run("setup look", "wait 200", f"shot {a}", "run font", "wait 400", "panel", "type georgia", "key 0D", "wait 300", "get font", f"shot {b}", "key 1B"); t.has("another font", o, "font=Georgia"); t.ok("and it shows", open(a, "rb").read() != open(b, "rb").read())
+@f(90)
+def _(t):
+    t.put("a.txt"); o = t.run("setup home", "wait 200", "hot Raise(\"blocks", "hot Flip(\"blocks", "press Flip(\"blocks\", \"shots", "press Raise(\"blocks\", \"clear", "get blocks"); t.has("hidden and in another order", o, "blocks=landed,clear,downloads")
+@f(91)
+def _(t):
+    o = t.run("setup home", "wait 200", "press Flip(\"parts\", \"tree", "press Flip(\"parts\", \"drives", "get parts"); t.ok("parts of the side bar", "tree" in o and "drives" not in o.split("parts=")[-1], o)
+@f(92)
+def _(t):
+    p = t.at("copy.txt"); t.first("ask=secret words\nasked=secret words\n"); t.run("set rows 44", "set look glass", f"backup {p}"); t.no("without what was searched", t.text("copy.txt"), "secret"); t.first(); o = t.run(f"restore {p}", "wait 100", "panel", "get rows", "key 0D", "wait 100", "get rows", "get look"); t.ok("a look at the changes first", "rows=34" in o and "rows=44" in o and "look=glass" in o and "panel plan" in o, o)
+@f(93)
+def _(t):
+    t.put("a.txt"); o = t.go("setup keys", "wait 200", "press Bind(\"star", "key ctrl+44", "wait 200", "panel", "say x", "key 0D", "key 1B", "wait 300", "pick a.txt", "wait 100", "key ctrl+44", "wait 100", "run starred", "wait 400", "names", size="1300x5200@1"); t.ok("a key of one's own", names(o) == ["a.txt"], o); s = open(os.path.join(t.store, "tide.txt"), encoding="utf8").read(); t.ok("and it is kept", "star" in s and "Ctrl+D" in s, s)
+@f(94)
+def _(t): t.has("asked for", t.run("run top"), "after Top")
+@f(97)
+def _(t):
+    a, b = t.at("../k1.bmp"), t.at("../k2.bmp"); t.run("wait 100", f"shot {a}"); t.run("wait 100", f"shot {b}", env={"TIDE_CONTRAST": "1"}); t.ok("the colours of Windows", open(a, "rb").read() != open(b, "rb").read())
+@f(98)
+def _(t):
+    t.put("a.txt"); o = t.go("pick a.txt", "wait 300", *["key 09", "focus"] * 45); v = re.findall(r"focus Some\(\(\"(.*?)\", ", o); t.ok("Tab goes to all buttons and round again", len(set(v)) >= 12 and any(v.count(x) > 1 for x in v), (len(set(v)), o[:1500]))
+@f(99)
+def _(t):
+    a = t.run("set lang de", "wait 100", "hot Setup", "setup look", "wait 200", "hot Setup"); t.ok("in German", "Einstellungen" in a, a)
+@f(100)
+def _(t):
+    o = t.run("run tour", "panel", *["key 0D", "panel"] * 5, "run tour", "key 1B", "panel", "get toured"); t.ok("five steps and out", [x for x in re.findall(r"panel (.*?)\r?$", o, re.M)] == [f"tour {i}" for i in range(5)] + ["none", "none"], o)
+
+LETTER = next(c for c in "QRUVWNOPXYZ" if not os.path.exists(c + ":\\")); subprocess.run(["subst", LETTER + ":", ROOT], check=True, creationflags=0x08000000)
+began = time.time()
+def one(n):
+    t = T(n)
+    try: LIST[n](t)
+    except Exception: t.ok("the check itself", False, traceback.format_exc())
+    with SAID: print("\n".join(t.said))
+    return t.bad, len(t.said)
+try:
+    # What needs the small drive comes first, a few at a time: each of them reads all of it.
+    with ThreadPoolExecutor(8) as p: r = list(p.map(one, [n for n in LIST if not ONLY or n in ONLY]))
+finally: subprocess.run(["subst", LETTER + ":", "/D"], creationflags=0x08000000); shutil.rmtree(ROOT, ignore_errors=True)
+bad = sum(x[0] for x in r); print(f"{sum(x[1] for x in r)} checks of {len(r)} features in {time.time() - began:.0f} s, " + (f"{bad} went wrong" if bad else "all good")); OUT.flush(); os._exit(1 if bad else 0)

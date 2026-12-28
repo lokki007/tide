@@ -364,6 +364,22 @@ impl App {
         }, |a, r| match r { Ok(p) => a.work.push(Job::Op(shell::Op::Made(vec![p]))), Err(e) => a.say(&e, false) });
     }
     /// Turns the page, and stays within the book.
+    /// What is shown of the file that is looked at, in words, for checks.
+    pub fn look_words(&self) -> String {
+        let f = self.read.facts.as_ref().map(|f| format!(" {f:?}")).unwrap_or_default();
+        match self.look.as_ref().map(|l| &l.1) {
+            None => "none".into(),
+            Some(s) => match s {
+                Seen::Wait => "wait".into(), Seen::Nothing => "nothing".into(), Seen::Sorry(w, _) => format!("sorry {w}"),
+                Seen::Picture(b) => format!("picture {:?}{f}", unsafe { b.GetPixelSize() }.width),
+                Seen::Moving(v, _) => format!("moving {}{f}", v.len()),
+                Seen::Text(p) => format!("text {} lines, {} coloured, {} blocks, table {:?}, found {} at {}, chosen {:?}", p.lines.len(), p.inks.iter().filter(|i| !i.is_empty()).count(), p.blocks.len(), p.table.as_ref().map(|t| (t.rows.len(), t.sheet.clone(), t.sheets.clone())), self.read.found.len(), self.read.at, self.read.chosen()),
+                Seen::Folder(v, n) => format!("folder {} of {n}", v.len()), Seen::Pack(v) => format!("pack {:?}", v.iter().map(|e| e.name.clone()).collect::<Vec<_>>()),
+                Seen::Pdf(d) => format!("pdf page {} of {}", self.read.page + 1, d.pages()), Seen::Fonts(v) => format!("fonts {:?}", v.iter().map(|f| f.family.clone()).collect::<Vec<_>>()),
+                Seen::Media(_, p) => format!("media {:?}", p.as_ref().map(|p| { let s = p.state(); (s.ready, s.playing, (s.at * 10.0) as i64, (s.long * 10.0) as i64) })),
+            },
+        }
+    }
     pub fn leaf(&mut self, by: i32) {
         let Some((_, Seen::Pdf(d))) = &self.look else { return };
         let n = d.pages().max(1);
@@ -776,7 +792,7 @@ fn film(a: &mut App, v: &mut V, thumb: Option<&ID2D1Bitmap1>, p: Option<&Player>
     dark(v, rect(b.x + 4.0, b.y + 3.0, 36.0, 32.0), if st.playing { "\u{E769}" } else { "\u{E768}" }, if st.playing { "Pause" } else { "Play" }, Act::Cmd("play"), true);
     let t = if st.long > 0.0 { format!("{} / {}", clock(st.at), clock(st.long)) } else { clock(st.at) };
     let tw = g.width(&t, Font::Small) + 8.0;
-    let vol = if b.w > 420.0 { 92.0 } else { 0.0 };
+    let vol = if b.w > 420.0 { 92.0 } else if b.w > 290.0 { 64.0 } else { 0.0 };
     let bar = rect(b.x + 52.0, b.y + 4.0, b.w - 52.0 - tw - vol - 52.0, 30.0);
     let far = if st.long > 0.0 { (st.at / st.long) as f32 } else { 0.0 };
     let slide = |v: &mut V, r: Rect, k: f32, key: &'static str, hi: f32| {
@@ -784,7 +800,7 @@ fn film(a: &mut App, v: &mut V, thumb: Option<&ID2D1Bitmap1>, p: Option<&Player>
         g.fill(rect(r.x, y - 2.0, r.w, 4.0), 2.0, Col(0xffffff, 0.28));
         g.fill(rect(r.x, y - 2.0, r.w * k.clamp(0.0, 1.0), 4.0), 2.0, v.acc);
         g.fill(rect(r.x + r.w * k.clamp(0.0, 1.0) - 6.0, y - 6.0, 12.0, 12.0), 6.0, ON_DARK);
-        v.on(rect(r.x - 6.0, r.y, r.w + 12.0, r.h), Act::Slide(key, 0.0, hi, r.x, r.w));
+        v.role(rect(r.x - 6.0, r.y, r.w + 12.0, r.h), Act::Slide(key, 0.0, hi, r.x, r.w), "", Role::Slider);
     };
     let held = matches!(&a.press, Some((_, _, Act::Slide("@seek", ..), _)));
     let far = if held { ((a.mouse.0 - bar.x) / bar.w.max(1.0)).clamp(0.0, 1.0) } else { far };

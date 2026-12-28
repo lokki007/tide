@@ -106,6 +106,7 @@ impl V<'_> {
 /// What a control does, in a few words, and the command it stands for.
 pub fn says(a: &Act) -> (&'static str, &'static str) {
     match a {
+        Act::Slide("@seek", ..) => ("Place in the film", ""), Act::Slide("loud", ..) => ("Volume", ""), Act::Slide("secs", ..) => ("Seconds for each picture", ""),
         Act::Back => ("Back. Hold for the way here", "back"), Act::Forward => ("Forward", "forward"), Act::Up => ("One folder up", "up"),
         Act::Min => ("Minimize", ""), Act::Max => ("Maximize", ""), Act::Close => ("Close", "close"),
         Act::Views => ("Another way to look", ""), Act::NewWindow => ("New window", "new-window"), Act::Setup(_) => ("Settings", "settings"),
@@ -378,7 +379,7 @@ fn header(a: &mut App, v: &mut V, th: &Theme, r: Rect, two: bool) {
             if v.over(c) { v.g.fill(c, 7.0, v.s); }
             v.g.text("\u{E76C}", Font::Glyph, rect(at + w, p.y, 12.0, p.h), Side::Left, v.d.a(if v.over(c) { 1.0 } else { 0.5 }));
             // The folders beside the next step.
-            if let Some(d) = ways.get(i + 1).cloned().flatten() { v.on(c, Act::Beside(d)); v.tip(c, "The folders beside the next one", ""); }
+            if let Some(d) = ways.get(i + 1).cloned().flatten() { v.named(c, Act::Beside(d), &tr("The folders beside the next one")); v.tip(c, "The folders beside the next one", ""); }
         } else if v.g.width(&s, Font::Strong) > w - 14.0 { v.tips.push((b, s.clone(), String::new())); }
         at += w + 14.0;
     }
@@ -470,6 +471,12 @@ fn sidebar(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
     // The wheel turns the list wherever the pointer is in the side bar.
     a.side_at = r;
     a.side_room = (tall - area.h).max(0.0);
+    if a.turn_tree { if let Some(i) = lines.iter().position(|l| matches!(l, Line::Twig { here: true, .. })) {
+        let (y, h) = (lines[..i].iter().map(Line::high).sum::<f32>(), lines[i].high());
+        if y < a.side.to || y + h > a.side.to + area.h { a.side.to = (y - area.h / 2.0).clamp(0.0, a.side_room) }
+        // The folders above it may still be on their way, and move it once more.
+        a.turn_tree = matches!(&a.place, Place::Dir(d) if d.ancestors().skip(1).any(|p| !a.trail.contains_key(p)));
+    } }
     if area.h > 30.0 {
         let g = v.g;
         g.clip(area, || {
@@ -687,6 +694,8 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
             if r.w > need || a.group == g { chips.push(("", g.word(), Act::Narrow(a.within, if a.group == g { Group::All } else { g }), a.group == g)); }
         }
         chips.push(("\u{E8CB}", "", Act::Do("hit-order"), a.hit_order.is_some()));
+        // One click for each order where there is room for the words.
+        if r.w > 1000.0 { chips.pop(); chips.extend([(Sort::Newest, "Newest"), (Sort::Largest, "Largest"), (Sort::Name, "Name")].map(|(s, n)| ("", n, Act::Order(s), a.hit_order == Some(s)))); }
         if a.query.text().chars().count() > 2 { chips.push(("\u{E728}", "", Act::Cmd("keep-search"), false)); }
     } else if a.in_bin() {
         chips.extend([("\u{E7A7}", "Put back", Act::Cmd("put-back"), false), ("\u{E74D}", "Empty it", Act::Cmd("empty-bin"), false)]);
@@ -1288,7 +1297,11 @@ fn footer(a: &mut App, v: &mut V, th: &Theme, r: Rect) {
             }
             v.named(c, Act::StashItem(i), &label);
             v.tips.push((c, label, String::new()));
-            if over { let x = rect(c.right() - 13.0, c.y - 5.0, 18.0, 18.0); v.g.fill(x, 9.0, Col(0x0a0c0d, 0.85)); v.g.text("\u{E711}", Font::Glyph, x, Side::Mid, Col(0xf0eee8, 1.0)); v.on(x, Act::StashDrop(i)); v.tip(x, "Take it out of the stash", ""); }
+            // Always there for the keyboard, and drawn for whoever points at it.
+            let x = rect(c.right() - 13.0, c.y - 5.0, 18.0, 18.0);
+            if over { v.g.fill(x, 9.0, Col(0x0a0c0d, 0.85)); v.g.text("\u{E711}", Font::Glyph, x, Side::Mid, Col(0xf0eee8, 1.0)); }
+            v.named(x, Act::StashDrop(i), &format!("{}: {}", tr("Take it out of the stash"), v.tips.last().map(|t| t.1.clone()).unwrap_or_default()));
+            if over { v.tip(x, "Take it out of the stash", ""); }
         }
         let mut right = b.right() - 10.0;
         let mut one = |v: &mut V, g: &str, t: &str, act: Act| { right -= 34.0; v.small(rect(right, b.y + 12.0, 34.0, 34.0), g, t, act, true); right -= 2.0; };

@@ -67,6 +67,10 @@ pub fn run(args: &[String]) -> Result<()> {
             "undo" => println!("undo {:?} redo {}", a.undo.borrow().iter().map(|u| u.1.said()).collect::<Vec<_>>(), a.redo.borrow().len()),
             "backup" => std::fs::write(v, crate::keep::backup(&a.prefs)).unwrap(),
             "restore" => a.take_settings(&crate::keep::text(std::path::Path::new(v)).unwrap()),
+            "clip" => println!("clip {:?} files {:?} picture {}", crate::shell::clip_text(None), crate::shell::clip_files(), unsafe { windows::Win32::System::DataExchange::IsClipboardFormatAvailable(8).is_ok() }),
+            "looked" => println!("looked {}", a.look_words()),
+            "names" => println!("names {:?}", a.rows().iter().map(|r| r.name.clone()).collect::<Vec<_>>()),
+            "cuts" => println!("cuts {:?}", crate::shell::cut_now()),
             "missed" => for m in crate::lang::missed() { println!("missed {m}") },
             "sec" => { let s = crate::set::Sec::ALL[v.parse::<usize>().unwrap()]; a.setting = None; a.setup(Some(s)) }
             "looks" => println!("looks {:?} {:?}", a.view(), a.sheet()),

@@ -17,7 +17,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 use tide_core::dir::{self, size_words, Item};
 use tide_core::kind::Kind;
-use tide_core::{diff, marks, now, paths, pics, rules, table};
+use tide_core::{diff, marks, now, paths, pics, rules};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 pub type Hand = Rc<dyn Fn(&mut App) -> After>;
@@ -489,7 +489,7 @@ impl App {
                 match crate::pics_win::resize(f, size, to, into, place) { Ok(p) => out.push(p), Err(e) => bad = Some(format!("{}: {e}", file_name(f))) }
             }
             (out, bad)
-        }, |a, (v, bad)| { if let Some(e) = bad { a.say(&e, false) } if !v.is_empty() { a.work.push(Job::Op(Op::Made(v))) } });
+        }, |a, (v, bad)| { if let Some(e) = bad { a.say(&e, false) } if !v.is_empty() { a.swap = Some(a.chosen()); a.work.push(Job::Op(Op::Made(v))) } });
     }
     pub fn compare(&mut self) {
         let v: Vec<Item> = self.picked().into_iter().filter(|i| !i.dir).collect();

@@ -180,6 +180,10 @@ pub struct App {
     pub pending: Option<(String, Rc<dyn Fn(&mut App, PathBuf) -> After>)>,
     /// More that is to be undone, one after another.
     pub queue: Vec<Done>,
+    /// What was selected when something new was asked for that takes its place.
+    pub swap: Option<Vec<PathBuf>>,
+    /// The tree has yet to be turned to where one is.
+    pub turn_tree: bool,
     pub redo: Rc<RefCell<Vec<Done>>>,
     redoing: bool,
     pub piles: Rc<RefCell<Piles>>,
@@ -316,7 +320,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, piles: Default::default(), read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], pin_heads: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, on_top: false, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
+            swap: None, turn_tree: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, piles: Default::default(), read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], pin_heads: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, on_top: false, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
             query: Edit::default(), field: false, rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: walk::drives(), open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -330,6 +334,7 @@ impl App {
         let p = Piles::load();
         *a.stash.borrow_mut() = p.all[p.now].1.clone();
         *a.piles.borrow_mut() = p;
+        a.sift_piles();
         a
     }
     /// Another window beside this one, which starts with everything already fetched here.
@@ -608,7 +613,10 @@ impl App {
     /// Two clicks on a line put it back where it was in the beginning.
     pub fn loose(&mut self, g: Grip) { self.press = None; self.reset(&[g.key()]); }
     fn want_trail(&mut self) {
-        let (true, Place::Dir(d)) = (self.shape == View::Columns, &self.place) else { return };
+        let Place::Dir(d) = &self.place else { return };
+        // The tree opens down to where one is.
+        if crate::prefs::has(&self.prefs.parts, "tree") && self.work.knows(d) { for p in d.ancestors().skip(1) { self.branches.insert(p.to_path_buf()); } for p in &self.branches { self.work.push(Job::Trail(p.clone())); } self.turn_tree = true; }
+        if self.shape != View::Columns { return; }
         for p in d.ancestors().skip(1).take(12) { self.work.push(Job::Trail(p.to_path_buf())); }
     }
     /// The folder an action on "this" is about: the selected one, the open one, or the one a file is in.
@@ -839,6 +847,7 @@ impl App {
                 // Something new was done, so what was undone before can't be done again on top of it.
                 if can && !redone { self.redo.borrow_mut().clear(); }
                 if let Some(d) = &d { self.rejoin(&d.went()); }
+                if self.swap.take().is_some_and(|v| d.is_some() && v == self.chosen()) { self.sel.clear(); self.cur = None; }
                 match &d {
                     Some(Done::Binned(v)) => { let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { h.retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
                     Some(d) => {
@@ -979,6 +988,17 @@ impl App {
     pub fn stash_add(&mut self, v: Vec<PathBuf>) {
         for p in v { let mut s = self.stash.borrow_mut(); if !s.contains(&p) { s.push(p) } }
         self.keep_piles();
+    }
+    /// What was thrown away meanwhile leaves the stashes. A drive that isn't there now may come back, so its files stay.
+    fn sift_piles(&mut self) {
+        let v: Vec<PathBuf> = self.piles.borrow().all.iter().flat_map(|p| p.1.clone()).collect();
+        if v.is_empty() { return; }
+        self.work.later(move |_| v.into_iter().filter(|p| p.ancestors().last().is_some_and(|r| !r.starts_with(r"\\") && r.is_dir()) && !tide_core::dir::here(p)).collect::<Vec<_>>(), |a, gone| {
+            if gone.is_empty() { return; }
+            a.stash.borrow_mut().retain(|p| !gone.contains(p));
+            for x in &mut a.piles.borrow_mut().all { x.1.retain(|p| !gone.contains(p)) }
+            a.keep_piles();
+        });
     }
     /// The stashes are there again after a restart.
     pub fn keep_piles(&self) { { let mut p = self.piles.borrow_mut(); let n = p.now; p.all[n].1 = self.stash.borrow().clone(); p.save(); } NUDGE.set(true); }

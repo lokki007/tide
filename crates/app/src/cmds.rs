@@ -104,7 +104,7 @@ impl App {
             "new-folder" => match self.here() { Some(d) => self.work.push(Job::Op(Op::Folder(d))), None => self.say("Open a folder first", false) },
             "new-text" => match self.here() { Some(d) => self.work.push(Job::Op(Op::Text(d))), None => self.say("Open a folder first", false) },
             "gather" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.work.push(Job::Op(Op::Gather(v))) } }
-            "twice" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.work.push(Job::Op(Op::Copy2(v))) } }
+            "twice" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.swap = Some(self.chosen()); self.work.push(Job::Op(Op::Copy2(v))) } }
             "move-to" | "copy-to" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.move_to(v, id == "move-to") } }
             "unpack" => { let v = self.work_on(); let v: Vec<_> = v.into_iter().filter(|i| !i.dir && tide_core::pack::opens(&i.name)).collect(); if let Some(v) = self.need(v, "Select a zip first") { for p in v { self.work.push(Job::Op(Op::Unpack(p, self.prefs.binzip))) } } }
             "zip" => { let v = self.work_on(); if let Some(v) = self.need(v, FIRST) { self.zip(v) } }
