@@ -183,6 +183,8 @@ pub struct App {
     sure: Option<PathBuf>,
     /// What comes up over the window for a moment.
     pub panel: Option<Panel>,
+    /// Counts what came up, so that an answer that comes late knows whether it is still wanted. And when a question came up by itself.
+    pub turn: u64, pub late: Option<Instant>,
     pub pending: Option<(String, Rc<dyn Fn(&mut App, PathBuf) -> After>)>,
     /// More that is to be undone, one after another.
     pub queue: Vec<Done>,
@@ -191,7 +193,8 @@ pub struct App {
     /// The tree has yet to be turned to where one is.
     pub turn_tree: bool,
     pub redo: Rc<RefCell<Vec<Done>>>,
-    redoing: bool,
+    /// What the first screen was made from.
+    laid: String,
     /// How far one is with reading the file that is looked at.
     pub read: Read,
     pub read_of: Option<PathBuf>,
@@ -336,7 +339,7 @@ pub struct App {
 impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
-            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
+            swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), laid: String::new(), turn: 0, late: None, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: Default::default(), seen_much: false, tiles: Default::default(), flat: Default::default(), hits: None, took: 0.0,
             query: Edit::default(), field: false, writing: None, slow: None, woke: Instant::now(), leap: (String::new(), Instant::now()), band_was: BTreeSet::new(), rows_at: Rect::default(), rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: vec![], open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
@@ -398,6 +401,7 @@ impl App {
         self.toast = None;
         (self.setting, self.naming, self.batch) = (None, None, None);
         (self.panel, self.offer, self.focus, self.binding, self.lifted, self.peeking) = (None, None, None, None, None, false);
+        self.turn += 1;
         self.queue.clear();
         // Nothing of what the window showed before may still be chosen, or still arrive.
         self.sel.clear();
@@ -527,12 +531,11 @@ impl App {
         if keep { self.prefs.save() } else { self.known = self.prefs.publish(); }
         match k {
             "words" => { self.work.reads.store(self.prefs.words, std::sync::atomic::Ordering::SeqCst); if !self.prefs.words { self.work.forget_words(); } }
-            "makers" => { self.who.clear(); self.flatten() }
+            "makers" => self.who.clear(),
             "loud" => if let Some(p) = self.player() { p.loud(self.prefs.loud / 100.0) },
             "lang" => crate::lang::set(&self.prefs.lang),
             "sums" => { self.sums.clear(); self.sum_asks.clear() }
             "git" => { self.gits.clear(); self.git_look() }
-            "blocks" => self.flatten(),
             "plain" => self.read.key = Default::default(),
             _ => {}
         }
@@ -552,7 +555,7 @@ impl App {
         self.say(&match n { 0 => format!("Already in {name}"), 1 => format!("Added to {name}"), n => format!("{n} folders added to {name}") }, false);
         self.recollect();
     }
-    fn coll_do(&mut self, d: CollDo) -> After {
+    pub fn coll_do(&mut self, d: CollDo) -> After {
         let at = |a: &App, id: &str| a.prefs.colls.iter().position(|c| c.id == id);
         match d {
             CollDo::Open(id) => { self.name_done(); self.opened = if self.opened.as_ref() == Some(&id) { None } else { Some(id) }; return After::None }
@@ -571,7 +574,7 @@ impl App {
                 let n = self.title(&Place::Coll(id.clone()));
                 let c = self.prefs.colls.remove(i);
                 if self.place == Place::Coll(id) { self.enter_place(Place::Home, None); self.setting = Some(Sec::Colls); }
-                let no = self.can_undo(Done::Coll(i, c));
+                let no = self.can_undo(Done::Coll(i, c, None));
                 self.say(&format!("{n} is off the list. Its folders and files are untouched"), false);
                 if let Some(t) = &mut self.toast { t.2 = Some(no); }
             },
@@ -584,7 +587,7 @@ impl App {
                 let was = self.prefs.colls[i].clone();
                 let t = was.label(n);
                 self.prefs.colls[i].from.remove(n);
-                let no = self.can_undo(Done::Coll(i, was.clone()));
+                let no = self.can_undo(Done::Coll(i, was.clone(), Some(n)));
                 self.say(&format!("{t} is no longer part of {}", was.name), false);
                 if let Some(t) = &mut self.toast { t.2 = Some(no); }
             },
@@ -685,18 +688,23 @@ impl App {
         self.told(t);
     }
     fn flatten(&mut self) {
+        self.laid = format!("{} {}", self.prefs.blocks, self.prefs.makers);
         let keep: Vec<PathBuf> = if self.place == Place::Home && self.hits.is_none() { self.chosen() } else { vec![] };
         let there = self.over_there(|a| a.chosen()).unwrap_or_default();
         self.flat = Rc::new(self.blocks().iter().flat_map(|b| self.tiles[b.0].iter()).cloned().collect());
         if self.place == Place::Home && self.hits.is_none() { self.reselect(&keep); }
         self.over_there(|a| if a.place == Place::Home && a.hits.is_none() { a.reselect(&there) });
     }
+    /// The rows and the picture are made from the same blocks, whoever changed them: a switch, another window, or a file with settings.
+    pub fn laid_out(&mut self) { if self.laid != format!("{} {}", self.prefs.blocks, self.prefs.makers) { self.flatten() } }
     /// The same list, shared: drawing holds on to it without a copy.
     pub fn held_rows(&self) -> Rc<Vec<Item>> { self.hits.as_ref().unwrap_or(if self.place == Place::Home { &self.flat } else { &self.items }).clone() }
     pub fn rows(&self) -> &[Item] {
         if let Some(h) = &self.hits { h } else if self.place == Place::Home { &self.flat } else { &self.items }
     }
     pub fn chosen(&self) -> Vec<PathBuf> { if self.unseen { return vec![]; } let r = self.rows(); self.sel.iter().filter_map(|&i| r.get(i)).map(|i| i.path.clone()).filter(|p| !p.starts_with("tide:clear")).collect() }
+    /// The same for what changes files. The best result of a search is not something a person chose.
+    pub fn meant_ones(&self) -> Vec<PathBuf> { if self.query.s.is_empty() || self.meant { self.chosen() } else { vec![] } }
     fn reselect(&mut self, keep: &[PathBuf]) {
         let r = self.rows();
         let mut left: std::collections::HashSet<&PathBuf> = keep.iter().collect();
@@ -855,7 +863,7 @@ impl App {
                         paths::Found::Gone => { self.say("Not found on any drive", false); let last = q.trim_matches(['"', '\\', '/', ' ']).rsplit(['\\', '/']).next().unwrap_or("").to_string(); self.query = Edit::new(&last); self.field = true; self.asks(); }
                     }
                 },
-                News::Did(r) => self.did(r),
+                News::Did(r, back) => self.did(r, back),
                 // A window out of sight reads its folder again when it is shown.
                 News::Changed => if self.open.to > 0.0 { self.reload_all() },
                 News::Kept(d) => self.unspoilt(d),
@@ -877,8 +885,8 @@ impl App {
             }
     }
     /// Something was done with files, or could not be.
-    pub fn did(&mut self, r: Result<(Option<Done>, String), String>) {
-        let redone = std::mem::take(&mut self.redoing);
+    /// `back`: it was something taken back, or done again after that.
+    pub fn did(&mut self, r: Result<(Option<Done>, String), String>, back: bool) {
         match r {
             Ok((Some(d @ Done::Undone(..)), words)) => {
                 self.redo.borrow_mut().push(d.clone());
@@ -890,14 +898,14 @@ impl App {
             Ok((d, words)) => {
                 let can = d.is_some();
                 // Something new was done, so what was undone before can't be done again on top of it.
-                if can && !redone { self.redo.borrow_mut().clear(); }
+                if can && !back { self.redo.borrow_mut().clear(); }
                 if let Some(d) = &d { self.rejoin(&d.went()); }
                 if self.swap.take().is_some_and(|v| d.is_some() && v == self.chosen()) { self.sel.clear(); self.cur = None; }
                 match d.as_ref().map(Done::bare) {
                     Some(Done::Binned(v)) => { let gone = |p: &PathBuf| v.iter().any(|v| &v.0 == p); let clean = |a: &mut App| if let Some(h) = &mut a.hits { Rc::make_mut(h).retain(|i| !gone(&i.path)); a.sel.clear(); a.cur = None; }; clean(self); self.over_there(clean); }
                     Some(d) => {
                         if let Some(p) = d.shows() { self.want = Some(p) }
-                        if let (Some(p), false) = (d.to_name().cloned(), redone) { if self.hits.is_none() && self.here().as_deref() == p.parent() { self.sel.clear(); self.cur = None; self.start_rename(&p); self.want = Some(p); } }
+                        if let (Some(p), false) = (d.to_name().cloned(), back) { if self.hits.is_none() && self.here().as_deref() == p.parent() { self.sel.clear(); self.cur = None; self.start_rename(&p); self.want = Some(p); } }
                     }
                     None => {}
                 }
@@ -905,9 +913,9 @@ impl App {
                 let can = can && !matches!(d, Some(Done::Fixed(_)));
                 let no = d.map(|d| self.can_undo(d)).filter(|_| can);
                 if !words.is_empty() { self.say(&words, false); if let Some(t) = &mut self.toast { t.2 = no; } }
-                self.next_undo();
+                if back { self.next_undo(); }
             }
-            Err(e) => { self.wait_on(); if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e, false) } }
+            Err(e) => { if back { self.wait_on(); } if !e.is_empty() && e != tide_core::pack::STOPPED { self.say(&e, false) } }
         }
         NUDGE.set(true);
         self.reload_all();
@@ -1019,6 +1027,8 @@ impl App {
             (self.within, self.group, self.hit_order) = (false, Group::All, None);
             self.work.quiet();
             self.hits = None; self.sel.clear(); self.cur = None; self.see(); return; }
+        // What was chosen among the answers to other words is not chosen among these.
+        if q != self.answered { self.meant = false; }
         self.scroll = Spring::default();
         if paths::read(&q).is_none() { let d = match &self.place { Place::Dir(d) if self.within => vec![d.clone()], Place::Coll(id) if self.within => self.prefs.coll(id).map(|c| c.paths()).unwrap_or_default(), _ => vec![] }; self.work.search(Quest { q, within: d, group: self.group, sort: self.hit_order }); }
     }
@@ -1090,7 +1100,7 @@ impl App {
             // Only past the middle, or two of different heights would change places for ever.
             let down = me.is_some_and(|m| m < r.y);
             if down && y < r.y + r.h * 0.4 || !down && y > r.y + r.h * 0.6 { return; }
-            if let Some(i) = self.prefs.pins.iter().position(|x| x == &p) { let x = self.prefs.pins.remove(i); let j = self.prefs.pins.iter().position(|x| x == q).unwrap_or(0) + down as usize; self.prefs.pins.insert(j, x); }
+            if let Some(i) = self.prefs.pins.iter().position(|x| x == &p) { let x = self.prefs.pins.remove(i); let j = self.prefs.pins.iter().position(|x| x == q).map_or(i, |j| j + down as usize); self.prefs.pins.insert(j.min(self.prefs.pins.len()), x); }
         }
     }
     pub fn paste(&mut self) -> After {
@@ -1106,24 +1116,33 @@ impl App {
             Some(p) => self.ask_where(self.query.text(), t, p), None => { self.query = Edit::new(t.lines().next().unwrap_or("")); self.field = true; self.asks() } }
     }
     /// Takes back the last thing, or the very one a message offered.
-    pub fn redo_goes(&mut self) { self.redoing = true; self.toast = None }
     pub fn undo_last(&mut self, which: Option<u64>) {
+        // Several are being taken back one after another; a new one must not come in between.
+        if !self.queue.is_empty() { return; }
         let d = { let mut u = self.undo.borrow_mut(); match which { Some(n) => u.iter().position(|x| x.0 == n).map(|i| u.remove(i)), None => u.pop() } };
         match d { Some((_, d @ Done::Coll(..))) => self.uncoll(d), Some((_, d)) => { self.toast = None; self.work.push(Job::Op(Op::Undo(d))) } None => self.say("Nothing to undo here", false) }
     }
     /// Brings back a collection, or the folder that was taken out of it.
     pub fn uncoll(&mut self, d: Done) {
-        let Done::Coll(i, c) = d else { return };
+        let Done::Coll(i, c, one) = &d else { return };
+        let (i, one, c) = (*i, *one, c.clone());
         self.toast = None;
-        let n = c.name.clone();
-        // Taken away as a whole, or only one of its folders.
-        let whole = match self.prefs.colls.iter_mut().find(|x| x.id == c.id) { Some(x) => { x.from = c.from; false } None => { self.prefs.colls.insert(i.min(self.prefs.colls.len()), c); true } };
+        let name = c.name.clone();
+        // Taken away as a whole, or only one of its folders. What else was changed since stays.
+        let words = match (self.prefs.colls.iter_mut().find(|x| x.id == c.id), one) {
+            (Some(x), Some(n)) => { if let Some(s) = c.from.get(n).filter(|s| !x.from.iter().any(|y| y.path == s.path)) { x.from.insert(n.min(x.from.len()), s.clone()) } format!("{name} has its folder back") }
+            (None, None) => { self.prefs.colls.insert(i.min(self.prefs.colls.len()), c); format!("{name} is back") }
+            (Some(_), None) => format!("{name} is back"),
+            (None, Some(_)) => return self.say("This collection is not there any more", false),
+        };
+        self.redo.borrow_mut().push(d);
         self.recollect();
-        self.say(&if whole { format!("{n} is back") } else { format!("{n} has its folder back") }, false);
+        self.say(&words, false);
     }
     /// Copies or moves to the folder on the other side.
     pub fn send(&mut self, v: Vec<PathBuf>, cut: bool) {
         if v.is_empty() { return; }
+        if self.in_bin() { return self.say("Put it back first", false); }
         match self.over_there(|a| a.here()).flatten() { Some(d) => self.work.push(Job::Op(Op::Put(v, d, cut))), None => self.say(if self.other.is_some() { "Open a folder on the other side first" } else { "Show two folders side by side first" }, false) }
     }
 
@@ -1144,7 +1163,7 @@ impl App {
         self.batch = Some(Batch { files, find: Edit::default(), with: Edit::default(), second: true, start: 1 });
         // When pictures were taken stands inside them, so that comes a moment later.
         let v: Vec<PathBuf> = v.into_iter().filter(|i| i.kind == Kind::Picture).map(|i| i.path).take(5000).collect();
-        if !v.is_empty() { self.work.later(move |_| v.into_iter().filter_map(|p| { let t = pics::facts(&p)?.taken?; Some((p, t)) }).collect::<HashMap<_, _>>(), |a, t| if let Some(b) = &mut a.batch { for f in &mut b.files { f.1.taken = t.get(&f.0).copied(); } }); }
+        if !v.is_empty() { self.work.later(move |_| v.into_iter().filter_map(|p| { let t = pics::facts(&p)?.taken?; Some((p, t)) }).collect::<HashMap<_, _>>(), |a, t| if let Some(b) = &mut a.batch { for f in &mut b.files { if let Some(t) = t.get(&f.0) { f.1.taken = Some(*t) } } }); }
     }
     pub fn start_rename(&mut self, p: &Path) {
         let (n, dir) = (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), self.rows().iter().find(|r| r.path == p).is_some_and(|i| i.dir));
@@ -1214,7 +1233,7 @@ impl App {
             Act::Views => self.picking = !self.picking,
             Act::View(v) => self.view_to(v),
             // The best search result is not something a person chose.
-            Act::Across(cut) => if self.query.s.is_empty() || self.meant { let v = self.chosen(); self.send(v, cut) },
+            Act::Across(cut) => { let v = self.meant_ones(); self.send(v, cut) }
             Act::NewWindow => return After::New(self.place.clone(), None),
             Act::Grip(_) | Act::Slide(..) | Act::Pan | Act::Take(_) | Act::Nothing => {}
             Act::Setup(s) => self.setup(s),
@@ -1249,7 +1268,7 @@ impl App {
                 self.copy_paths(&v);
             }
             Act::Terminal => if let Some(d) = self.target() { self.shell_at(&d) },
-            Act::Stash => { let v = self.chosen(); if !v.is_empty() { self.stash_add(v) } }
+            Act::Stash => { let v = self.chosen(); if self.in_bin() { self.say("Put it back first", false) } else if !v.is_empty() { self.stash_add(v) } }
             Act::StashItem(i) => { let p = self.stash.borrow().get(i).cloned(); if let Some(p) = p { self.reach(p) } }
             Act::StashClear => { self.stash.borrow_mut().clear(); self.keep_stash() }
             Act::Big => self.big = !self.big && self.cur.is_some(),

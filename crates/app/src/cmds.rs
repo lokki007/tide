@@ -103,13 +103,13 @@ impl App {
             "agents" => { if !self.prefs.makers { self.say("Switch on “Say which AI agent made a file” in the settings under Privacy first", false) } else { self.go(Place::Agents, None) } }
             "large-old" => self.go(Place::Clear(3), None),
             "rename" => if self.sel.len() > 1 { if !self.in_bin() { self.many() } } else if let Some(p) = self.sel.first().copied().or(self.cur).and_then(|c| self.rows().get(c)).map(|i| i.path.clone()).filter(|p| !unreal(p) && p.parent().is_some()) { if self.in_bin() { self.say("Put it back first", false) } else { self.start_rename(&p) } },
-            "delete" => { let v = self.chosen(); if v.is_empty() {} else if self.in_bin() { self.for_good(v) } else { self.work.push(Job::Op(Op::Bin(v))) } }
+            "delete" => { let v = self.meant_ones(); if v.is_empty() {} else if self.in_bin() { self.for_good(v) } else { self.work.push(Job::Op(Op::Bin(v))) } }
             "open-with" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| !i.dir).collect(); if let Some(v) = self.need(v, "Select a file first") { return After::With(v[0].clone()) } }
             "props" => { let v = match self.chosen() { v if v.is_empty() => self.here().into_iter().collect(), v => v }; if !v.is_empty() && !self.in_bin() { return After::Props(v) } }
             "undo" => if self.query.s.is_empty() || self.offers().is_some() { self.undo_last(None) },
             "redo" => self.redo_last(),
             "done" => self.history(),
-            "copy" | "cut" => { if self.in_bin() && id == "cut" { self.say("Put it back first", false); return After::None; } let v = self.chosen(); if !v.is_empty() { self.say(&format!("{} {}", if v.len() == 1 { v[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{} items", v.len()) }, if id == "copy" { "copied" } else { "ready to move" }), false); return After::Clip(v, id == "cut") } }
+            "copy" | "cut" => { if self.in_bin() { self.say("Put it back first", false); return After::None; } let v = if id == "cut" { self.meant_ones() } else { self.chosen() }; if !v.is_empty() { self.say(&format!("{} {}", if v.len() == 1 { v[0].file_name().unwrap_or_default().to_string_lossy().into_owned() } else { format!("{} items", v.len()) }, if id == "copy" { "copied" } else { "ready to move" }), false); return After::Clip(v, id == "cut") } }
             "paste" => return self.paste(),
             "new-folder" => match self.here() { Some(d) => self.work.push(Job::Op(Op::Folder(d))), None => self.say("Open a folder first", false) },
             "new-text" => match self.here() { Some(d) => self.work.push(Job::Op(Op::Text(d))), None => self.say("Open a folder first", false) },

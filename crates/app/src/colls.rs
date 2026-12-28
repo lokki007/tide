@@ -52,13 +52,16 @@ pub fn shots(v: &[Coll]) -> Option<&Coll> { v.iter().find(|c| c.id == "shots").o
 /// with the same name at the top of other drives.
 pub fn found() -> Vec<Coll> {
     use windows::Win32::UI::Shell::*;
+    // A check with a place of its own never gets to know the folders of the person at this PC.
+    let checked = std::env::var_os("TIDE_STORE").is_some();
     let known = |id: &windows::core::GUID| unsafe {
+        if checked { return None; }
         let s = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
         let t = s.to_string().ok();
         windows::Win32::System::Com::CoTaskMemFree(Some(s.0 as _));
         t.map(PathBuf::from)
     };
-    let drives: Vec<PathBuf> = tide_core::walk::drives().into_iter().filter(|d| d.fixed).map(|d| d.root.into()).collect();
+    let drives: Vec<PathBuf> = tide_core::walk::drives().into_iter().filter(|d| d.fixed && !checked).map(|d| d.root.into()).collect();
     let make = |id: &str, name: &str, icon: usize, only: Group, deep: bool, first: Vec<Option<PathBuf>>, also: &str| {
         let mut c = Coll { only, deep, ..Coll::new(id.into(), name, icon) };
         for p in first.into_iter().flatten().chain(drives.iter().map(|d| d.join(also))) { if p.is_dir() { c.add(p); } }

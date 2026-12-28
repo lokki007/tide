@@ -219,7 +219,7 @@ impl App {
         self.read_up();
         let whole = rows.iter().any(|e| e.does == Does::Go(Own::Windows));
         self.stirred = false;
-        self.panel = Some(Panel::Menu(Menu { about, v, back, whole, strip, rows, open: None, at: None, tops: [0.0; 2], from: self.mouse, wish: None, grow: Spring::between(0.0, 1.0) }));
+        self.bring(Panel::Menu(Menu { about, v, back, whole, strip, rows, open: None, at: None, tops: [0.0; 2], from: self.mouse, wish: None, grow: Spring::between(0.0, 1.0) }));
     }
     pub fn files_menu(&mut self, v: Vec<PathBuf>) {
         if v.is_empty() || v.iter().any(|p| unreal(p)) { return; }

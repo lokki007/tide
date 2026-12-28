@@ -1,0 +1,49 @@
+#!/bin/bash
+# What comes late, or twice, or while something else is up, never lands on the wrong thing.
+# Usage: tools/check-late.sh <scratch folder> <any 32-bit .bmp>
+export LC_ALL=C.UTF-8 MSYS2_ARG_CONV_EXCL='*'
+cd "$(dirname "$0")/.." || exit 1
+S="$(cygpath -u "$1")"; BMP="$(cygpath -w "$2")"; [ -d "$S" ] || { echo "no such folder: $1"; exit 1; }
+P="$S/late-$$"; mkdir -p "$P"; bad=0
+# T <own folder> <commands>: every part has settings and files of its own, so they can run side by side.
+T() { local d="$1"; shift; TIDE_STORE="$(cygpath -w "$P/$d/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1100x700@1 "$BMP" "$@" 2>&1; }
+new() { mkdir -p "$P/$1/store" "$P/$1/a" "$P/$1/b" "$P/$1/c"; printf 'version=3\ntoured=yes\ncolls=own\n' > "$P/$1/store/tide.txt"; W="$(cygpath -w "$P/$1")"; }
+there() { (cd "$P/$1" && find a b c -type f | LC_ALL=C sort | tr '\n' ' '); }
+ok() { echo "ok   $1"; }; no() { echo "BAD  $1: $2"; touch "$P/bad"; }
+is() { [ "$2" = "$3" ] && ok "$1" || no "$1" "$3"; }
+says() { grep -qF -- "$2" <<<"$3" && ok "$1" || no "$1" "$3"; }
+never() { grep -qF -- "$2" <<<"$3" && no "$1" "$3" || ok "$1"; }
+
+late() {
+    new late; echo x > "$P/late/a/p.jpg"; echo x > "$P/late/a/q.pdf"
+    printf 'coll=downloads|all|no|0|Downloads\nfrom=7fc9b8|%s\\a\n' "$W" >> "$P/late/store/tide.txt"
+    O=$(T late "go $W\\a" "wait 300" "run sort-downloads" "key ctrl+shift+50" "wait 700" "panel")
+    says "a question that comes late does not take the place of another" "panel list box" "$O"
+    O=$(T late "go $W\\a" "wait 300" "run sort-downloads" "wait 250" "key 0D" "panel" "wait 600" "key 0D" "done" "panel")
+    says "a key on its way to the window answers no question" "panel plan" "$O"; is "and a moment later it does" "" "$(cd "$P/late/a" && ls -p | grep -v /)"
+}
+back() {
+    new back; for n in one two three; do echo $n > "$P/back/a/$n.txt"; done
+    local R=("go $W\\a" "wait 300" "pick one.txt" "key 71" "key ctrl+41" "type uno.txt" "key 0D" "done" "wait 200" "pick two.txt" "key 71" "key ctrl+41" "type dos.txt" "key 0D" "done" "wait 200" "run done" "wait 100" "key 28" "key 0D" "panel")
+    O=$(T back "${R[@]}" "put $W\\a\\three.txt|$W\\b" "done" "key 0D" "done" "say x")
+    says "undoing several only takes back what was named" "Something else was done meanwhile" "$O"; is "and leaves everything" "a/dos.txt a/three.txt a/uno.txt b/three.txt " "$(there back)"
+    mv "$P/back/a/dos.txt" "$P/back/a/two.txt"; mv "$P/back/a/uno.txt" "$P/back/a/one.txt"
+    O=$(T back "${R[@]}" "key 0D" "done" "wait 300" "undo"); is "with nothing in between all of it goes back" "a/one.txt a/three.txt a/two.txt b/three.txt " "$(there back)"; says "and can be done again" 'undo [] redo 2' "$O"
+}
+colls() {
+    new colls; printf 'coll=mine|all|no|0|Mine\nfrom=7fc9b8|%s\\a\nfrom=e0a458|%s\\b\n' "$W" "$W" >> "$P/colls/store/tide.txt"
+    O=$(T colls "setup colls" "open mine" "wait 200" "press Coll(Drop(\"mine\", 0" "wait 100" "add mine $W\\c" "wait 100" "key ctrl+5A" "wait 100" "colls" "wait 50" "run redo" "wait 100" "colls")
+    A=$(grep '^coll mine' <<<"$O" | head -1); Z=$(grep '^coll mine' <<<"$O" | tail -1)
+    is "undo gives a collection its folder back and keeps the new one" 3 "$(grep -oE '\\\\[abc]"' <<<"$A" | wc -l)"; is "and that can be done again" 2 "$(grep -oE '\\\\[abc]"' <<<"$Z" | wc -l)"
+}
+words() {
+    new words; for n in alpha.txt alphabet.txt; do echo $n > "$P/words/a/$n"; done
+    O=$(T words "go $W\\a" "wait 300" "type alpha" "wait 700" "press Narrow(true" "wait 700" "pick alpha.txt" "type b" "run delete" "done" "say x"); is "Delete right after another letter leaves the old answers alone" "a/alpha.txt a/alphabet.txt " "$(there words)"
+}
+blocks() {
+    new blocks; O=$(T blocks "place home" "wait 900" "set blocks landed" "wait 50" "names" "setup lists" "wait 50" "run home" "names")
+    says "the first screen is made again" "names" "$O"
+}
+for f in late back colls words blocks; do $f > "$P/$f.out" & done; wait
+cat "$P"/*.out; [ -e "$P/bad" ] || echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"
+[ -e "$P/bad" ]; r=$?; rm -rf "${P:?}"; exit $((1 - r))

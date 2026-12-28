@@ -7,13 +7,14 @@ use crate::gfx::*;
 use crate::lang::tr;
 use crate::locks::Holder;
 use crate::prefs::{By, Field, FIELDS};
+use crate::set::CollDo;
 use crate::shell::{self, Done, Op};
 use crate::view::V;
 use crate::work::{Job, Place};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tide_core::dir::{self, size_words, Item};
 use tide_core::{marks, now, paths, rules};
 
@@ -80,8 +81,17 @@ impl App {
     }
     pub fn list(&mut self, id: &'static str, title: &str, hint: &str, from: Option<(f32, f32)>, make: impl Fn(&mut App, &str) -> Vec<Line> + 'static) {
         let make: Rc<dyn Fn(&mut App, &str) -> Vec<Line>> = Rc::new(make);
-        self.panel = Some(Panel::List(List { id, title: title.into(), hint: hint.into(), edit: Edit::default(), make: make.clone(), lines: vec![], extra: vec![], at: 0, top: 0, from, fits: 12 }));
+        self.bring(Panel::List(List { id, title: title.into(), hint: hint.into(), edit: Edit::default(), make: make.clone(), lines: vec![], extra: vec![], at: 0, top: 0, from, fits: 12 }));
         self.relist(false);
+    }
+    /// Brings something up over the window. Nothing that was pressed or pointed at before is about this.
+    pub fn bring(&mut self, p: Panel) { self.turn += 1; (self.press, self.late) = (None, None); self.hot.clear(); self.panel = Some(p); }
+    /// Like `later`, for an answer that comes up as a question. It is dropped when something else came up meanwhile, and keys that were
+    /// on their way to the window don't answer it.
+    fn asked<R: Send + 'static>(&mut self, f: impl FnOnce(&std::sync::Arc<crate::work::Work>) -> R + Send + 'static, then: impl FnOnce(&mut App, R) + Send + 'static) {
+        self.turn += 1;
+        let t = self.turn;
+        self.work.later(f, move |a, r| if a.turn == t && a.panel.is_none() { then(a, r); if a.panel.is_some() { a.late = Some(Instant::now()) } });
     }
     /// Makes the lines again, for other words or after one of them changed something.
     pub fn relist(&mut self, keep: bool) {
@@ -98,15 +108,20 @@ impl App {
         }).collect();
         if !low.is_empty() { v.sort_by_key(|x| -x.0); }
         if let Some(Panel::List(l)) = &mut self.panel {
+            let at = l.line(l.at).map(|x| (x.text.clone(), x.note.clone()));
+            let had: Vec<String> = l.lines.iter().map(|x| x.text.clone()).collect();
             l.lines = v.into_iter().map(|x| x.1).collect();
+            // Other lines stand there now, so a press on the old ones means none of them.
+            if !had.iter().eq(l.lines.iter().map(|x| &x.text)) { self.press = None; self.hot.clear(); }
             if !keep { l.at = 0; l.top = 0; l.extra.clear(); }
+            else if let Some(i) = l.lines.iter().chain(&l.extra).position(|x| at.as_ref().is_some_and(|a| *a == (x.text.clone(), x.note.clone()))) { l.at = i }
             l.at = l.at.min((l.lines.len() + l.extra.len()).saturating_sub(1));
         }
     }
     pub fn ask(&mut self, title: &str, help: &str, text: Option<&str>, go: &str, done: impl Fn(&mut App, &str) -> After + 'static) {
-        self.panel = Some(Panel::Ask(Ask { title: title.into(), help: help.into(), edit: text.map(|t| { let mut e = Edit::new(t); e.from = 0; e }), go: go.into(), done: Rc::new(done) }));
+        self.bring(Panel::Ask(Ask { title: title.into(), help: help.into(), edit: text.map(|t| { let mut e = Edit::new(t); e.from = 0; e }), go: go.into(), done: Rc::new(done) }));
     }
-    pub fn plan(&mut self, title: &str, help: &str, rows: Vec<(String, String)>, go: &str, done: impl Fn(&mut App) -> After + 'static) { self.panel = Some(Panel::Sheet(Sheet::Plan { title: title.into(), help: help.into(), rows, go: go.into(), done: Rc::new(done), top: 0 })); }
+    pub fn plan(&mut self, title: &str, help: &str, rows: Vec<(String, String)>, go: &str, done: impl Fn(&mut App) -> After + 'static) { self.bring(Panel::Sheet(Sheet::Plan { title: title.into(), help: help.into(), rows, go: go.into(), done: Rc::new(done), top: 0 })); }
     pub fn shut(&mut self) -> After {
         if matches!(self.panel, Some(Panel::Sheet(Sheet::Tour(_)))) && !self.prefs.toured {
             self.set("toured", "yes", true);
@@ -128,6 +143,7 @@ impl App {
         (x.go)(self)
     }
     pub fn panel_do(&mut self, o: On) -> After {
+        if matches!(o, On::Go) && self.late.is_some_and(|t| t.elapsed().as_millis() < 500) { return After::None; }
         match (o, &mut self.panel) {
             (On::Shade | On::No, _) => return self.shut(),
             (On::Line(i), _) => return self.run_line(i),
@@ -137,7 +153,9 @@ impl App {
             (On::Go, Some(Panel::Sheet(Sheet::Locked { files, by: Some(by), asking }))) => {
                 *asking = true;
                 let (by, f): (Vec<Holder>, _) = (by.iter().filter(|h| h.can_ask).cloned().collect(), files.clone());
-                self.work.later(move |_| { let r = crate::locks::ask_to_close(&by, Duration::from_secs(12)); (r, crate::locks::who(&f)) }, |a, (r, by)| {
+                let t = self.turn;
+                self.work.later(move |_| { let r = crate::locks::ask_to_close(&by, Duration::from_secs(12)); (r, crate::locks::who(&f)) }, move |a, (r, by)| {
+                    if a.turn != t { if let Err(e) = r { a.say(&e, false) } return; }
                     if let Some(Panel::Sheet(Sheet::Locked { by: b, asking, .. })) = &mut a.panel { *asking = false; let free = by.is_empty(); *b = Some(by); if free { a.panel = None; a.say("The file is free now", false); return; } }
                     if let Err(e) = r { a.say(&e, false) }
                 });
@@ -223,11 +241,10 @@ impl App {
     pub fn neighbours(&mut self, d: PathBuf) {
         let Some(up) = d.parent().map(Path::to_path_buf) else { return };
         let from = Some((self.mouse.0 - 30.0, 60.0));
-        let seen: Rc<std::cell::RefCell<Vec<Item>>> = Default::default();
         self.list("beside", &format!("In {}", file_name(&up)), "Find one", from, |_, _| vec![]);
-        let _ = seen;
+        let t = self.turn;
         self.work.later(move |_| { let mut v = dir::list(&up).unwrap_or_default(); v.retain(|i| i.dir && !i.hidden); dir::sort(&mut v, dir::Sort::Name); v }, move |a, v| {
-            if !matches!(&a.panel, Some(Panel::List(l)) if l.id == "beside") { return; }
+            if a.turn != t { return; }
             if let Some(Panel::List(l)) = &mut a.panel { let d = d.clone(); l.make = Rc::new(move |_, _| v.iter().map(|i| { let here = i.path == d; let mut l = App::folder_line(i.path.clone(), |a, p| { a.go(Place::Dir(p), None); After::None }).note(""); l.on = here.then_some(true); l }).collect()); }
             a.relist(false);
         });
@@ -253,9 +270,10 @@ impl App {
             let u = a.undo.borrow();
             let n = u.len();
             if n == 0 { return vec![Line::new("", "Nothing to undo here", |_| After::None)]; }
-            u.iter().enumerate().rev().take(60).map(|(i, (no, d))| { let (no, after) = (*no, n - 1 - i); let l = Line::new("\u{E7A7}", d.said(), move |a| {
+            u.iter().enumerate().rev().take(60).map(|(i, (no, d))| { let (no, after, ids) = (*no, n - 1 - i, u[i..].iter().map(|x| x.0).collect::<Vec<_>>()); let l = Line::new("\u{E7A7}", d.said(), move |a| {
                 if after == 0 { a.undo_last(Some(no)); return After::None; }
-                a.ask("Undo this one and what came after it?", &if after == 1 { "One newer thing is undone first.".to_string() } else { format!("{after} newer things are undone first, the last one first.") }, None, "Undo them all", move |a, _| { a.undo_to(no); After::None });
+                let ids = ids.clone();
+                a.ask("Undo this one and what came after it?", &if after == 1 { "One newer thing is undone first.".to_string() } else { format!("{after} newer things are undone first, the last one first.") }, None, "Undo them all", move |a, _| { a.undo_to(&ids); After::None });
                 After::None
             }); if after > 0 { l.note(format!("and {after} after it")) } else { l } }).collect()
         })
@@ -373,8 +391,9 @@ impl App {
         self.ask(&if v.len() == 1 { "Put it in a zip".to_string() } else { format!("Put {} items in one zip", v.len()) }, "The files stay where they are. The zip lands beside them.", Some(&stem.clone()), "Make the zip", move |a, t| { a.work.push(Job::Op(Op::Pack(v.clone(), Some(if t.is_empty() { stem.clone() } else { t.trim_end_matches(".zip").to_string() })))); After::None });
     }
     pub fn who_holds(&mut self, v: Vec<PathBuf>) {
-        self.panel = Some(Panel::Sheet(Sheet::Locked { files: v.clone(), by: None, asking: false }));
-        self.work.later(move |_| crate::locks::who(&v), |a, r| if let Some(Panel::Sheet(Sheet::Locked { by, .. })) = &mut a.panel { *by = Some(r) });
+        self.bring(Panel::Sheet(Sheet::Locked { files: v.clone(), by: None, asking: false }));
+        let t = self.turn;
+        self.work.later(move |_| crate::locks::who(&v), move |a, r| if let (true, Some(Panel::Sheet(Sheet::Locked { by, .. }))) = (a.turn == t, &mut a.panel) { *by = Some(r) });
     }
     pub fn sort_down(&mut self) {
         let dirs: Vec<PathBuf> = colls::downloads(&self.prefs.colls).map(|c| c.paths()).unwrap_or_default().into_iter().take(1).collect();
@@ -384,7 +403,7 @@ impl App {
     /// Puts the files of one folder into folders by their kind. Shown first, and undone in one go.
     pub fn sort_folder(&mut self, d: PathBuf) {
         let name = file_name(&d);
-        self.work.later(move |_| { let v: Vec<Item> = dir::list(&d).unwrap_or_default().into_iter().filter(|i| !i.dir && !i.hidden && i.name.to_lowercase() != "desktop.ini" && !matches!(tide_core::kind::ext(&i.name).to_lowercase().as_str(), "crdownload" | "part" | "tmp" | "download")).collect(); rules::by_kind(&v) }, move |a, p| {
+        self.asked(move |_| { let v: Vec<Item> = dir::list(&d).unwrap_or_default().into_iter().filter(|i| !i.dir && !i.hidden && i.name.to_lowercase() != "desktop.ini" && !matches!(tide_core::kind::ext(&i.name).to_lowercase().as_str(), "crdownload" | "part" | "tmp" | "download")).collect(); rules::by_kind(&v) }, move |a, p| {
             if p.is_empty() { return a.say("There is nothing to sort in there", false); }
             a.show_plan(&format!("Sort {name} by kind"), p)
         });
@@ -395,7 +414,7 @@ impl App {
         self.plan(title, &format!("{} files move. It can be undone in one go.", v.len()), rows, "Move them", move |a| { a.work.push(Job::Op(Op::Sort(v.clone()))); After::None })
     }
     pub fn empty_bin(&mut self) {
-        self.work.later(|_| crate::bin::size(), |a, (bytes, n)| {
+        self.asked(|_| crate::bin::size(), |a, (bytes, n)| {
             if n == 0 { return a.say("The Recycle Bin is empty", false); }
             a.ask("Empty the Recycle Bin?", &format!("{} items, {}. This can't be undone.", crate::view::thousands(n), size_words(bytes)), None, "Delete for good", |a, _| {
                 a.say("Emptying the Recycle Bin", false);
@@ -411,9 +430,9 @@ impl App {
     pub fn put_back(&mut self) {
         let v = self.chosen();
         if v.is_empty() { return self.say("Select something first", false); }
-        self.work.later(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t))), Err(e) => a.say(&e, false) } a.reload_all() });
+        self.work.later(move |_| crate::bin::put_back(&v), |a, r| { match r { Ok((d, t)) => a.did(Ok((Some(d), t)), false), Err(e) => a.say(&e, false) } a.reload_all() });
     }
-    pub fn convert(&mut self, files: Vec<PathBuf>) { self.panel = Some(Panel::Sheet(Sheet::Convert { files, size: 3, kind: 0, place: false })) }
+    pub fn convert(&mut self, files: Vec<PathBuf>) { self.bring(Panel::Sheet(Sheet::Convert { files, size: 3, kind: 0, place: false })) }
     fn converted(&mut self, files: Vec<PathBuf>, size: Option<u32>, kind: usize, place: bool) {
         let hwnd = self.hwnd;
         self.work.later(move |_| {
@@ -432,7 +451,7 @@ impl App {
             (out, bad)
         }, |a, (v, bad)| { if let Some(e) = bad { a.say(&e, false) } if !v.is_empty() { a.swap = Some(a.chosen()); a.work.push(Job::Op(Op::Made(v))) } });
     }
-    pub fn tour(&mut self) { self.setting = None; self.panel = Some(Panel::Sheet(Sheet::Tour(0))) }
+    pub fn tour(&mut self) { self.setting = None; self.bring(Panel::Sheet(Sheet::Tour(0))) }
     /// The search that is on screen, as a collection that is asked again each time.
     pub fn keep_search(&mut self) {
         let q = self.query.text().trim().to_string();
@@ -455,10 +474,23 @@ impl App {
         });
     }
     /// Does again what was undone last.
-    pub fn redo_last(&mut self) { let d = self.redo.borrow_mut().pop(); match d { Some(d) => { self.redo_goes(); self.work.push(Job::Op(Op::Undo(d))) } None => self.say("Nothing to do again", false) } }
-    /// Takes back everything down to this one, the last one first.
-    fn undo_to(&mut self, no: u64) {
-        let v: Vec<Done> = { let mut u = self.undo.borrow_mut(); let Some(i) = u.iter().position(|x| x.0 == no) else { return }; u.drain(i..).rev().map(|x| x.1).collect() };
+    pub fn redo_last(&mut self) {
+        let d = self.redo.borrow_mut().pop();
+        match d {
+            Some(Done::Coll(_, c, None)) => { self.coll_do(CollDo::Remove(c.id)); }
+            Some(Done::Coll(_, c, Some(n))) => if let Some(i) = c.from.get(n).and_then(|s| self.prefs.coll(&c.id)?.from.iter().position(|x| x.path == s.path)) { self.coll_do(CollDo::Drop(c.id, i)); },
+            Some(d) => { self.toast = None; self.work.push(Job::Op(Op::Undo(d))) }
+            None => self.say("Nothing to do again", false),
+        }
+    }
+    /// Takes back these, the last one first. They are what the question named: when something was done since, nothing happens.
+    fn undo_to(&mut self, ids: &[u64]) {
+        let v: Vec<Done> = {
+            let mut u = self.undo.borrow_mut();
+            let i = u.len().saturating_sub(ids.len());
+            if !u[i..].iter().map(|x| x.0).eq(ids.iter().copied()) { drop(u); return self.say("Something else was done meanwhile. Look at the list again", false); }
+            u.drain(i..).rev().map(|x| x.1).collect()
+        };
         self.queue = v.into_iter().filter(|d| !matches!(d, Done::Fixed(_))).rev().collect();
         self.next_undo()
     }

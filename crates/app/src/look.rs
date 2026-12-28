@@ -310,6 +310,9 @@ impl App {
         let pic = |x: Pixels| g.bitmap(&x).ok();
         if !same { self.read.fresh(); self.read_of = Some(p.clone()); }
         if let Look::Picture(_, Some(f)) | Look::Moving(_, Some(f)) = &l { self.read.facts = Some(f.clone()) }
+        // Rows worked out from what was here before point into a list that is gone.
+        self.read.rows = None;
+        self.read.picked.clear();
         let s = match l {
             Look::Picture(x, _) => pic(x).map_or(Seen::Nothing, Seen::Picture),
             Look::Moving(v, _) => { let v: Vec<_> = v.into_iter().filter_map(|(x, ms)| Some((pic(x)?, ms.max(20)))).collect(); if v.is_empty() { Seen::Nothing } else { Seen::Moving(v, Instant::now()) } }
@@ -710,7 +713,7 @@ fn packed(a: &mut App, v: &mut V, e: &[Entry], area: Rect) {
         let fake = Item { name: name.clone(), path: PathBuf::from(format!("C:\\x\\{name}")), dir: *dir, hidden: false, size: *size, time: 0, landed: 0, kind: if *dir { Kind::Folder } else { tide_core::kind::of(name) }, note: String::new() };
         // Only the picture for its kind: the file itself is not there.
         if let Some(p) = a.icon(&Item { kind: if *dir { Kind::Folder } else { Kind::Other }, ..fake }, 48, false) { g.picture(&p, rect(b.x + 8.0, b.y + 5.0, 20.0, 20.0), 0.0, true, false, 1.0); }
-        let locked = i.is_some_and(|i| e[i].locked);
+        let locked = i.and_then(|i| e.get(i)).is_some_and(|e| e.locked);
         let w = g.text(&if locked { tr("locked").into_owned() } else { size_words(*size) }, Font::Small, rect(b.right() - 90.0, b.y, 80.0, 30.0), Side::Right, v.d);
         g.text(name, Font::Text, rect(b.x + 36.0, b.y, b.w - 60.0 - w, 30.0), Side::Left, v.t.a(0.92));
         let full = if a.read.inner.is_empty() { name.clone() } else { format!("{}\\{name}", a.read.inner) };

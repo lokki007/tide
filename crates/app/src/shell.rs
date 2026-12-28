@@ -723,7 +723,7 @@ pub enum Done { Renamed(PathBuf, PathBuf), /// A new empty folder or file.
     /// line for "redo", never in the one for "undo".
     Undone(Box<Done>, Box<Done>),
     /// A collection that was removed, and where it stood. Nothing on the disk has to do with it.
-    Coll(usize, crate::colls::Coll),
+    Coll(usize, crate::colls::Coll, Option<usize>),
     /// What was done, and what each file was right after it. Taking it back leaves alone what is another file by then.
     Sealed(Box<Done>, Seals) }
 type Seals = std::collections::HashMap<PathBuf, Seal>;
@@ -777,7 +777,7 @@ impl Done {
             }
             Done::Turned(p, right) => format!("Turned {} to the {}", file_name(p), if *right { "right" } else { "left" }),
             Done::Steps { said, .. } => said.clone(), Done::Undone(d, _) | Done::Sealed(d, _) => d.said(), Done::Fixed(t) => t.clone(),
-            Done::Coll(_, c) => format!("Changed the collection {}", c.name),
+            Done::Coll(_, c, _) => format!("Changed the collection {}", c.name),
         }
     }
     /// What to show and select afterwards.

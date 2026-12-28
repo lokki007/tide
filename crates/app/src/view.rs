@@ -125,6 +125,7 @@ pub fn says(a: &Act) -> (&'static str, &'static str) {
 /// A kind, for a heading over many of them.
 pub fn kinds(k: Kind) -> &'static str { match k { Kind::Folder => "Folders", Kind::Picture => "Pictures", Kind::Video => "Videos", Kind::Audio => "Music", Kind::Pdf => "PDFs", Kind::Document => "Documents", Kind::Sheet => "Tables", Kind::Slides => "Slides", Kind::Page => "Web pages", Kind::Archive => "Zips", Kind::Program => "Programs", Kind::Model => "3D models", Kind::Code => "Code", Kind::Data => "Data", Kind::Log => "Logs", Kind::Other => "Other files" } }
 pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
+    a.laid_out();
     let th = a.theme.clone();
     g.heard.replace(a.listens.then(Default::default));
     g.wrote.borrow_mut().clear();

@@ -347,6 +347,7 @@ impl App {
             Act::Item(_) if self.in_bin() => After::None,
             Act::Item(_) => { self.press = None; After::Drag(self.chosen()) }
             Act::Go(Place::Dir(p)) if self.lifted.is_some() || self.pin_spots.iter().any(|s| s.1 == p && s.0.has(px, py)) => { self.lift(p, y); After::None }
+            Act::Take(_) if self.in_bin() => After::None,
             Act::Reach(p) | Act::Take(p) => { self.press = None; After::Drag(vec![p]) }
             Act::StashItem(_) => { self.press = None; After::Drag(self.stash.borrow().clone()) }
             Act::Drag if !self.stash.borrow().is_empty() && py > self.widths.bar => { self.press = None; After::Drag(self.stash.borrow().clone()) }
@@ -359,10 +360,10 @@ impl App {
         if self.lifted.take().is_some() { self.prefs.save(); return After::None; }
         if self.band.take().is_some() { self.see(); return After::None; }
         match was {
-            Some((_, _, Act::Item(i), true)) if self.sel.len() > 1 => { self.pick(i, false, false); After::None }
+            Some((_, _, Act::Item(i), true)) if self.sel.len() > 1 && self.still_there(i) => { self.pick(i, false, false); After::None }
             Some((_, _, Act::Item(i), _)) if self.prefs.single && !ctrl && !shift && self.sel.len() == 1 && self.hit(x, y) == Some(Act::Item(i)) && self.still_there(i) => { self.open_at(i); After::None }
             // On a name that was chosen already. The first click on a window only brings it to the front.
-            Some((_, _, Act::Item(i), true)) if !self.prefs.single && !ctrl && !shift && self.woke.elapsed().as_millis() > 500 && self.hit(x, y) == Some(Act::Item(i)) && self.on_name(i, x, y) => { self.slow = self.rows().get(i).map(|r| (Instant::now(), r.path.clone())); After::None }
+            Some((_, _, Act::Item(i), true)) if !self.prefs.single && !ctrl && !shift && self.woke.elapsed().as_millis() > 500 && self.hit(x, y) == Some(Act::Item(i)) && self.on_name(i, x, y) && self.still_there(i) => { self.slow = self.rows().get(i).map(|r| (Instant::now(), r.path.clone())); After::None }
             Some((_, _, Act::Item(_), _)) | None => After::None,
             Some((_, _, Act::Grip(g), _)) => { self.tug(g, x, true); After::None }
             Some((_, _, a @ Act::Slide(..), _)) => { self.slide(&a, x, true); After::None }

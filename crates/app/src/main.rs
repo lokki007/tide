@@ -383,6 +383,7 @@ fn come(t: &str) -> bool {
 fn gone(h: HWND) {
     let a = APPS.with(|v| { let mut v = v.borrow_mut(); v.iter().position(|x| x.0 == h.0 as isize).map(|i| v.remove(i)) });
     unsafe { let _ = RevokeDragDrop(h); }
+    if let Ok(mut b) = BARS.lock() { b.retain(|x| *x != h.0 as isize); }
     if a.as_ref().is_some_and(|a| a.1.try_borrow().is_ok_and(|a| a.listens)) { reader::over(h); TOLD.with(|t| t.borrow_mut().remove(&(h.0 as isize))); }
     drop(a);
     unsafe { let _ = DestroyWindow(h); }
@@ -889,6 +890,7 @@ impl IDropTarget_Impl for Drop_Impl {
     fn DragLeave(&self) -> Result<()> { let hwnd = self.hwnd; if let Some(c) = self.inner.borrow_mut().take() { unsafe { let _ = c.1.DragLeave(); } } HELD.with(|h| *h.borrow_mut() = None); with(hwnd, |a| a.drop = None); Ok(()) }
     fn Drop(&self, d: Ref<IDataObject>, k: MODIFIERKEYS_FLAGS, pt: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         let hwnd = self.hwnd;
+        HELD.with(|h| *h.borrow_mut() = None);
         self.over(d.cloned(), k, pt, e)?;
         let c = self.inner.borrow_mut().take();
         with(hwnd, |a| a.drop = None);
@@ -902,6 +904,8 @@ impl IDropTarget_Impl for Drop_Impl {
         let r = if let (Some(c), Some(d)) = (c, d.as_ref()) {
             let v = shell::dropped(d);
             let what = unsafe { *e };
+            // That folder takes none of it.
+            if what == DROPEFFECT_NONE { unsafe { let _ = c.1.DragLeave(); } dirty(hwnd); return Ok(()); }
             // Plain files are moved and copied by us, so it can be undone. The rest (a picture out of
             // a browser, a mail attachment, a right-button drag) is left to the folder itself. So is what lies
             // in the temporary folder: an archive program removes it again as soon as the drop returns.

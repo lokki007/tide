@@ -190,6 +190,10 @@ pub fn strays(p: &Path) -> bool {
 /// computer is no secret, and what is not there leads nowhere. Nothing behind the link is asked for.
 pub fn abroad(p: &Path) -> Option<PathBuf> {
     use std::path::{Component, Prefix::*};
+    // However it is written, there is one way to it. A dot at the end of a name is dropped by one part of Windows and kept by another.
+    let bare: PathBuf = p.components().map(|c| match c { Component::Normal(n) => n.to_string_lossy().trim_end_matches(['.', ' ']).to_string().into(), c => c.as_os_str().to_owned() }).collect();
+    if slippery(p) && !bare.eq(p) { if let Some(l) = abroad(&bare) { return Some(l); } }
+    let p = &exact(p);
     match p.components().next() {
         Some(Component::Prefix(d)) => match d.kind() { UNC(..) | VerbatimUNC(..) => return None, Disk(_) | VerbatimDisk(_) => {} _ => return Some(p.into()) },
         _ => return None,
@@ -317,10 +321,12 @@ mod tests {
         for (l, to) in [("near", "real"), ("away", "gone")] { assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(d.join(l)).arg(d.join(to)).output().unwrap().status.success()); }
         std::fs::remove_dir(d.join("gone")).unwrap();
         let long = |p: PathBuf| PathBuf::from(format!(r"\\?\{}", p.display()));
-        for f in [|p: PathBuf| p, long] {
-            assert_eq!(abroad(&f(d.join("away").join("x").join("y"))), Some(f(d.join("away"))));
+        let turned = |p: PathBuf| PathBuf::from(format!("//?/{}", p.display().to_string().replace('\\', "/")));
+        for f in [|p: PathBuf| p, long, turned] {
+            for way in ["away/x/y", "away./x", "away", "real/../away/x", "./away"] { assert_eq!(abroad(&f(d.join(way.replace('/', "\\")))), Some(exact(&d.join("away"))), "{way}"); }
             assert!(abroad(&f(d.join("near"))).is_none() && abroad(&f(d.join("real").join("x"))).is_none());
         }
+        assert!(abroad(Path::new("//./C:/x")).is_some() && abroad(Path::new("//pc/share/x")).is_none());
         assert!(abroad(Path::new(r"\\.\C:\x")).is_some() && abroad(Path::new(r"\\pc\share\x")).is_none() && abroad(Path::new(r"\\?\UNC\pc\share")).is_none());
         for l in ["near", "away"] { std::fs::remove_dir(d.join(l)).unwrap(); }
         std::fs::remove_dir_all(&d).unwrap();

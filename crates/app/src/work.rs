@@ -69,7 +69,8 @@ pub enum News {
     Who(PathBuf, String),
     /// Bytes, files, and whether that is all of it.
     Weight(PathBuf, u64, u64, bool),
-    Did(Result<(Option<shell::Done>, String), String>),
+    /// And whether it was something taken back, or done again after that.
+    Did(Result<(Option<shell::Done>, String), String>, bool),
     Changed,
     /// Files that have another name or place now, or none.
     Moved(Vec<(PathBuf, Option<PathBuf>)>),
@@ -247,6 +248,7 @@ impl Work {
                 unsafe { let _ = windows::Win32::System::Ole::OleInitialize(None); }
                 match j {
                     Job::Op(o) => { let again = match &o { shell::Op::Undo(d) if d.stays() => Some(d.clone()), _ => None };
+                        let back = matches!(o, shell::Op::Undo(_));
                         let returned = if let shell::Op::Undo(d) = &o { d.returns() } else { vec![] };
                         let r = shell::run_op(id, o);
                         for g in shell::sure(&w.glances).values_mut() { g.at = None; }
@@ -259,7 +261,7 @@ impl Work {
                             w.write_marks();
                         }
                         if !moved.is_empty() { w.all(|| News::Moved(moved.clone())); }
-                        if let (Err(_), Some(d)) = (&r, again) { w.tell(id, News::Kept(d)) } w.tell(id, News::Did(r));
+                        if let (Err(_), Some(d)) = (&r, again) { w.tell(id, News::Kept(d)) } w.tell(id, News::Did(r, back));
                         // Only now, or the window that has to hear of it could be taken away first.
                         if let Some(d) = w.desks.lock().unwrap().get_mut(&id) { d.busy -= 1 } w.busy.fetch_sub(1, SeqCst); }
                     Job::Open(p) => if !shell::open(&p) { w.tell(id, News::Say("Nothing on this PC opens that kind of file".into())) },
