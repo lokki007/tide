@@ -412,6 +412,17 @@ pub mod tests {
         run_op(0, Op::Undo(u.unwrap())).unwrap();
         assert!(half.exists() && a.exists());
         std::fs::remove_file(&half).unwrap();
+        // The same where the name looks like a short one, which is asked for its whole name first.
+        let half = d.0.join(std::ffi::OsString::from_wide(&[0xd800, 0x7e, 0x31]));
+        let like = [d.put("\u{fffd}~1", b"other"), d.put("b~1", b"other")];
+        let dot = d.0.join("b~1.");
+        for p in [&half, &dot] {
+            std::fs::write(tide_core::dir::exact(p), "odd").unwrap();
+            assert_eq!(&unshort(p.clone()), p);
+            for op in [Op::Bin(vec![p.clone()]), Op::Put(vec![p.clone()], d.0.join("to"), true), Op::Copy2(vec![p.clone()])] { assert!(run_op(0, op).is_err()); }
+            assert!(tide_core::dir::here(p) && like.iter().all(|l| std::fs::read(l).unwrap() == b"other"));
+            std::fs::remove_file(tide_core::dir::exact(p)).unwrap();
+        }
     }
     #[test]
     fn a_part_that_was_done_again_is_said_to_be_a_part() {
@@ -439,9 +450,10 @@ pub mod tests {
         let p = d.0.join(format!("{}.txt", "n".repeat(245)));
         std::fs::write(tide_core::dir::exact(&p), "x").unwrap();
         std::fs::create_dir(d.0.join("to")).unwrap();
-        // On a drive that gives no second, short names, Windows can't take such a name into the Recycle Bin. It asks, nobody here
-        // says yes, and nothing may be lost or called undone.
-        if !short(&p) {
+        // On a drive that gives no second, short names, and on a PC where long paths are switched on, so that nobody uses those,
+        // Windows can't take such a name into the Recycle Bin. It asks, nobody here says yes, and nothing may be lost or called undone.
+        windows::core::link!("ntdll.dll" "system" fn RtlAreLongPathsEnabled() -> u8);
+        if !short(&p) || unsafe { RtlAreLongPathsEnabled() } != 0 {
             let done = run_op(0, Op::Copy2(vec![p.clone()])).unwrap().0.unwrap();
             let after = tree(&d.0);
             assert_eq!(run_op(0, Op::Undo(done)).unwrap_err(), "Nothing was deleted");
@@ -2125,7 +2137,8 @@ fn unshort(p: PathBuf) -> PathBuf {
     let n = unsafe { windows::Win32::Storage::FileSystem::GetLongPathNameW(PCWSTR(w.as_ptr()), Some(&mut b)) } as usize;
     // What is not there any more, or not yet, still lies in a folder that has a name.
     if n == 0 || n >= b.len() { return match (p.parent(), p.file_name()) { (Some(d), Some(n)) => unshort(d.to_path_buf()).join(n), _ => p }; }
-    bare(&String::from_utf16_lossy(&b[..n]))
+    // Half a sign stays as it is: a name made up for it could be the one of another file.
+    String::from_utf16(&b[..n]).map(|t| bare(&t)).unwrap_or(p)
 }
 /// Hears from Windows what every file ended up being called.
 #[implement(IFileOperationProgressSink)]
