@@ -23,7 +23,7 @@ pub enum Act { Go(Place), Item(usize), Order(Sort), Views, View(View), Across(bo
 pub struct Hot { pub r: Rect, pub act: Act }
 /// Things that run their own message loop, and so must happen after the state is let go.
 #[derive(Debug, Clone, PartialEq)]
-pub enum After { None, Folders(String), Again, Menu(Vec<PathBuf>, Option<PathBuf>), Drag(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max }
+pub enum After { None, Folders(String, bool), Again, Menu(Vec<PathBuf>, Option<PathBuf>), Drag(Vec<PathBuf>), Paste(PathBuf), Clip(Vec<PathBuf>, bool), New(Place, Option<PathBuf>), Close, Min, Max }
 
 /// The lines between the pieces, which can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -388,7 +388,9 @@ impl App {
     }
     fn reset(&mut self, keys: &[&str]) { let d = Opts::default(); for k in keys { self.prefs.o.set(k, &d.get(k)); } self.prefs.save(); self.paint(false); }
     fn recollect(&mut self) { self.prefs.save(); self.work.collect(&self.prefs.colls); self.follow(); if matches!(self.place, Place::Coll(_)) { self.reload() } }
-    pub fn add_folders(&mut self, id: &str, v: Vec<PathBuf>) {
+    /// What was picked for a collection. A new one that got nothing goes away again.
+    pub fn add_folders(&mut self, id: &str, v: Vec<PathBuf>, new: bool) {
+        if v.is_empty() { if new { self.prefs.colls.retain(|c| c.id != id || !c.from.is_empty()); self.recollect(); self.paint(false); } return; }
         let Some(c) = self.prefs.colls.iter_mut().find(|c| c.id == id) else { return };
         let first = v.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned());
         let n = v.into_iter().filter(|p| p.is_dir()).map(|p| c.add(p)).filter(|x| *x).count();
@@ -408,9 +410,9 @@ impl App {
                 self.prefs.colls.push(colls::Coll::new(id.clone(), "New collection", 6));
                 self.opened = Some(id.clone());
                 self.recollect();
-                return After::Folders(id);
+                return After::Folders(id, true);
             }
-            CollDo::Folders(id) => return After::Folders(id),
+            CollDo::Folders(id) => return After::Folders(id, false),
             CollDo::Rename(id) => { if let Some(c) = self.prefs.coll(&id) { let mut e = Edit::new(&c.name); e.from = 0; self.naming = Some((id, e)); } return After::None }
             CollDo::Remove(id) => if let Some(i) = at(self, &id) {
                 let n = self.title(&Place::Coll(id.clone()));

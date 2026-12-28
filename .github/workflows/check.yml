@@ -2,6 +2,7 @@ name: Check
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_dispatch:
   schedule: [{ cron: "20 6 * * 1" }]
 permissions: { contents: read }
 jobs:
@@ -19,6 +20,11 @@ jobs:
         run: python tools/check-planted.py ${{ runner.temp }}/planted
       - name: Clicks arrive in a real window
         run: python tools/check-window.py ${{ runner.temp }}/window
+      - name: Menus, the folder picker, the clock and Win+E on a real desktop
+        run: python tools/check-desktop.py ${{ runner.temp }}/desktop
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: screens, path: "${{ runner.temp }}/desktop/shots", retention-days: 5, if-no-files-found: ignore }
   known-problems:
     runs-on: ubuntu-latest
     steps:

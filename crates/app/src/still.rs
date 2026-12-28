@@ -45,7 +45,9 @@ pub fn run(args: &[String]) -> Result<()> {
             "get" => println!("{v}={}", a.prefs.get(v)),
             "setup" => { a.setting = None; a.setup(crate::set::Sec::ALL.into_iter().find(|s| format!("{s:?}").to_lowercase() == v)) }
             "open" => a.opened = Some(v.into()),
-            "add" => { let (id, p) = v.split_once(' ').unwrap(); a.add_folders(id, p.split(';').map(Into::into).collect()) }
+            "add" => { let (id, p) = v.split_once(' ').unwrap(); a.add_folders(id, p.split(';').map(Into::into).collect(), false) }
+            // The picker for a new collection, closed without picking.
+            "cancel" => { let id = a.prefs.colls.last().unwrap().id.clone(); a.add_folders(&id, vec![], true) }
             "colls" => for c in &a.prefs.colls { println!("coll {} {:?} {:?} deep={} {:?}", c.id, c.name, c.only, c.deep, c.from.iter().map(|s| s.path.display().to_string()).collect::<Vec<_>>()) },
             "grips" => for h in &a.hot { if let Act::Grip(g) = &h.act { println!("grip {g:?} {:.0},{:.0}", h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) } },
             // The first thing on screen whose action is written like this.

@@ -8,8 +8,9 @@ exe=os.path.join(os.path.dirname(os.path.abspath(__file__)),r'..\target\release\
 os.environ['TIDE_WORLD']='C:\\=System=1=2'
 args=['--still','900x600@1',wall,'go '+pics,'wait 300','pick '+pic,'wait 600','setup look','wait 200','say ran']
 os.environ['TIDE_STORE']=here+'\\s'
-p=subprocess.Popen([exe]+args+['wait 6000'],stdout=subprocess.DEVNULL); time.sleep(4)
-m=subprocess.check_output(['powershell','-NoProfile','-c',f'(Get-Process -Id {p.pid}).Modules.FileName'],text=True).split('\n'); p.kill()
+p=subprocess.Popen([exe]+args+['wait 60000'],stdout=subprocess.DEVNULL); time.sleep(4)
+m=subprocess.run(['powershell','-NoProfile','-c',f'(Get-Process -Id {p.pid}).Modules.FileName'],text=True,stdout=subprocess.PIPE).stdout.split('\n'); ended=p.poll(); p.kill()
+if ended is not None: sys.exit(f'it ended by itself, with {ended:#x}')
 m=sorted({os.path.basename(x.strip()).lower() for x in m if x.strip().lower().endswith(('.dll','.drv'))}); print(len(m),'parts loaded')
 if len(m)<30: sys.exit('too few to mean anything')
 def one(d):

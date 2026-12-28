@@ -48,7 +48,7 @@ colls() { part colls
     O=$(T "setup colls" "open mine" "wait 200" "press Coll(Drop(\"mine\", 1" "wait 200" "place mine" "wait 300" "colls"); not "a folder can be taken out" '\\b"' "$O"
     is "and nothing on the disk was touched" "a/one.txt a/pic.png a/sub/in.txt a/three.txt a/two.txt b/photo.jpg b/red.txt "
     O=$(T "setup colls" "open mine" "wait 200" "press Coll(Remove(\"mine\"" "wait 200" "colls"); not "a collection can be removed" "coll mine" "$O"; is "the files stay where they are" "a/one.txt a/pic.png a/sub/in.txt a/three.txt a/two.txt b/photo.jpg b/red.txt "
-    O=$(T "setup colls" "wait 200" "press Coll(New" "wait 200" "colls"); says "a new one can be made" "coll " "$O"
+    O=$(T "setup colls" "wait 200" "press Coll(New" "wait 200" "colls"); says "a new one can be made" "coll " "$O"; O=$(T "setup colls" "wait 200" "press Coll(New" "wait 200" "cancel" "wait 100" "colls" "say x"); says "the picker can be closed" "x: " "$O"; not "and nothing stays when no folder is picked" "coll $(sed -n 's/.*Folders("\([a-z0-9]*\)", true).*/\1/p' <<<"$O")" "$O"
 }
 names() { part names
     N=("go $W\\a" "wait 250" "pick one.txt" "key shift+28" "key shift+28" "say sel" "key 71" "wait 150")

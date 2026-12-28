@@ -351,7 +351,7 @@ fn after(hwnd: HWND, x: After) {
             After::Max => { let _ = ShowWindow(hwnd, if IsZoomed(hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE }); }
             After::New(p, at) => { fresh(Some(hwnd), |a| { if p != a.place || at.is_some() { a.go(p, at); } a.back.clear(); }); }
             After::Again => match CLOSED.with(|c| c.borrow_mut().pop()) { Some(p) => { fresh(Some(hwnd), |a| { a.go(p, None); a.back.clear(); }); } None => { with(hwnd, |a| a.say("No closed window to bring back", false)); } },
-            After::Folders(id) => { let mut v = vec![]; modal(&mut || v = shell::choose(hwnd)); if !v.is_empty() { with(hwnd, |a| a.add_folders(&id, std::mem::take(&mut v))); } }
+            After::Folders(id, new) => { frame(hwnd); let mut v = vec![]; modal(&mut || v = shell::choose(hwnd)); with(hwnd, |a| a.add_folders(&id, std::mem::take(&mut v), new)); }
             After::Clip(v, cut) => if let Err(e) = shell::copy(&v, cut, hwnd) { with(hwnd, |a| a.say(&e.message(), false)); },
             After::Paste(d) => { let (v, cut) = shell::clip_files(); if !v.is_empty() { if cut { shell::clip_clear(); } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Put(v, d, cut)))); } }
             After::Drag(v) => { modal(&mut || { let _ = ReleaseCapture(); let _ = shell::drag(&v, hwnd); }); with(hwnd, |a| { a.press = None; a.band = None; a.drop = None; a.stash.borrow_mut().retain(|p| tide_core::dir::here(p)); a.reload_all() }); }
@@ -386,7 +386,7 @@ fn after(hwnd: HWND, x: After) {
                     Chosen::Theirs => { with(hwnd, |a| a.outside()); }
                     Chosen::Nothing => {}
                     Chosen::Ours(i) if ours[i] == "Open in a new window" => if let Some(d) = one { return after(hwnd, After::New(work::Place::Dir(d), None)) },
-                    Chosen::Ours(i) if i >= first => { with(hwnd, |a| a.add_folders(&colls[i - first].0, v.clone())); }
+                    Chosen::Ours(i) if i >= first => { with(hwnd, |a| a.add_folders(&colls[i - first].0, v.clone(), false)); }
                     Chosen::Ours(i) => { with(hwnd, |a| { let Some(one) = one.as_ref() else { return }; match ours[i].as_str() {
                         "Copy to the other side" => a.send(v.clone(), false),
                         "Move to the other side" => a.send(v.clone(), true),
@@ -715,7 +715,7 @@ impl IDropTarget_Impl for Drop_Impl {
         with(hwnd, |a| a.drop = None);
         if let (Some(id), Some(d)) = (self.joins.borrow_mut().take(), d.as_ref()) {
             let v = shell::dropped(d);
-            with(hwnd, |a| a.add_folders(&id, v));
+            with(hwnd, |a| a.add_folders(&id, v, false));
             dirty(hwnd);
             return Ok(());
         }

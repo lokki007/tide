@@ -89,6 +89,7 @@ pub fn give_back() {
         drop_key(&format!(r"{s}\tide"));
         // Nor an empty key where there was none.
         sweep(&s);
+        sweep(s.trim_end_matches(r"\shell"));
     }
     // Only what Tide made: another program may have had this key before, and gets it back.
     let e = format!(r"{WIN_E}\shell\opennewwindow\command");
