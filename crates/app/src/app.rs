@@ -19,6 +19,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
+#[path = "hands.rs"]
+mod hands;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act { Go(Place), Item(usize), Order(Sort), Views, View(View), Across(bool), NewWindow, Reach(PathBuf), /// The file that is looked at: dragging takes it along.
     Take(PathBuf), /// Something lies here and a click does nothing.
@@ -62,16 +65,24 @@ pub struct Widths { pub rest: f32, pub list: f32, pub pane: f32, pub side: f32, 
     pub bar: f32 }
 /// A place to drop folders on that is not a folder but a collection.
 pub const JOIN: &str = "tide:coll/";
+pub const BIN: &str = "tide:bin";
 
 #[derive(Default, Clone)]
-pub struct Edit { pub s: Vec<char>, pub at: usize, pub from: usize }
+pub struct Edit { pub s: Vec<char>, pub at: usize, pub from: usize, /// What stood there before, for Ctrl+Z, and whether single letters are being written.
+    was: Vec<(Vec<char>, usize)>, letters: bool }
 impl Edit {
-    pub fn new(t: &str) -> Edit { let s: Vec<char> = t.chars().collect(); Edit { at: s.len(), from: s.len(), s } }
+    pub fn new(t: &str) -> Edit { let s: Vec<char> = t.chars().collect(); Edit { at: s.len(), from: s.len(), s, ..Default::default() } }
+    /// The same with all of it chosen, so that writing takes its place.
+    pub fn whole(t: &str) -> Edit { Edit { from: 0, ..Edit::new(t) } }
     pub fn text(&self) -> String { self.s.iter().collect() }
     pub fn span(&self) -> (usize, usize) { (self.at.min(self.from), self.at.max(self.from)) }
     pub fn put(&mut self, t: &str) {
         let (a, b) = self.span();
         let n: Vec<char> = t.chars().filter(|c| !c.is_control()).collect();
+        // Letters written one after another are taken back together.
+        let one = n.len() == 1 && n[0] != ' ' && a == b;
+        if !(one && self.letters) { self.was.push((self.s.clone(), self.at)); if self.was.len() > 100 { self.was.remove(0); } }
+        self.letters = one;
         self.at = a + n.len();
         self.from = self.at;
         self.s.splice(a..b, n);
@@ -85,7 +96,11 @@ impl Edit {
     /// Returns true when the key belonged to the text.
     pub fn key(&mut self, k: u16, ctrl: bool, shift: bool) -> bool {
         let (a, b) = self.span();
+        if !(0x30..=0x5A).contains(&k) { self.letters = false }
         match k {
+            0x43 | 0x58 if ctrl => { if a != b && shell::clip_text(Some(&self.s[a..b].iter().collect::<String>())).is_some() && k == 0x58 { self.put("") } return true }
+            0x56 if ctrl => { if let Some(t) = shell::clip_text(None) { self.put(t.lines().find(|l| !l.trim().is_empty()).unwrap_or("")) } return true }
+            0x5A if ctrl => { if let Some((s, at)) = self.was.pop() { (self.s, self.at, self.from, self.letters) = (s, at, at, false) } return true }
             0x08 | 0x2E => { if a == b { self.from = match (k, ctrl) { (0x08, true) => self.word(true), (0x08, _) => a.saturating_sub(1), (_, true) => self.word(false), _ => (a + 1).min(self.s.len()) }; } self.put(""); return true }
             0x25 => self.at = if ctrl { self.word(true) } else if a != b && !shift { a } else { self.at.saturating_sub(1) },
             0x27 => self.at = if ctrl { self.word(false) } else if a != b && !shift { b } else { (self.at + 1).min(self.s.len()) },
@@ -109,7 +124,7 @@ macro_rules! half { ($($f:ident: $t:ty),* $(,)?) => {
 half! {
     place: Place, back: Vec<(Place, Option<PathBuf>)>, fwd: Vec<(Place, Option<PathBuf>)>, all: Vec<Item>, items: Vec<Item>, hits: Option<Vec<Item>>, took: f32, query: Edit, field: bool,
     meant: bool, rename: Option<(PathBuf, Edit)>, sel: BTreeSet<usize>, cur: Option<usize>, anchor: usize, problem: Option<String>, loading: Option<Instant>, gen: u64, want: Option<PathBuf>,
-    fit: Vec<usize>, scroll: Spring, room: f32, per_row: usize, page: f32, reveal: bool, enter: Spring, mark: Option<(Spring, Spring)>, spots: Vec<Rect>, area: Rect,
+    fit: Vec<usize>, scroll: Spring, room: f32, per_row: usize, page: f32, reveal: bool, enter: Spring, mark: Option<(Spring, Spring)>, spots: Vec<Rect>, area: Rect, rows_at: Rect,
     quest: u64, only: Option<PathBuf>, within: bool, group: Group, sorted: Option<(Sort, bool, bool, bool, By)>, unseen: bool, answered: String,
     heads: Vec<(usize, String)>, shut_groups: HashSet<String>, hit_order: Option<Sort>, said: String, close: bool, more: bool,
 }
@@ -123,6 +138,8 @@ pub struct App {
     /// Where each row lies in its list, for moving by arrow key when rows are not even.
     pub spots: Vec<Rect>,
     pub area: Rect,
+    /// The part of it that the rows move in.
+    pub rows_at: Rect,
     pub shape: View,
     pub picking: bool,
     /// Where the window was before it shrank to the bar.
@@ -256,6 +273,15 @@ pub struct App {
     pub took: f32,
     pub query: Edit,
     pub field: bool,
+    /// The text field the mouse is marking something in.
+    pub writing: Option<usize>,
+    /// A second click on a name that was chosen already: it gets changed, unless something else happens first.
+    pub slow: Option<(Instant, PathBuf)>,
+    pub woke: Instant,
+    /// The letters of a name that is looked for in the list, and when the last one came.
+    pub leap: (String, Instant),
+    /// What was chosen before a box was drawn with Ctrl held down.
+    pub band_was: BTreeSet<usize>,
     pub rename: Option<(PathBuf, Edit)>,
     pub sel: BTreeSet<usize>,
     pub cur: Option<usize>,
@@ -302,7 +328,7 @@ impl App {
     pub fn new(hwnd: isize, g: Gfx, work: Line, rx: mpsc::Receiver<News>, prefs: Prefs) -> App {
         let mut a = App {
             swap: None, turn_tree: false, listens: false, hwnd, other: None, left: true, aside: false, spots: vec![], area: Rect::default(), shape: match prefs.shape { View::Two | View::Pill => View::Preview, v => v }, picking: false, full: None, held: false, arriving: false, titled: None, quest: 0, only: None, within: false, group: Group::All, sorted: None, unseen: false, answered: String::new(), aimed: None, sure: None, heads: vec![], shut_groups: HashSet::new(), hit_order: None, said: String::new(), close: false, more: false, panel: None, pending: None, queue: vec![], redo: Default::default(), redoing: false, read: Read::default(), read_of: None, peeking: false, again: None, loud_was: 60.0, sums: HashMap::new(), sum_asks: vec![], gits: HashMap::new(), idle: Instant::now(), stirred: false, focus: None, hot_from: 0, ate: false, tips: vec![], pressed_at: Instant::now(), pin_spots: vec![], lifted: None, branches: BTreeSet::new(), binding: None, offer: None, hand: false, field_at: Rect::default(), looked: (0, 0), sharp: 0, setting: None, pane: Spring::default(), pane_room: 0.0, pane_at: Rect::default(), opened: None, naming: None, batch: None, win: (false, false, false), widths: Widths::default(), pull: (0.0, 0.0, 1.0), look_at: Rect::default(), near: (1.0, 0.5, 0.5), weights: HashMap::new(), boarded: Instant::now(), fresh: HashMap::new(), known: 0, count: 0, weight: 0, g: Some(g), work, rx, theme: theme(&prefs.look), trail: HashMap::new(), who: HashMap::new(), since: Instant::now(), leaving: false, dropped: false, meant: false, tidied: false, prefs, place: Place::Home, back: vec![], fwd: vec![], all: vec![], items: vec![], tiles: Default::default(), flat: vec![], hits: None, took: 0.0,
-            query: Edit::default(), field: false, rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
+            query: Edit::default(), field: false, writing: None, slow: None, woke: Instant::now(), leap: (String::new(), Instant::now()), band_was: BTreeSet::new(), rows_at: Rect::default(), rename: None, sel: BTreeSet::new(), cur: None, anchor: 0, problem: None, loading: None, gen: 0, want: None, fit: vec![],
             scroll: Spring::default(), side: Spring::default(), side_room: 0.0, side_at: rect(0.0, 0.0, 0.0, 0.0), room: 0.0, per_row: 1, page: 400.0, reveal: false, hot: vec![], glass: vec![], half: None, mouse: (-1.0, -1.0), press: None, band: None, drop: None, icons: HashMap::new(), asked: HashMap::new(), look: None, big: false, stash: Default::default(), toast: None, undo: Default::default(),
             drives: walk::drives(), open: Spring::between(0.0, 1.0), enter: Spring::at(1.0), mark: None, bigness: Spring::at(0.0), active: true, last: Instant::now(),
         };
@@ -443,6 +469,15 @@ impl App {
         self.enter = Spring::between(0.0, 1.0);
         self.mark = None;
         self.reveal = true;
+    }
+    /// Pictures of four sizes, or lines: what Ctrl+Shift+1 to 6 mean in Explorer.
+    pub fn sized(&mut self, n: u16) {
+        if self.hits.is_some() || matches!(self.place, Place::Home | Place::Bin) { return; }
+        let t = tag(&self.place);
+        self.prefs.keep(&t, |k| k.sheet = Some(if n < 4 { Sheet::Grid } else { Sheet::Rows }));
+        if n < 4 { self.set("thumb", ["260", "160", "100", "60"][n as usize], true) }
+        self.arrange();
+        (self.scroll, self.reveal, self.mark) = (Spring::default(), true, None);
     }
     /// The colours, taken from the wallpaper when that is the chosen look. `again`: the wallpaper changed.
     pub fn paint(&mut self, again: bool) {
@@ -652,7 +687,18 @@ impl App {
         let sel: BTreeSet<usize> = (0..r.len()).filter(|&i| left.remove(&r[i].path)).collect();
         self.cur = sel.first().copied();
         self.sel = sel;
+        self.unfolded();
         if let Some(c) = self.cur { self.anchor = c }
+    }
+    /// Whether this row is put away under its heading.
+    pub fn folded(&self, i: usize) -> bool { !self.shut_groups.is_empty() && self.hits.is_none() && self.heads.get(self.heads.partition_point(|h| h.0 <= i).wrapping_sub(1)).is_some_and(|h| self.shut_groups.contains(&h.1)) }
+    /// Nobody may open, move or delete what is folded up.
+    pub fn unfolded(&mut self) {
+        if self.shut_groups.is_empty() { return; }
+        let mut sel = std::mem::take(&mut self.sel);
+        sel.retain(|&i| !self.folded(i));
+        self.sel = sel;
+        if self.cur.is_some_and(|c| self.folded(c)) { self.cur = self.sel.first().copied() }
     }
     pub fn order(&self) -> Sort { if self.sheet() == Sheet::Time { return Sort::Newest; } self.kept().and_then(|k| k.sort).unwrap_or(match self.place { Place::Dir(_) | Place::Copies(_) => Sort::Name, _ => Sort::Newest }) }
     /// The folder new things go into, when there is one.
@@ -933,6 +979,7 @@ impl App {
         }
         else { self.sel = BTreeSet::from([i]); self.anchor = i }
         if self.place == Place::Home && self.hits.is_none() { let fit = std::mem::take(&mut self.fit); self.sel.retain(|i| fit.contains(i)); self.fit = fit; }
+        self.unfolded();
         self.cur = Some(i);
         self.meant = true;
         self.reveal = true;
@@ -1076,12 +1123,27 @@ impl App {
         if !v.is_empty() { self.work.later(move |_| v.into_iter().filter_map(|p| { let t = pics::facts(&p)?.taken?; Some((p, t)) }).collect::<HashMap<_, _>>(), |a, t| if let Some(b) = &mut a.batch { for f in &mut b.files { f.1.taken = t.get(&f.0).copied(); } }); }
     }
     pub fn start_rename(&mut self, p: &Path) {
-        let (n, dir) = (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), tide_core::dir::Item::at(p.to_path_buf()).is_some_and(|i| i.dir));
+        let (n, dir) = (p.file_name().unwrap_or_default().to_string_lossy().into_owned(), self.rows().iter().find(|r| r.path == p).is_some_and(|i| i.dir));
         let mut e = Edit::new(&n);
         let x = if dir { "" } else { tide_core::kind::ext(&n) };
         e.from = 0;
         e.at = e.s.len() - if x.is_empty() { 0 } else { x.chars().count() + 1 };
         self.rename = Some((p.to_path_buf(), e));
+    }
+    /// Ends the writing of a name. False when it can't be that one: then it stays there to be changed.
+    pub fn name_ready(&mut self) -> bool {
+        let Some((p, e)) = &self.rename else { return true };
+        let (p, n) = (p.clone(), e.text());
+        if n == p.file_name().unwrap_or_default().to_string_lossy() { self.rename = None; return true; }
+        if !self.name_goes(&p, &n) { return false; }
+        self.rename = None;
+        let ending = |s: &str| tide_core::kind::ext(rename::tidy(s)).to_lowercase();
+        let (was, to, dir) = (ending(&p.to_string_lossy()), ending(&n), self.rows().iter().find(|r| r.path == p).is_some_and(|r| r.dir));
+        if !dir && !was.is_empty() && was != to {
+            let words = if to.is_empty() { format!("Without “.{was}” Windows no longer knows which program opens it.") } else { format!("From “.{was}” to “.{to}”. Another program may open it then, or none.") };
+            self.ask("Change the ending of the name?", &words, None, "Change it", move |a, _| { a.work.push(Job::Op(Op::Rename(p.clone(), n.clone()))); After::None });
+        } else { self.work.push(Job::Op(Op::Rename(p, n))) }
+        true
     }
     /// Whether this can be its name. If not, that is said and what was typed stays to be changed. Only looks at what is
     /// on the screen, so it never waits for a disk.
@@ -1108,7 +1170,7 @@ impl App {
             Act::StashDrop(i) => { { let mut s = self.stash.borrow_mut(); if i < s.len() { s.remove(i); } } self.keep_stash() }
             Act::BatchPick(k, n) => if let Some(b) = &mut self.batch { if k == 1 { b.start = (b.start as i64 + n as i64).clamp(0, 99_999) as usize } else { b.second = true; b.with.put(["{name}", "{n}", "{n:001}", "{date:yyyy-mm-dd}", "{taken:yyyy-mm-dd}"][n.clamp(0, 4) as usize]) } },
             Act::Flow(id, stop) => if stop { shell::cancel(id); } else { let on = shell::flows().iter().find(|f| f.id == id).is_some_and(|f| !f.paused); shell::hold(id, on) },
-            Act::Fold(g) => { if !self.shut_groups.remove(&g) { self.shut_groups.insert(g); } self.enter = Spring::between(0.6, 1.0) }
+            Act::Fold(g) => { if !self.shut_groups.remove(&g) { self.shut_groups.insert(g); self.unfolded(); self.see(); } self.enter = Spring::between(0.6, 1.0) }
             Act::FoldPart(k) => { let v = flip(&self.prefs.folded, &k); self.set("folded", &v, true) }
             Act::Branch(d) => { if !self.branches.remove(&d) { self.work.push(Job::Trail(d.clone())); self.branches.insert(d); } }
             Act::Seek(q) => self.seek(&q),
@@ -1124,7 +1186,7 @@ impl App {
             Act::Close => return After::Close,
             Act::Min => return After::Min,
             Act::Max => return After::Max,
-            Act::Field => self.field = true,
+            Act::Field => self.address(),
             Act::Views => self.picking = !self.picking,
             Act::View(v) => self.view_to(v),
             // The best search result is not something a person chose.
@@ -1181,6 +1243,7 @@ impl App {
         if it.dir { After::New(Place::Dir(it.path.clone()), None) } else { it.path.parent().map_or(After::None, |d| After::New(Place::Dir(d.to_path_buf()), Some(it.path.clone()))) }
     }
     pub fn double(&mut self, x: f32, y: f32) -> After {
+        self.slow = None;
         match self.hit(x, y) { Some(Act::Peek(Peek::Text)) => { self.read_word(x, y); return After::None } Some(Act::Peek(p)) => { self.peek(p, true); return After::None } _ => {} }
         if let (Some(Act::Item(i)), false) = (self.hit(x, y), self.prefs.single) { if self.still_there(i) { self.open_at(i) } }
         After::None
@@ -1189,41 +1252,8 @@ impl App {
     /// Later things lie on top.
     pub fn hit(&self, x: f32, y: f32) -> Option<Act> { self.hot.iter().rev().find(|h| h.r.has(x, y)).map(|h| h.act.clone()) }
 
-    /// The controls the keyboard can walk to, in the order they were drawn.
-    fn walk(&self) -> Vec<usize> { (self.hot_from.min(self.hot.len())..self.hot.len()).filter(|&i| { let h = &self.hot[i]; h.r.w > 1.0 && h.r.h > 1.0 && !matches!(h.act, Act::Item(_) | Act::Drag | Act::Take(_) | Act::Nothing | Act::Grip(_) | Act::Pan | Act::Peek(Peek::Text | Peek::Side) | Act::Panel(panel::On::Shade | panel::On::Body) | Act::StashItem(_)) }).collect() }
-    /// Which one the keyboard is on.
-    pub fn focused(&self) -> Option<usize> {
-        let (act, x, y) = self.focus.as_ref()?;
-        self.walk().into_iter().filter(|&i| self.hot[i].act == *act || matches!((&self.hot[i].act, act), (Act::Slide(a, ..), Act::Slide(b, ..)) if a == b)).min_by(|&a, &b| { let d = |i: usize| (self.hot[i].r.x - x).abs() + (self.hot[i].r.y - y).abs(); d(a).total_cmp(&d(b)) })
-    }
-    pub fn step_focus(&mut self, back: bool) {
-        let v = self.walk();
-        if v.is_empty() { return; }
-        let at = self.focused().and_then(|i| v.iter().position(|x| *x == i));
-        // More of the page is still to come below or above: it is turned first, for only what is in sight can be reached.
-        if let (Some(i), true) = (at, self.setting.is_some() && self.pane_at.w > 0.0) {
-            let (r, p) = (self.hot[v[i]].r, self.pane_at);
-            let last = if back { r.y > p.y + 100.0 && v[..i].iter().all(|x| self.hot[*x].r.y < p.y + 100.0) && self.pane.to > 1.0 } else { i + 1 == v.len() && self.pane.to < self.pane_room - 1.0 };
-            if last && r.x >= p.x { self.pane.to = (self.pane.to + if back { -0.5 } else { 0.5 } * p.h).clamp(0.0, self.pane_room); return; }
-        }
-        let to = match at { Some(i) => (i + if back { v.len() - 1 } else { 1 }) % v.len(), None => if back { v.len() - 1 } else { 0 } };
-        let h = &self.hot[v[to]];
-        self.focus = Some((h.act.clone(), h.r.x, h.r.y));
-        // In the settings the page goes along.
-        if self.setting.is_some() && self.pane_at.w > 0.0 { let (r, p) = (h.r, self.pane_at); if r.x >= p.x { if r.bottom() > p.bottom() - 70.0 { self.pane.to += r.bottom() - p.bottom() + 130.0 } else if r.y < p.y + 150.0 && r.y > p.y + 90.0 && back { self.pane.to -= p.y + 210.0 - r.y } } }
-    }
-    /// Keys for the control the keyboard is on. `None`: not one of its keys.
-    fn focus_key(&mut self, k: u16, shift: bool) -> Option<After> {
-        let h = self.hot[self.focused()?].clone();
-        match (k, &h.act) {
-            (0x1B, _) => { self.focus = None; Some(After::None) }
-            (0x25 | 0x27, Act::Slide(key, lo, hi, ..)) => { let v = self.prefs.get(key).parse::<f32>().unwrap_or(*lo) + (hi - lo) / 20.0 * if k == 0x25 { -1.0 } else { 1.0 }; self.set(key, &format!("{:.0}", v.clamp(lo.min(*hi), hi.max(*lo))), true); Some(After::None) }
-            (0x0D | 0x20, _) => { self.ate = k == 0x20; self.mouse = (h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0); (self.focus, self.stirred) = (Some((h.act.clone(), h.r.x, h.r.y)), false); Some(self.act(h.act, false, shift)) }
-            _ => None,
-        }
-    }
     /// Gives a command another key. One that another command has already is asked about first.
-    fn bind(&mut self, id: &'static str, key: String) {
+    pub fn bind(&mut self, id: &'static str, key: String) {
         if cmds::taken(&key) { return self.say(&format!("{key} is needed for writing or by Windows. Choose another one"), false); }
         let put = move |a: &mut App, key: &str, from: Option<&'static str>| {
             if let Some(o) = from { a.prefs.binds.retain(|b| b.0 != o); a.prefs.binds.push((o.into(), String::new())); }
@@ -1236,289 +1266,6 @@ impl App {
             _ => put(self, &key, None),
         }
     }
-    pub fn key(&mut self, k: u16, ctrl: bool, shift: bool, alt: bool) -> After {
-        // A key that is only held together with others is nothing yet.
-        if matches!(k, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) { return After::None; }
-        self.ate = false;
-        if let Some(id) = self.binding { if k == 0x1B { self.binding = None } else if let Some(key) = cmds::chord(k, ctrl, shift, alt) { self.binding = None; self.bind(id, key) } else { self.say("Use it together with Ctrl or Alt, or take one of the F keys", false) } return After::None; }
-        if matches!(self.panel, Some(Panel::Sheet(_) | Panel::Ask(_))) {
-            if k == 0x09 { self.step_focus(shift); return After::None; }
-            if let Some(r) = self.focus_key(k, shift).filter(|_| self.focus.is_some() || k != 0x1B) { return r; }
-        }
-        if let Some(r) = self.panel_key(k, ctrl, shift, alt) { self.focus = None; return r; }
-        if let Some(b) = &mut self.batch {
-            match k { 0x0D => return self.act(Act::Batch(true), false, false), 0x1B => self.batch = None, 0x09 => b.second = !b.second, _ => { let e = if b.second { &mut b.with } else { &mut b.find }; if k == 0x56 && ctrl { if let Some(t) = shell::clip_text(None) { e.put(t.lines().next().unwrap_or("")) } } else { e.key(k, ctrl, shift); } } }
-            return After::None;
-        }
-        if let Some((_, e)) = &mut self.naming {
-            match k { 0x0D | 0x09 => self.name_done(), 0x1B => self.naming = None, 0x56 if ctrl => { if let Some(t) = shell::clip_text(None) { e.put(t.lines().next().unwrap_or("")) } } _ => { e.key(k, ctrl, shift); } }
-            return After::None;
-        }
-        if self.setting.is_some() { match k {
-            0x09 => { self.step_focus(shift); return After::None }
-            _ if self.focus.is_some() && matches!(k, 0x1B | 0x0D | 0x20 | 0x25 | 0x27) => if let Some(r) = self.focus_key(k, shift) { return r },
-            0x1B => { self.setup(None); return After::None }
-            0x28 | 0x26 if !ctrl => { self.pane.to += if k == 0x28 { 70.0 } else { -70.0 }; return After::None }
-            0x21 | 0x22 => { self.pane.to += if k == 0x22 { 420.0 } else { -420.0 }; return After::None }
-            0x0D | 0x08 => return After::None,
-            // Taking back means the settings here, never a file nobody sees.
-            0x5A if ctrl => { let n = self.undo.borrow().last().filter(|u| matches!(u.1, Done::Coll(..))).map(|u| u.0); if n.is_some() { self.undo_last(n) } else { self.say("Close the settings to undo what was done with files", false) } return After::None }
-            _ => {}
-        }
-            // Nothing behind the settings is meant now: only what is about the window itself.
-            if let Some(id) = cmds::chord(k, ctrl, shift, alt).and_then(|c| cmds::by_key(&self.prefs, &c)) { if cmds::cmd(id).is_some_and(|c| matches!(c.part, 1 | 5)) && id != "up" || matches!(id, "box" | "bar" | "find" | "inside" | "settings" | "keys" | "tour" | "save-settings" | "load-settings" | "asked") { return if id == "settings" { self.setup(None); After::None } else { self.run(id) }; } return After::None; }
-        }
-        if let Some((p, e)) = &mut self.rename {
-            // On to the next one, with this name kept.
-            if k == 0x09 {
-                let (p, n) = (p.clone(), e.text());
-                if !self.name_goes(&p, &n) { return After::None; }
-                self.rename = None;
-                let at = self.rows().iter().position(|r| r.path == p);
-                if n != p.file_name().unwrap_or_default().to_string_lossy() { self.work.push(Job::Op(Op::Rename(p, n))); }
-                if let Some(i) = at { let to = if shift { i.checked_sub(1) } else { Some(i + 1).filter(|i| *i < self.rows().len()) }; if let Some(q) = to.and_then(|i| self.rows().get(i)).map(|r| r.path.clone()).filter(|q| !cmds::unreal(q) && q.parent().is_some()) { self.pick(to.unwrap(), false, false); self.start_rename(&q); } }
-                return After::None;
-            }
-            match k { 0x0D => { let (p, n) = (p.clone(), e.text()); if !self.name_goes(&p, &n) { return After::None; } self.rename = None; self.work.push(Job::Op(Op::Rename(p, n))) } 0x1B => self.rename = None, 0x56 if ctrl => { if let Some(t) = shell::clip_text(None) { e.put(t.lines().next().unwrap_or("")) } } _ => { e.key(k, ctrl, shift); } }
-            return After::None;
-        }
-        if self.focus.is_some() { if let Some(r) = self.focus_key(k, shift) { return r; } }
-        if k == 0x09 && (ctrl || self.other.is_none()) { self.step_focus(shift); return After::None; }
-        if !alt && self.read_key(k, ctrl, shift) { return After::None; }
-        let n = self.rows().len();
-        let typing = !self.query.s.is_empty() || self.field;
-        // Text keys win while there is text, except the ones that move through the results.
-        if typing && !alt && !(matches!(k, 0x24 | 0x23) && self.query.s.is_empty()) && !(ctrl && k == 0x41 && !self.sel.is_empty() && self.query.s.is_empty()) && !(k == 0x2E && self.meant && !self.sel.is_empty() && self.query.at == self.query.s.len()) {
-            let before = self.query.text();
-            if self.query.key(k, ctrl, shift) { if self.query.text() != before { self.asks() } return After::None; }
-        }
-        // Larger, smaller, and as it was.
-        if ctrl && !alt && matches!(k, 0x30 | 0x60 | 0xBB | 0x6B | 0xBD | 0x6D) {
-            const Z: [f32; 10] = [70.0, 80.0, 90.0, 100.0, 110.0, 125.0, 140.0, 150.0, 175.0, 200.0];
-            let z = self.prefs.zoom;
-            let to = match k { 0x30 | 0x60 => 100.0, 0xBB | 0x6B => Z.into_iter().find(|x| *x > z + 1.0).unwrap_or(200.0), _ => Z.into_iter().rev().find(|x| *x < z - 1.0).unwrap_or(70.0) };
-            self.set("zoom", &to.to_string(), true);
-            self.say(&format!("Everything at {to} %"), false);
-            return After::None;
-        }
-        if self.picking { match k { 0x1B => { self.picking = false; return After::None } 0x31..=0x38 => { self.view_to(View::ALL[(k - 0x31) as usize]); return After::None } _ => {} } }
-        if let Some(id) = cmds::chord(k, ctrl, shift, alt).and_then(|c| cmds::by_key(&self.prefs, &c)) {
-            // While the best result stands there by itself, these are about the writing.
-            if matches!(id, "cut" | "delete") && !self.query.s.is_empty() && !self.meant { return After::None; }
-            return self.run(id);
-        }
-        if alt { return After::None; }
-        let per = self.per_row.max(1);
-        let step = |a: &mut App, d: isize| {
-            if a.place == Place::Home && a.hits.is_none() {
-                let at = a.cur.and_then(|c| a.fit.iter().position(|&i| i == c));
-                if let Some(&i) = a.fit.get(at.map_or(0, |p| (p as isize + d).clamp(0, a.fit.len() as isize - 1) as usize)) { a.pick(i, false, shift) }
-                return;
-            } let c = match a.cur { Some(c) => (c as isize + d).clamp(0, n as isize - 1), None => 0 };
-            // Past what is folded up under its heading.
-            let (mut c, by) = (c, d.signum());
-            let shut = |c: isize| a.spots.get(c as usize).is_some_and(|s| s.h <= 0.0) && a.spots.len() == n;
-            while shut(c) && (0..n as isize).contains(&(c + by)) && by != 0 { c += by }
-            if n > 0 && !shut(c) { a.pick(c as usize, false, shift) } };
-        match k {
-            0x28 | 0x26 if self.spots.len() == n && n > 0 && self.cur.is_some_and(|c| c < n) && matches!(self.sheet(), Sheet::Time | Sheet::Board) => { let i = beside(&self.spots, self.cur.unwrap(), k == 0x28); self.pick(i, false, shift) }
-            0x28 => step(self, per as isize),
-            0x26 => step(self, -(per as isize)),
-            0x09 if self.other.is_some() => self.flip(),
-            0x0D if ctrl => return match self.cur { Some(c) => self.own(c), None => After::New(self.place.clone(), None) },
-            0x25 if per > 1 => step(self, -1),
-            0x27 if per > 1 => step(self, 1),
-            0x21 | 0x22 => { let h = self.spots.first().map_or(self.prefs.rows, |r| r.h).max(8.0); let d = ((self.page / h) as isize).max(1) * per as isize; step(self, if k == 0x21 { -d } else { d }) }
-            0x24 | 0x23 if self.place == Place::Home && self.hits.is_none() => step(self, if k == 0x24 { -9999 } else { 9999 }),
-            0x24 if n > 0 => self.pick(0, false, shift),
-            0x23 if n > 0 => self.pick(n - 1, false, shift),
-            0x0D => { let q = self.query.text(); if let Some(p) = paths::read(&q) { self.ask_where(q.clone(), &q, p) }
-                // The results on screen still belong to the letters before. In a moment they are right.
-                else if !q.trim().is_empty() && self.answered != q {}
-                else if let Some(it) = self.cur.and_then(|c| self.rows().get(c)).cloned() {
-                    // A name that came up by itself may not start a program at the first touch.
-                    if self.hits.is_some() && !self.meant && !it.dir && tide_core::kind::starts(&it.name) && self.sure.as_ref() != Some(&it.path) { self.say(&format!("Press Enter again to start {}", it.name), false); self.sure = Some(it.path); }
-                    else { self.sure = None; self.open_at(self.cur.unwrap()) }
-                } }
-            0x1B => if self.big { self.big = false } else if typing { self.query = Edit::default(); self.field = false; self.asks() } else { self.sel.clear(); self.cur = None; self.see() },
-            0x08 => self.up(),
-            0x5D => return self.context_key(),
-            0x79 if shift => return self.context_key(),
-            0x41 if ctrl && !self.unseen => { self.sel = if self.place == Place::Home && self.hits.is_none() { self.fit.iter().copied().collect() } else { (0..n).collect() }; self.meant = true; if self.cur.is_none() { self.cur = self.sel.first().copied() } }
-            _ => {}
-        }
-        After::None
-    }
-    pub fn char(&mut self, c: char) {
-        if c.is_control() || self.picking || c == ' ' && std::mem::take(&mut self.ate) { return; }
-        if self.binding.is_some() || self.panel_char(c) { return; }
-        if let Some(b) = &mut self.batch { if b.second { &mut b.with } else { &mut b.find }.put(&c.to_string()); return; }
-        if let Some((_, e)) = &mut self.naming { e.put(&c.to_string()); return; }
-        if let Some((_, e)) = &mut self.rename { e.put(&c.to_string()); return; }
-        if self.setting.is_some() && c == ' ' { return; }
-        if self.setting.is_none() && (self.peeking || self.big) { if let Some(e) = &mut self.read.find { e.put(&c.to_string()); return; } }
-        self.focus = None;
-        // Writing is searching, whatever was open.
-        self.setting = None;
-        if c == ' ' && self.query.s.is_empty() { if self.cur.is_some() { self.big = !self.big } return; }
-        self.big = false;
-        self.query.put(&c.to_string());
-        self.asks();
-    }
-    /// Letters beyond the first 65,536 arrive in two messages.
-    pub fn surrogate(&mut self, u: u16) -> Option<char> {
-        if (0xd800..0xdc00).contains(&u) { self.half = Some(u); return None; }
-        match self.half.take() { Some(h) => char::decode_utf16([h, u]).next()?.ok(), None => char::from_u32(u as u32) }
-    }
-    pub fn pressed(&mut self, x: f32, y: f32, ctrl: bool, shift: bool) {
-        self.mouse = (x, y);
-        (self.focus, self.pressed_at, self.binding) = (None, Instant::now(), None);
-        if self.panel.is_some() { self.press = self.hit(x, y).map(|a| (x, y, a, false)); if let Some((_, _, Act::Pan, _)) = self.press { self.pull = (self.near.1, self.near.2, 0.0) } return; }
-        self.peeking = self.look_at.has(x, y) && self.batch.is_none();
-        if self.rename.is_some() && self.beyond(x, y) { if let Some((p, e)) = self.rename.take() { self.work.push(Job::Op(Op::Rename(p, e.text()))); } }
-        if self.beyond(x, y) { self.flip(); }
-        let h = self.hit(x, y);
-        self.aimed = if let Some(Act::Item(i)) = h { self.rows().get(i).map(|r| r.path.clone()) } else { None };
-        if self.naming.is_some() { self.name_done(); }
-        if self.rename.is_some() { if let Some((p, e)) = self.rename.take() { self.work.push(Job::Op(Op::Rename(p, e.text()))); } }
-        match h {
-            Some(Act::Item(i)) => {
-                let held = self.sel.contains(&i);
-                // Pressing on one of several must not drop the others: they may be about to be dragged.
-                if !(held && self.sel.len() > 1) || ctrl || shift { self.pick(i, ctrl, shift); }
-                self.press = Some((x, y, Act::Item(i), held && !ctrl && !shift));
-            }
-            Some(Act::Peek(Peek::Text)) => { self.read_down(x, y); self.press = Some((x, y, Act::Peek(Peek::Text), false)); }
-            Some(a) => { match &a { Act::Grip(g) => self.grab(*g, x), Act::Pan => self.pull = (self.near.1, self.near.2, 0.0), _ => {} } self.press = Some((x, y, a.clone(), false)); if matches!(a, Act::Slide(..)) { self.slide(&a, x, false); } }
-            // A gap between the pieces of the settings is not a place to choose from.
-            None if self.setting.is_some() && self.pane_at.has(x, y) || self.batch.is_some() => {}
-            None => { if !ctrl { self.sel.clear(); self.cur = None; self.see(); } self.band = Some((x, y)); self.press = Some((x, y, Act::Big, false)); }
-        }
-    }
-    fn slide(&mut self, a: &Act, x: f32, keep: bool) { if let Act::Slide(k, lo, hi, x0, w) = a { let v = lo + ((x - x0) / w.max(1.0)).clamp(0.0, 1.0) * (hi - lo); self.set(k, &format!("{v:.0}"), keep); } }
-    /// Moves a line between two pieces along with the pointer.
-    fn tug(&mut self, g: Grip, x: f32, keep: bool) { let (was, from, by) = self.pull; self.set(g.key(), &format!("{:.4}", was + (x - from) * by), keep); }
-    pub fn moved(&mut self, x: f32, y: f32) -> After {
-        if self.mouse != (x, y) { (self.idle, self.stirred) = (Instant::now(), true); }
-        self.mouse = (x, y);
-        let Some((px, py, act, _)) = self.press.clone() else { return After::None };
-        match &act {
-            Act::Grip(g) => { self.tug(*g, x, false); return After::None }
-            Act::Slide(..) => { self.slide(&act, x, false); return After::None }
-            Act::Peek(Peek::Text) => { self.read_drag(x, y); return After::None }
-            Act::Pan => { let (r, k) = (self.look_at, self.near.0); self.near.1 = (self.pull.0 - (x - px) / (r.w * k).max(1.0)).clamp(0.0, 1.0); self.near.2 = (self.pull.1 - (y - py) / (r.h * k).max(1.0)).clamp(0.0, 1.0); return After::None }
-            _ => {}
-        }
-        if let Some((bx, by)) = self.band {
-            let r = rect(bx.min(x), by.min(y), (bx - x).abs(), (by - y).abs());
-            let area = self.area;
-            self.sel = self.hot.iter().filter_map(|h| match h.act { Act::Item(i) if h.r.w > 0.0 && area.has(h.r.x + h.r.w / 2.0, h.r.y + h.r.h / 2.0) && h.r.x < r.right() && h.r.right() > r.x && h.r.y < r.bottom() && h.r.bottom() > r.y => Some(i), _ => None }).collect();
-            self.cur = self.sel.first().copied();
-            return After::None;
-        }
-        if (x - px).hypot(y - py) < 5.0 { return After::None; }
-        match act {
-            // What lies in the Recycle Bin is put back, not dragged out.
-            Act::Item(_) if self.in_bin() => After::None,
-            Act::Item(_) => { self.press = None; After::Drag(self.chosen()) }
-            Act::Go(Place::Dir(p)) if self.lifted.is_some() || self.pin_spots.iter().any(|s| s.1 == p && s.0.has(px, py)) => { self.lift(p, y); After::None }
-            Act::Reach(p) | Act::Take(p) => { self.press = None; After::Drag(vec![p]) }
-            Act::StashItem(_) => { self.press = None; After::Drag(self.stash.borrow().clone()) }
-            Act::Drag if !self.stash.borrow().is_empty() && py > self.widths.bar => { self.press = None; After::Drag(self.stash.borrow().clone()) }
-            _ => After::None,
-        }
-    }
-    pub fn released(&mut self, x: f32, y: f32, ctrl: bool, shift: bool) -> After {
-        let was = self.press.take();
-        if self.lifted.take().is_some() { self.prefs.save(); return After::None; }
-        if self.band.take().is_some() { self.see(); return After::None; }
-        match was {
-            Some((_, _, Act::Item(i), true)) if self.sel.len() > 1 => { self.pick(i, false, false); After::None }
-            Some((_, _, Act::Item(i), _)) if self.prefs.single && !ctrl && !shift && self.sel.len() == 1 && self.hit(x, y) == Some(Act::Item(i)) && self.still_there(i) => { self.open_at(i); After::None }
-            Some((_, _, Act::Item(_), _)) | None => After::None,
-            Some((_, _, Act::Grip(g), _)) => { self.tug(g, x, true); After::None }
-            Some((_, _, a @ Act::Slide(..), _)) => { self.slide(&a, x, true); After::None }
-            Some((_, _, Act::Peek(Peek::Text), _)) => { self.read_up(); After::None }
-            Some((_, _, a, _)) => if self.hit(x, y) == Some(a.clone()) { self.act(a, ctrl, shift) } else { After::None },
-        }
-    }
-    pub fn context(&mut self, x: f32, y: f32) -> After {
-        self.mouse = (x, y);
-        if self.panel.is_some() {
-            // Beside a menu it asks for another one, as everywhere in Windows.
-            let again = matches!(self.panel, Some(Panel::Menu(_))) && self.hit(x, y) == Some(Act::Panel(panel::On::Shade));
-            if again { self.panel = None; self.hot.truncate(self.hot_from); self.hot_from = 0 } else { return if self.hit(x, y) == Some(Act::Panel(panel::On::Shade)) { self.shut() } else { After::None } }
-        }
-        if self.beyond(x, y) { self.flip(); }
-        match self.hit(x, y) {
-            Some(Act::Item(i)) => { if !self.sel.contains(&i) { self.pick(i, false, false) } if self.in_bin() { self.bin_menu() } else { let v = self.chosen(); self.files_menu(v) } }
-            Some(Act::Back) => self.past(true),
-            Some(Act::Forward) => self.past(false),
-            Some(Act::Order(_)) => self.columns_menu(),
-            Some(Act::Undo) => self.history(),
-            Some(Act::Go(Place::Dir(p))) => { let pinned = self.pin_spots.iter().any(|s| s.1 == p && s.0.has(x, y)); self.place_menu(Place::Dir(p), pinned) }
-            Some(Act::Go(p)) => self.place_menu(p, false),
-            Some(Act::Reach(p) | Act::Take(p)) => self.files_menu(vec![p]),
-            Some(Act::StashItem(i)) => self.stash_menu(i),
-            Some(Act::Peek(Peek::Text)) => self.words_menu(),
-            None if self.batch.is_some() || self.setting.is_some() && self.pane_at.has(x, y) => {}
-            None => { self.sel.clear(); self.cur = None; self.see(); if !self.in_bin() { self.here_menu() } }
-            _ => {}
-        }
-        After::None
-    }
-    /// The same for the keyboard, beside what it is on.
-    fn context_key(&mut self) -> After {
-        if let Some(i) = self.focused() { let r = self.hot[i].r; return self.context(r.x + r.w / 2.0, r.y + r.h / 2.0); }
-        let v = self.chosen();
-        let r = self.cur.and_then(|c| self.hot.iter().find(|h| h.act == Act::Item(c))).map(|h| h.r);
-        self.mouse = r.map_or((self.area.x + 40.0, self.area.y + 60.0), |r| (r.x + 40.0, r.bottom()));
-        if self.in_bin() { self.bin_menu() } else if v.is_empty() { self.here_menu() } else { self.files_menu(v) }
-        After::None
-    }
-    /// The folder that would receive something dropped here, and where to show it.
-    pub fn landing(&mut self, x: f32, y: f32) -> Option<(PathBuf, Rect)> {
-        if self.beyond(x, y) { return self.over_there(|a| a.lands(x, y)).flatten(); }
-        self.lands(x, y)
-    }
-    fn lands(&self, x: f32, y: f32) -> Option<(PathBuf, Rect)> {
-        if self.panel.is_some() || self.in_bin() && self.area.has(x, y) { return None; }
-        let h = self.hot.iter().rev().find(|h| h.r.has(x, y));
-        match h.map(|h| (&h.act, h.r)) {
-            Some((Act::Item(i), r)) => if let Some(it) = self.rows().get(*i) { if it.dir { return Some((it.path.clone(), r)); } },
-            Some((Act::Go(Place::Dir(p)), r)) => return Some((p.clone(), r)),
-            Some((Act::Reach(p), r)) => return p.parent().map(|d| (d.to_path_buf(), r)),
-            Some((Act::Go(Place::Coll(id)), r)) => return Some((format!("{JOIN}{id}").into(), r)),
-            Some((Act::Take(_) | Act::Pan | Act::Nothing, _)) => return None,
-            Some((Act::Only(Some(p)), r)) => return Some((p.clone(), r)),
-            _ => {}
-        }
-        if self.batch.is_some() || self.setting.is_some() && self.pane_at.has(x, y) { return None; }
-        let list = self.glass.iter().find(|g| g.has(x, y)).copied()?;
-        // Between the files of several folders there is no saying which one is meant.
-        if let (Place::Coll(id), None, None) = (&self.place, &self.hits, &self.only) { if self.prefs.coll(id).is_none_or(|c| c.from.len() != 1) { return None; } }
-        self.here().map(|d| (d, list))
-    }
-    pub fn wheel(&mut self, d: f32, ctrl: bool, shift: bool) {
-        let (x, y) = self.mouse;
-        if self.panel_wheel(d) { return; }
-        if self.setting.is_some() && self.pane_at.has(x, y) { self.pane.to -= d * 90.0; return; }
-        if self.look_at.has(x, y) {
-            self.read_wheel(d, ctrl, shift);
-            return;
-        }
-        if ctrl {
-            // Larger or smaller pictures where there are pictures, taller or lower lines elsewhere.
-            if self.beyond(x, y) { self.flip(); }
-            let (k, v) = if self.sheet() == Sheet::Rows { ("rows", self.prefs.rows + d * 3.0) } else { ("thumb", self.prefs.thumb * 1.12f32.powf(d)) };
-            self.set(k, &v.to_string(), true);
-            return;
-        }
-        if self.side_at.has(self.mouse.0, self.mouse.1) { self.side.to = (self.side.to - d * 68.0).clamp(0.0, self.side_room); return; }
-        let by = |a: &mut App| a.scroll.to = (a.scroll.to - d * 3.0 * a.prefs.rows.max(30.0)).clamp(0.0, a.room);
-        if self.beyond(self.mouse.0, self.mouse.1) { self.over_there(by); } else { by(self) }
-    }
-
     /// A picture for `it`, asked for the first time it is seen.
     pub fn icon(&mut self, it: &Item, px: i32, thumb: bool) -> Option<ID2D1Bitmap1> {
         let real = thumb && matches!(it.kind, Kind::Picture | Kind::Video);
@@ -1549,6 +1296,7 @@ impl App {
         self.over_there(right);
         let firm = |k: f32| if d <= 0.0 { d } else { d.max(k) };
         let mut m = self.open.step(dt, t, firm(0.85));
+        m |= self.held_on(dt);
         m |= self.bigness.step(dt, t * 0.9, firm(0.85));
         m |= self.side.step(dt, (t * 0.6).min(0.28), 1.0);
         m |= self.pane.step(dt, (t * 0.6).min(0.28), 1.0);

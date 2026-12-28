@@ -117,7 +117,10 @@ opts! {
     zoom: f32 = 100.0, rows: f32 = 34.0, thumb: f32 = 100.0, print: f32 = 100.0,
     /// How wide the pieces are. `prev` and `split` are parts of what there is.
     side: f32 = 216.0, prev: f32 = 0.36, col: f32 = 216.0, split: f32 = 0.5, wsize: f32 = 84.0, wdate: f32 = 176.0, wkind: f32 = 120.0,
-    hidden: bool = false, first: bool = true, single: bool = false, dates: String = "ago".into(), glow: bool = true,
+    hidden: bool = false, first: bool = true, single: bool = false,
+    /// Letters written in a list go to the next name that begins like that, and don't search.
+    leap: bool = false,
+    dates: String = "ago".into(), glow: bool = true,
     stay: bool = true, start: String = "home".into(), hotkey: String = "alt".into(),
     /// Projects, and buttons for the terminal and editors.
     code: bool = true,

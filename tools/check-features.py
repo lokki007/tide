@@ -3,7 +3,7 @@ Files are made in a scratch folder, and the clipboard belongs to a window statio
 Usage: python tools/check-features.py <scratch folder> [numbers of features, such as 1 13 41]"""
 import ctypes as C, ctypes.wintypes as W, io, os, re, shutil, struct, subprocess, sys, threading, time, traceback, wave, zipfile, zlib
 from concurrent.futures import ThreadPoolExecutor
-HERE = os.path.dirname(os.path.abspath(__file__)); EXE = os.path.join(HERE, r"..\target\release\tide.exe"); PICS = os.path.join(HERE, r"..\crates\core\tests\pics")
+HERE = os.path.dirname(os.path.abspath(__file__)); EXE = (os.environ.get("TIDE_EXE") or os.path.join(HERE, r"..\target\release\tide.exe")); PICS = os.path.join(HERE, r"..\crates\core\tests\pics")
 k, u = C.windll.kernel32, C.windll.user32
 
 if len(sys.argv) < 2: sys.exit(__doc__)
@@ -225,9 +225,9 @@ def _(t):
     t.put("a.jpg", photo()); t.put("b.png", scene()); o = t.go("pick a.jpg", "wait 1500", "looked", "pick b.png", "wait 1500", "looked"); t.has("camera and date", o, "Leaf One", "120")
 @f(28)
 def _(t):
-    p = t.put("a.jpg", photo()); was = open(p, "rb").read(); o = t.go("pick a.jpg", "wait 400", "key ctrl+52", "done", "wait 400", "say x"); now = open(p, "rb").read(); t.ok("turned", now != was, o)
+    p = t.put("a.jpg", photo()); was = open(p, "rb").read(); o = t.go("pick a.jpg", "wait 400", "run turn-right", "done", "wait 400", "say x"); now = open(p, "rb").read(); t.ok("turned", now != was, o)
     i = was.rindex(b"\xff\xda"); t.ok("the picture itself is not written anew", now[-(len(was) - i):] == was[i:], f"{len(was)} {len(now)}")
-    p2 = t.put("b.jpg", photo()); o = t.go("pick b.jpg", "wait 400", "key ctrl+52", "done", "key ctrl+5A", "done", "wait 300", "say x"); o += t.go("pick b.jpg", "wait 500", "looked"); now = open(p2, "rb").read(); t.ok("and undone", now[-(len(was) - i):] == was[i:] and "turned: 1," in o, o)
+    p2 = t.put("b.jpg", photo()); o = t.go("pick b.jpg", "wait 400", "run turn-right", "done", "key ctrl+5A", "done", "wait 300", "say x"); o += t.go("pick b.jpg", "wait 500", "looked"); now = open(p2, "rb").read(); t.ok("and undone", now[-(len(was) - i):] == was[i:] and "turned: 1," in o, o)
 @f(30)
 def _(t):
     for n in "abc": os.makedirs(t.at(n))
@@ -477,7 +477,7 @@ def _(t):
 def _(t):
     t.put("a.txt"); t.put("b.txt"); o = t.go("pick a.txt", "key 71", "key ctrl+41", "type b.txt", "key 0D", "wait 60", "say x", "type 2.txt", "key 0D", "done", "say x")
     t.has("a name that is taken is said", o, "Something with that name is already there"); t.ok("and what was typed can be changed", "b.txt2.txt" in t.there() and "a.txt" not in t.there(), (t.there(), o))
-    o = t.go("pick b.txt", "key 71", "key ctrl+41", "type b.txt2.txt", "key 09", "wait 60", "say x", "type 3", "key 0D", "done", "say x"); t.ok("Tab does not leave it either", "b.txt2.txt3" in t.there(), (t.there(), o))
+    o = t.go("pick b.txt", "key 71", "key ctrl+41", "type b.txt2.txt", "key 09", "wait 60", "say x", "type 3", "key 0D", "key 0D", "done", "say x"); t.ok("Tab does not leave it either", "b.txt2.txt3" in t.there(), (t.there(), o))
     o = t.go("pick b.txt2.txt", "key 71", "key ctrl+41", "type end.txt.", "key 0D", "done", "say x"); t.has("a dot at the end is not dropped in silence", o, "because Windows can't keep a dot at the end"); t.ok("without it", "end.txt" in t.there(), t.there())
 @f(112)
 def _(t):

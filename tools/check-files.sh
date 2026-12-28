@@ -9,7 +9,7 @@ P="$S/play-$$"; FAR="target/play-$$"; mkdir -p "$P/a/deep/er" "$P/b" "$FAR" "$S/
 trap 'rm -rf "${P:?}" "${FAR:?}"' EXIT
 echo one > "$P/a/one.txt"; echo two > "$P/a/two.txt"; echo d > "$P/a/deep/er/in.txt"; echo u > "$P/a/Имя файла.txt"
 W=$(cygpath -w "$P"); G=$(cygpath -w "$PWD/$FAR"); bad=0
-T() { TIDE_STORE="$(cygpath -w "$S/empty-store")" timeout 50 ./target/release/tide.exe --still 900x600@1 "$BMP" "$@" 2>&1; }
+T() { TIDE_STORE="$(cygpath -w "$S/empty-store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 900x600@1 "$BMP" "$@" 2>&1; }
 is() { local got; got=$(cd "$P" && find . -type f | LC_ALL=C sort | tr '\n' ' '; cd - >/dev/null; cd "$FAR" && find . -type f | LC_ALL=C sort | sed 's/^/FAR/' | tr '\n' ' '); if [ "$got" = "$2" ]; then echo "ok   $1"; else echo "BAD  $1"; echo "     wanted $2"; echo "     found  $got"; bad=1; fi; }
 ALL="./a/deep/er/in.txt ./a/one.txt ./a/two.txt ./a/Имя файла.txt "
 T "go $W\\a" "wait 300" "pick one.txt" "key 71" "key ctrl+41" "type uno.txt" "key 0D" "done" >/dev/null; is "rename" "./a/deep/er/in.txt ./a/two.txt ./a/uno.txt ./a/Имя файла.txt "
@@ -32,7 +32,7 @@ mv "$P/b/deep/er" "$P/er"; rm -rf "${P:?}/b/deep"; mkdir "$P/a/deep"; mv "$P/er"
 O=$(T "go $W\\a" "wait 300" "pick two.txt" "put $W\\a\\one.txt|$W\\a" "done" "say x"); says "a finished copy leaves the selection alone" 'sel ["two.txt"]' "$O"; rm -f "$P/a/one - Copy.txt"
 O=$(T "go $W\\a" "wait 300" "pick two.txt" "told $W\\a\\one.txt" "wait 400" "say x"); says "show in folder selects the file asked for" 'sel ["one.txt"]' "$O"
 for n in "con" "NUL.txt" "com1"; do O=$(T "go $W\\a" "wait 300" "pick one.txt" "key 71" "key ctrl+41" "type $n" "key 0D" "done" "say x"); says "the name $n is refused" "Windows keeps the name" "$O"; done
-T "go $W\\a" "wait 300" "pick one.txt" "key 71" "key ctrl+41" "type foo ." "key 0D" "done" >/dev/null; is "no space or dot at the end of a name" "./a/deep/er/in.txt ./a/foo ./a/two.txt ./a/Имя файла.txt "; mv "$P/a/foo" "$P/a/one.txt"
+T "go $W\\a" "wait 300" "pick one.txt" "key 71" "key ctrl+41" "type foo.txt ." "key 0D" "done" >/dev/null; is "no space or dot at the end of a name" "./a/deep/er/in.txt ./a/foo.txt ./a/two.txt ./a/Имя файла.txt "; mv "$P/a/foo.txt" "$P/a/one.txt"
 UP=$(tr a-z A-Z <<<"$W"); O=$(T "go $W\\b" "wait 300" "move $W\\a\\one.txt|$UP\\B" "done" "say x" "key ctrl+5A" "done"); says "capitals in a path make no difference" "one.txt moved to" "$O"; is "and undo works there" "$ALL"
 O=$(T "go $W\\a" "wait 300" "pick two.txt" "key 71" "key ctrl+41" "type x.txt" "key 0D" "done" "wait 9300" "type zz" "key ctrl+5A" "done" "say x"); is "undo while writing leaves files alone" "./a/deep/er/in.txt ./a/one.txt ./a/x.txt ./a/Имя файла.txt "; mv "$P/a/x.txt" "$P/a/two.txt"
 [ $bad = 0 ] && echo "all good"; exit $bad

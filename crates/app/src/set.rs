@@ -297,6 +297,7 @@ fn files(a: &mut App, v: &mut V, p: &mut Pen) {
     opt(a, v, p, "Sound", "Films and music never start by themselves.", Ctl::Slide("loud", 0.0, 100.0, &percent));
     head(v, p, "Opening");
     opt(a, v, p, "Open with one click", "Otherwise one click chooses and two clicks open.", Ctl::Switch("single"));
+    opt(a, v, p, "Letters jump to a name", "Writing in a list goes to the next name that begins like that, as in Windows Explorer. Otherwise it searches every drive.", Ctl::Switch("leap"));
     opt(a, v, p, "When Tide starts", "All windows come back after a restart, each at its place. Folders that are gone are left out.", Ctl::Pick("start", &[("The first screen", "home"), ("The last folder", "last"), ("All windows as they were", "all")]));
     head(v, p, "For people who write code");
     let t = crate::tools::found().iter().map(|t| t.name).collect::<Vec<_>>().join(" and ");

@@ -13,21 +13,24 @@ use tide_core::kind::Kind;
 pub struct Cmd { pub id: &'static str, pub name: &'static str, pub key: &'static str, pub part: usize }
 const fn c(part: usize, id: &'static str, name: &'static str, key: &'static str) -> Cmd { Cmd { id, name, key, part } }
 pub const PARTS: [&str; 7] = ["Finding", "Moving around", "Files", "Marks and copying", "Pictures and previews", "Looking", "Tools"];
-pub const CMDS: [Cmd; 94] = [
+pub const CMDS: [Cmd; 95] = [
     c(0, "box", "All commands", "Ctrl+Shift+P"), c(0, "bar", "Write in the bar", "Ctrl+L"), c(0, "find", "Find, or find in the preview", "Ctrl+F"), c(0, "inside", "Search inside files", "Ctrl+Shift+F"), c(0, "keep-search", "Keep this search as a collection", "Ctrl+S"), c(0, "asked", "Recent searches", ""),
     c(1, "back", "Back", "Alt+Left"), c(1, "forward", "Forward", "Alt+Right"), c(1, "up", "Up", "Alt+Up"), c(1, "past", "Folders from before", "Alt+Down"), c(1, "home", "Home", "Alt+Home"), c(1, "recent", "Recent folders", "Ctrl+Shift+R"), c(1, "beside", "Folders beside this one", ""), c(1, "new-window", "New window", "Ctrl+N"), c(1, "close", "Close the window", "Ctrl+W"), c(1, "reopen", "Bring back a closed window", "Ctrl+Shift+T"),
     c(1, "landed", "Just landed", ""), c(1, "projects", "Projects", ""), c(1, "starred", "Starred", ""), c(1, "agents", "What agents made today", ""), c(1, "bin", "Recycle Bin", ""), c(1, "large-old", "Large old files", ""),
     c(1, "pin1", "First pinned folder", "Alt+1"), c(1, "pin2", "Second pinned folder", "Alt+2"), c(1, "pin3", "Third pinned folder", "Alt+3"), c(1, "pin4", "Fourth pinned folder", "Alt+4"), c(1, "pin5", "Fifth pinned folder", "Alt+5"), c(1, "pin6", "Sixth pinned folder", "Alt+6"), c(1, "pin7", "Seventh pinned folder", "Alt+7"), c(1, "pin8", "Eighth pinned folder", "Alt+8"), c(1, "pin9", "Ninth pinned folder", "Alt+9"),
-    c(2, "rename", "Rename, also many at once", "F2"), c(2, "delete", "To the Recycle Bin", "Delete"), c(2, "open-with", "Open with", ""), c(2, "props", "Properties", "Alt+Enter"), c(2, "undo", "Undo", "Ctrl+Z"), c(2, "redo", "Redo", "Ctrl+Y"), c(2, "done", "What can be undone", "Ctrl+Alt+Z"), c(2, "copy", "Copy", "Ctrl+C"), c(2, "cut", "Cut", "Ctrl+X"), c(2, "paste", "Paste, or go to a copied path", "Ctrl+V"), c(2, "new-folder", "New folder", "Ctrl+Shift+N"), c(2, "gather", "New folder with what is selected", "Ctrl+Shift+G"), c(2, "new-text", "New text file", "Ctrl+Alt+N"), c(2, "twice", "Duplicate", "Ctrl+Shift+D"), c(2, "move-to", "Move to", "Ctrl+M"), c(2, "copy-to", "Copy to", "Ctrl+Shift+M"), c(2, "unpack", "Unpack here", "Ctrl+U"), c(2, "zip", "Put in a zip", "Ctrl+Shift+K"), c(2, "send", "Copy to the other side", "Shift+F6"), c(2, "send-cut", "Move to the other side", "F6"), c(2, "who", "What holds this file", ""), c(2, "sort-downloads", "Sort Downloads by kind", ""), c(2, "empty-bin", "Empty the Recycle Bin", ""), c(2, "put-back", "Put back from the Recycle Bin", ""),
+    c(2, "rename", "Rename, also many at once", "F2"), c(2, "delete", "To the Recycle Bin", "Delete"), c(2, "open-with", "Open with", ""), c(2, "props", "Properties", "Alt+Enter"), c(2, "undo", "Undo", "Ctrl+Z"), c(2, "redo", "Redo", "Ctrl+Y"), c(2, "done", "What can be undone", "Ctrl+Alt+Z"), c(2, "copy", "Copy", "Ctrl+C"), c(2, "cut", "Cut", "Ctrl+X"), c(2, "paste", "Paste, or go to a copied path", "Ctrl+V"), c(2, "new-folder", "New folder", "Ctrl+Shift+N"), c(2, "gather", "New folder with what is selected", "Ctrl+Shift+G"), c(2, "new-text", "New text file", "Ctrl+Alt+N"), c(2, "twice", "Duplicate", "Ctrl+Shift+D"), c(2, "move-to", "Move to", "Ctrl+M"), c(2, "copy-to", "Copy to", "Ctrl+Shift+M"), c(2, "unpack", "Unpack here", "Ctrl+U"), c(2, "zip", "Put in a zip", "Ctrl+Shift+K"), c(2, "send", "Copy to the other side", ""), c(2, "send-cut", "Move to the other side", ""), c(2, "who", "What holds this file", ""), c(2, "sort-downloads", "Sort Downloads by kind", ""), c(2, "empty-bin", "Empty the Recycle Bin", ""), c(2, "put-back", "Put back from the Recycle Bin", ""),
     c(3, "star", "Star", "Ctrl+B"), c(3, "tag", "Tags", "Ctrl+Shift+L"), c(3, "stash", "Put in the stash", "Ctrl+D"), c(3, "copy-path", "Copy the path", "Ctrl+Shift+C"), c(3, "copy-linux", "Copy the path in Linux style", ""), c(3, "copy-tree", "Copy the folder's layout as text", ""), c(3, "copy-words", "Copy what is in the file", "Ctrl+Alt+C"),
-    c(4, "copy-picture", "Copy the picture", "Ctrl+Alt+P"), c(4, "picture-words", "Copy the text in the picture", "Ctrl+Alt+T"), c(4, "turn-right", "Turn to the right", "Ctrl+R"), c(4, "turn-left", "Turn to the left", "Ctrl+Alt+R"), c(4, "convert", "Another size or format", ""), c(4, "play", "Play or pause", "Ctrl+P"), c(4, "plain", "Plain text or set out nicely", ""), c(4, "big", "A large look", ""),
-    c(5, "view1", "Preview view", "Ctrl+1"), c(5, "view2", "List view", "Ctrl+2"), c(5, "view3", "Columns view", "Ctrl+3"), c(5, "view4", "Two folders", "Ctrl+4"), c(5, "view5", "Picture wall", "Ctrl+5"), c(5, "view6", "Timeline", "Ctrl+6"), c(5, "view7", "Project board", "Ctrl+7"), c(5, "view8", "Only the bar", "Ctrl+8"), c(5, "grid", "Rows or a grid", "Ctrl+G"), c(5, "reverse", "Turn the order around", ""), c(5, "groups", "Gather under headings", ""), c(5, "columns", "Choose the columns", ""), c(5, "hidden", "Hidden files", "Ctrl+H"), c(5, "refresh", "Read again", "F5"),
-    c(6, "terminal", "Terminal here", "Ctrl+T"), c(6, "editor", "Open in the code editor", "Ctrl+E"), c(6, "t3", "Open in T3 Code", "Ctrl+J"), c(6, "skip", "Leave this folder out of the search", ""), c(6, "settings", "Settings", "Ctrl+,"), c(6, "keys", "All keys", "F1"), c(6, "tour", "A short tour", ""), c(6, "save-settings", "Keep a copy of the settings", ""), c(6, "load-settings", "Take settings from a file", ""), c(6, "pin", "Pin or unpin this folder", ""),
+    c(4, "copy-picture", "Copy the picture", "Ctrl+Alt+P"), c(4, "picture-words", "Copy the text in the picture", "Ctrl+Alt+T"), c(4, "turn-right", "Turn to the right", ""), c(4, "turn-left", "Turn to the left", ""), c(4, "convert", "Another size or format", ""), c(4, "play", "Play or pause", "Ctrl+P"), c(4, "plain", "Plain text or set out nicely", ""), c(4, "big", "A large look", ""),
+    c(5, "view1", "Preview view", "Ctrl+1"), c(5, "view2", "List view", "Ctrl+2"), c(5, "pane", "Preview on or off", "Alt+P"), c(5, "view3", "Columns view", "Ctrl+3"), c(5, "view4", "Two folders", "Ctrl+4"), c(5, "view5", "Picture wall", "Ctrl+5"), c(5, "view6", "Timeline", "Ctrl+6"), c(5, "view7", "Project board", "Ctrl+7"), c(5, "view8", "Only the bar", "Ctrl+8"), c(5, "grid", "Rows or a grid", "Ctrl+G"), c(5, "reverse", "Turn the order around", ""), c(5, "groups", "Gather under headings", ""), c(5, "columns", "Choose the columns", ""), c(5, "hidden", "Hidden files", "Ctrl+H"), c(5, "refresh", "Read again", "F5"),
+    c(6, "terminal", "Terminal here", "Ctrl+Shift+J"), c(6, "editor", "Open in the code editor", "Ctrl+Shift+E"), c(6, "t3", "Open in T3 Code", "Ctrl+J"), c(6, "skip", "Leave this folder out of the search", ""), c(6, "settings", "Settings", "Ctrl+,"), c(6, "keys", "All keys", "F1"), c(6, "tour", "A short tour", ""), c(6, "save-settings", "Keep a copy of the settings", ""), c(6, "load-settings", "Take settings from a file", ""), c(6, "pin", "Pin or unpin this folder", ""),
 ];
 /// Little ones that are on buttons and need no line in a list.
 pub const QUIET: [(&str, &str); 6] = [("found-before", "Shift+Enter"), ("found-next", "Enter"), ("found-close", "Esc"), ("page-before", "PageUp"), ("page-next", "PageDown"), ("mute", "")];
 /// Keys that always mean the same.
-pub const FIXED: [(&str, &str); 14] = [("Any letter", "Search every drive"), ("Enter", "Open"), ("Ctrl+Enter", "Open in a new window"), ("Backspace", "Up"), ("Space", "A large look"), ("Esc", "Leave the search"), ("Tab", "The next button, or the other side"), ("Ctrl+Tab", "The next button with two folders"), ("Tab while renaming", "The next file"), ("F6 and Shift+F6", "Move or copy to the other side"), ("Ctrl+wheel", "Larger or smaller"), ("Ctrl+plus, Ctrl+minus", "Everything larger or smaller"), ("Ctrl+Shift+Z", "Redo"), ("Page keys", "Turn the page of a PDF")];
+pub const FIXED: [(&str, &str); 14] = [("Any letter", "Search every drive"), ("Enter", "Open"), ("Ctrl+Enter", "Open in a new window"), ("Backspace", "Back"), ("Space", "A large look"), ("Esc", "Leave the search"), ("Tab", "The next button, or the other side"), ("Ctrl+Tab", "The next button with two folders"), ("Tab while renaming", "The next file"), ("F6 and Shift+F6", "The next part of the window"), ("Ctrl+wheel", "Larger or smaller"), ("Ctrl+plus, Ctrl+minus", "Everything larger or smaller"), ("Ctrl+Shift+Z", "Redo"), ("Page keys", "Turn the page of a PDF")];
+
+/// What hands know from Windows Explorer and the browser means the same here, beside the keys above.
+pub const ALSO: [(&str, &str); 7] = [("Ctrl+R", "refresh"), ("F3", "find"), ("Ctrl+E", "find"), ("Alt+D", "bar"), ("F4", "recent"), ("Ctrl+T", "new-window"), ("Ctrl+Shift+Z", "redo")];
 
 pub fn cmd(id: &str) -> Option<&'static Cmd> { CMDS.iter().find(|c| c.id == id) }
 /// The key a command goes by now.
@@ -35,8 +38,7 @@ pub fn key_of(p: &Prefs, id: &str) -> String { p.binds.iter().find(|b| b.0 == id
 /// What this key means now: a person's own choice before ours, and a key they took away means nothing.
 pub fn by_key(p: &Prefs, k: &str) -> Option<&'static str> {
     if let Some(b) = p.binds.iter().find(|b| b.1 == k) { return cmd(&b.0).map(|c| c.id); }
-    if k == "Ctrl+Shift+Z" { return Some("redo"); }
-    CMDS.iter().find(|c| c.key == k && !p.binds.iter().any(|b| b.0 == c.id)).map(|c| c.id)
+    CMDS.iter().find(|c| c.key == k && !p.binds.iter().any(|b| b.0 == c.id)).map(|c| c.id).or_else(|| ALSO.iter().find(|a| a.0 == k).map(|a| a.1))
 }
 /// A key as people write it, when it may stand for a command: F-keys, Delete, or something with Ctrl or Alt.
 pub fn chord(k: u16, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
@@ -70,9 +72,9 @@ impl App {
         let paths = |v: Vec<dir::Item>| v.into_iter().map(|i| i.path).collect::<Vec<_>>();
         match id {
             "box" => self.command_box(),
-            "bar" => { self.setting = None; self.field = true; self.peeking = false }
-            "find" => if self.wordy() && (self.peeking || self.big) && self.setting.is_none() { if self.read.find.is_none() { self.read.find = Some(Edit::default()) } } else { self.setting = None; self.field = true },
-            "inside" => { self.setting = None; self.field = true; let q = self.query.text(); if !q.contains("inside:") { let t = if q.trim().is_empty() { "inside:".to_string() } else { format!("{} inside:", q.trim()) }; self.query = Edit::new(&t); } }
+            "bar" => self.address(),
+            "find" => if self.wordy() && (self.peeking || self.big) && self.setting.is_none() { if self.read.find.is_none() { self.read.find = Some(Edit::default()) } } else { if self.untouched() { self.query = Edit::default() } (self.setting, self.field, self.meant) = (None, true, false) },
+            "inside" => { if self.untouched() { self.query = Edit::default() } self.setting = None; self.field = true; let q = self.query.text(); if !q.contains("inside:") { let t = if q.trim().is_empty() { "inside:".to_string() } else { format!("{} inside:", q.trim()) }; self.query = Edit::new(&t); } }
             "keep-search" => self.keep_search(),
             "asked" => self.old_searches(),
             "found-next" => self.find_next(false),
@@ -94,7 +96,7 @@ impl App {
             "landed" => self.go(Place::Landed, None), "projects" => self.go(Place::Projects, None), "starred" => self.go(Place::Starred, None), "bin" => self.go(Place::Bin, None),
             "agents" => { if !self.prefs.makers { self.say("Switch on “Say which AI agent made a file” in the settings under Privacy first", false) } else { self.go(Place::Agents, None) } }
             "large-old" => self.go(Place::Clear(3), None),
-            "rename" => if self.sel.len() > 1 { if !self.in_bin() { self.many() } } else if let Some(p) = self.cur.and_then(|c| self.rows().get(c)).map(|i| i.path.clone()).filter(|p| !unreal(p) && p.parent().is_some()) { if self.in_bin() { self.say("Put it back first", false) } else { self.start_rename(&p) } },
+            "rename" => if self.sel.len() > 1 { if !self.in_bin() { self.many() } } else if let Some(p) = self.sel.first().copied().or(self.cur).and_then(|c| self.rows().get(c)).map(|i| i.path.clone()).filter(|p| !unreal(p) && p.parent().is_some()) { if self.in_bin() { self.say("Put it back first", false) } else { self.start_rename(&p) } },
             "delete" => { let v = self.chosen(); if v.is_empty() {} else if self.in_bin() { self.for_good(v) } else { self.work.push(Job::Op(Op::Bin(v))) } }
             "open-with" => { let v: Vec<_> = self.work_on().into_iter().filter(|i| !i.dir).collect(); if let Some(v) = self.need(v, "Select a file first") { return After::With(v[0].clone()) } }
             "props" => { let v = match self.chosen() { v if v.is_empty() => self.here().into_iter().collect(), v => v }; if !v.is_empty() && !self.in_bin() { return After::Props(v) } }
@@ -130,6 +132,7 @@ impl App {
             "plain" => { let v = if self.prefs.plain { "no" } else { "yes" }; self.set("plain", v, true); self.read.key = Default::default() }
             "big" => return self.act(Act::Big, false, false),
             "grid" => return self.act(Act::Grid, false, false),
+            "pane" => self.pane_on(),
             "reverse" => { let s = self.order(); return self.act(Act::Order(s), false, false) }
             "groups" => self.groups_menu(),
             "columns" => self.columns_menu(),
@@ -177,6 +180,7 @@ mod tests {
     fn every_key_means_one_thing() {
         let mut had = std::collections::HashMap::new();
         for c in &CMDS { if !c.key.is_empty() { assert!(!taken(c.key), "{}", c.id); if let Some(o) = had.insert(c.key, c.id) { panic!("{} is both {o} and {}", c.key, c.id) } } }
+        for (k, id) in ALSO { assert!(cmd(id).is_some() && !taken(k)); if let Some(o) = had.insert(k, id) { panic!("{k} is both {o} and {id}") } }
         let ids: std::collections::HashSet<_> = CMDS.iter().map(|c| c.id).collect();
         assert_eq!(ids.len(), CMDS.len());
     }

@@ -9,7 +9,7 @@ P="$S/more-$$"; mkdir -p "$P"
 trap 'rm -rf "${P:?}"' EXIT
 # Every part has a folder and a store of its own, so that they can run side by side.
 part() { D="$P/$1"; mkdir -p "$D/a/sub" "$D/b" "$D/store"; W=$(cygpath -w "$D"); for f in one two three; do echo $f > "$D/a/$f.txt"; done; echo png > "$D/a/pic.png"; echo in > "$D/a/sub/in.txt"; echo red > "$D/b/red.txt"; echo jpg > "$D/b/photo.jpg"; printf 'version=3\nwords=no\nmakers=no\nstay=no\ncolls=own\n' > "$D/store/tide.txt"; }
-T() { local x=("${@//land_/land }"); set -- "${x[@]}"; TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 ./target/release/tide.exe --still 1300x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
+T() { local x=("${@//land_/land }"); set -- "${x[@]}"; TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1300x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
 ok() { echo "ok   $1"; }; bad() { echo "BAD  $1"; echo "     $2"; }
 says() { if grep -qF -- "$2" <<<"$3"; then ok "$1"; else bad "$1" "wanted $2 in: $3"; fi; }
 not() { if grep -qF -- "$2" <<<"$3"; then bad "$1" "found $2 in: $3"; else ok "$1"; fi; }
@@ -95,13 +95,13 @@ again() { part again
     O=$(T "set hidden no" "go $W\\c" "wait 300" "click 500,133" "say x" "double 500,133" "wait 200" "say y"); says "two clicks open a folder" "c\\bbb" "$O"
     O=$(T "set hidden no" "go $W\\c" "wait 300" "click 500,133" "key ctrl+48" "wait 200" "double 500,133" "wait 200" "say y"); says "but not one that slid under the pointer" "$(basename "$D")\\c | 3 rows" "$O"; T "set hidden no" >/dev/null
     # The way back in columns: their number stays while one is made wider.
-    mkdir -p "$D/d1/d2/d3"; T4() { TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 ./target/release/tide.exe --still 2600x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
+    mkdir -p "$D/d1/d2/d3"; T4() { TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 2600x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
     O=$(T4 "go $W\\d1\\d2\\d3" "wait 200" "view 3" "wait 300" "grips"); Q=$(grip "Column(0)" "$O"); A=$(grep -c "grip Column" <<<"$O")
     O=$(T4 "go $W\\d1\\d2\\d3" "wait 200" "view 3" "wait 300" "hold ${Q%,*},${Q#*,} $((${Q%,*} + 500)),${Q#*,}" "wait 100" "grips"); [ "$A" -gt 1 ] && [ "$(grep -c "grip Column" <<<"$O")" = "$A" ] && ok "no column goes away under the hand" || bad "columns" "$A then $O"; T "set col 216" "view 1" >/dev/null
-    T3() { TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 ./target/release/tide.exe --still 1280x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
+    T3() { TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1280x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
     O=$(T3 "go $W\\d1\\d2\\d3" "wait 200" "view 3" "wait 300" "grips"); Q=$(grip "Column(0)" "$O"); [ "$(grep -c "grip Column" <<<"$O")" = 2 ] && ok "columns on a small laptop" || bad "columns on a small laptop" "$O"
     O=$(T3 "go $W\\d1\\d2\\d3" "wait 200" "view 3" "wait 300" "drag ${Q%,*},${Q#*,} $((${Q%,*} + 300)),${Q#*,}" "wait 200" "grips"); [ "$(grep -c "grip Column" <<<"$O")" = 2 ] && ok "a column made wider stays there" || bad "a wider column" "$O"; T "set col 216" "view 1" >/dev/null
-    O=$(TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 ./target/release/tide.exe --still 520x500@1 "$BMP" "go $W\\d1\\d2\\d3" "wait 200" "view 3" "wait 300" "grips" 2>&1); grep -q "grip Column" <<<"$O" && ok "a column even in a small window" || bad "columns at 520" "$O"; T "view 1" >/dev/null
+    O=$(TIDE_STORE="$(cygpath -w "$D/store")" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 520x500@1 "$BMP" "go $W\\d1\\d2\\d3" "wait 200" "view 3" "wait 300" "grips" 2>&1); grep -q "grip Column" <<<"$O" && ok "a column even in a small window" || bad "columns at 520" "$O"; T "view 1" >/dev/null
     # Shortcuts that lead nowhere, are broken, or lead to a server: shown like any file, by every view.
     mkdir "$D/links"; : > "$D/links/empty.lnk"; head -c 300 /dev/urandom > "$D/links/junk.lnk"
     powershell -NoProfile -c "\$s=New-Object -ComObject WScript.Shell; foreach(\$x in @(@('gone','C:\nothing here\x.exe'),@('works',\"\$env:SystemRoot\explorer.exe\"),@('folder',\"\$env:SystemRoot\"),@('server','\\\\no-such-pc-here\a\x.exe'))){\$l=\$s.CreateShortcut('$W\links\'+\$x[0]+'.lnk'); \$l.TargetPath=\$x[1]; \$l.Save()}"
@@ -120,10 +120,29 @@ again() { part again
     O=$(T "type zebra" "wait 250" "say x"); says "words in pictures are found when that is on" "pic.png" "$O"
     O=$(T "set words no" "type zebra" "wait 250" "say x"); not "and not when it is off" "pic.png" "$O"; [ ! -e "$D/store/picture-words.txt" ] && ok "switching it off forgets what was read" || bad "words kept" "$(cat "$D/store/picture-words.txt")"
 }
+# What hands know from Windows Explorer. Nothing here may touch a file that nobody meant.
+hands() { part hands
+    rm "$D"/a/*.*; for f in Alpha Beta Bravo Zebra; do echo $f > "$D/a/$f.txt"; done; ALL="a/Alpha.txt a/Beta.txt a/Bravo.txt a/Zebra.txt a/sub/in.txt "; rm "$D"/b/*; IN=("go $W\\a" "wait 250")
+    O=$(T "${IN[@]}" "pick Alpha.txt" "key ctrl+4C" "hand" "key ctrl+41" "say x" "key 2E" "hand" "key ctrl+5A" "hand" "key 1B" "hand" "done"); says "Ctrl+L writes the way here and chooses it" "bar \"$(sed 's/\\/&&/g' <<<"$W\\a")\" (0, " "$O"; says "Ctrl+A there is about the text" 'sel ["Alpha.txt"]' "$O"; says "and Delete empties the text" 'bar "" (0, 0) in it true' "$O"; says "which comes back with Ctrl+Z" "a\" ($(( ${#W} + 2 )), " "$O"; says "Esc leaves it all" 'cur None chosen 0 bar "" (0, 0) in it false' "$O$(T "${IN[@]}" "key ctrl+4C" "key 1B" "hand")"; is "and no file was touched" "$ALL"
+    O=$(T "${IN[@]}" "key ctrl+4C" "type ..\\b" "key 0D" "wait 300" "say x"); says "steps back can be written" "hands\\b | " "$O"
+    O=$(T "${IN[@]}" "pick Beta.txt" "key ctrl+46" "key ctrl+58" "key 2E" "key 08" "say x"); is "an empty search field keeps Delete to itself" "$ALL"
+    T "${IN[@]}" "pick Beta.txt" "key ctrl+52" "key 75" "key shift+75" "key ctrl+54" "key ctrl+45" "key 72" "done" >/dev/null; is "Ctrl+R, F6, Ctrl+T, Ctrl+E and F3 change nothing on the disk" "$ALL"
+    O=$(T "${IN[@]}" "view 1" "wait 100" "key 75" "focus" "key 75" "focus" "key 75" "focus" "key 75" "focus" "hand" "key 75" "hand" "key 28" "hand"); says "F6 walks to the bar" "Back" "$O"; says "and comes round to the files" 'cur Some("sub") chosen 0' "$O"; says "where the arrows go on" 'cur Some("Alpha.txt") chosen 1' "$O"
+    O=$(T "${IN[@]}" "pick Alpha.txt" "key ctrl+28" "key ctrl+28" "hand" "key ctrl+20" "say x" "key ctrl+20" "say y"); says "Ctrl and the arrows only move the outline" 'cur Some("Bravo.txt") chosen 1' "$O"; says "Ctrl+Space adds what it is on" 'x: '"$W"'\a | 5 rows, sel ["Alpha.txt", "Bravo.txt"]' "$O"; says "and takes it out again" 'y: '"$W"'\a | 5 rows, sel ["Alpha.txt"]' "$O"
+    O=$(T "${IN[@]}" "run groups" "key 28" "key 28" "key 0D" "wait 200" "press Fold(\"Documents\")" "wait 100" "key 23" "say x" "key ctrl+41" "say y"); says "End stays out of what is folded up" 'x: '"$W"'\a | 5 rows, sel ["sub"]' "$O"; says "and so does Ctrl+A" 'y: '"$W"'\a | 5 rows, sel ["sub"]' "$O"
+    O=$(T "${IN[@]}" "go $W\\b" "wait 200" "key 08" "wait 200" "say x"); says "Backspace goes back to where one was" "hands\\a | " "$O"
+    O=$(T "set leap yes" "${IN[@]}" "type b" "say x" "type b" "say y" "wait 1000" "type ze" "say z"); says "a letter jumps to a name when that is chosen" 'x: '"$W"'\a | 5 rows, sel ["Beta.txt"]' "$O"; says "the same letter goes on to the next" 'sel ["Bravo.txt"]' "$O"; says "more letters are one word" 'sel ["Zebra.txt"]' "$O"
+    O=$(T "set leap no" "${IN[@]}" "pick Alpha.txt" "wait 700" "click 330,201" "wait 900" "hand" "click 700,150" "hand"); says "a slow second click on a name changes it" 'renaming None' "$O"
+    O=$(T "${IN[@]}" "view 2" "key alt+50" "looks" "key alt+50" "looks" "key ctrl+shift+31" "looks" "hand" "key ctrl+shift+36" "looks"); says "Alt+P brings the preview and takes it away" "looks Preview Rows looks List Rows" "$(tr '\n' ' ' <<<"$O")"; says "Ctrl+Shift+1 gives large pictures" "Grid" "$O"; says "of the largest size" "thumb 260" "$O"
+    T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Beta.md" "key 0D" "done" >/dev/null; is "another ending is asked about first" "$ALL"
+    T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Beta.md" "key 0D" "key 0D" "done" >/dev/null; is "and done when that is confirmed" "a/Alpha.txt a/Beta.md a/Bravo.txt a/Zebra.txt a/sub/in.txt "; mv "$D/a/Beta.md" "$D/a/Beta.txt"
+    T "${IN[@]}" "pick Beta.txt" "key 71" "key ctrl+41" "type Alpha.txt" "click 700,600" "done" >/dev/null; is "a click beside a name that is taken replaces nothing" "$ALL"
+    O=$(T "${IN[@]}" "hot Go(Bin" "hot Go(Home"); XY() { sed -n "s/^hot $1.* \([0-9]*,[0-9]*\)\$/\1/p" <<<"$O" | tail -1; }; B=$(XY "Go(Bin"); O=$(T "${IN[@]}" "view 1" "wait 100" "pick Alpha.txt" "land $B" "land 600,20" "land 1200,300" "land 500,600"); says "the Recycle Bin takes what is dropped on it" 'lands Some("tide:bin")' "$(sed -n 1p <<<"$O")"; [ "$(sed -n 2,3p <<<"$O" | grep -c None)" = 2 ] && ok "beside the files nothing can be dropped" || bad "drops beside" "$O"; says "among them it can" "hands" "$(sed -n 4p <<<"$O")"
+}
 # The same with a drive that is known by name: a small one, made for this.
 known() { part known
     for L in Q R U V W N O; do [ -e "/${L,,}/" ] || { subst "$L:" "$W" 2>/dev/null && break; }; done
-    K() { TIDE_STORE="$(cygpath -w "$D/store")" TIDE_LIVE=1 TIDE_WORLD="$L:\\=Small=1=2" timeout 50 ./target/release/tide.exe --still 1300x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
+    K() { TIDE_STORE="$(cygpath -w "$D/store")" TIDE_LIVE=1 TIDE_WORLD="$L:\\=Small=1=2" timeout 50 "${TIDE_EXE:-./target/release/tide.exe}" --still 1300x700@1 "$BMP" "$@" 2>&1 | tr -d '\r'; }
     printf 'coll=mine|all|yes|0|Mine\nfrom=7fc9b8|%s:\\a\nfrom=e3aa5c|%s:\\b\n' $L $L >> "$D/store/tide.txt"
     echo 'echo ran > "%~dp0ran.txt"' > "$D/a/start-me.bat"
     O=$(K "ready" "place mine" "wait 400" "say x"); says "a collection with everything inside its folders" "8 rows" "$O"
@@ -141,5 +160,5 @@ known() { part known
     echo "first version" > "$D/a/note.txt"; (sleep 2; echo "second version, longer" > "$D/a/note.txt") & O=$(K "ready" "go $L:\\a" "wait 300" "pick note.txt" "wait 500" "preview" "wait 3500" "preview"); wait $!; says "the preview shows a text" "first version" "$O"; says "and follows when it changes" "second version" "$O"; rm "$D/a/note.txt"
     subst "$L:" //D
 }
-for p in sizes settings colls names odd fixed again known; do $p > "$P/$p.out" 2>&1 & done; wait
+for p in sizes settings colls names odd fixed again hands known; do $p > "$P/$p.out" 2>&1 & done; wait
 cat "$P"/*.out; if grep -q "^BAD" "$P"/*.out; then exit 1; fi; echo "all good, $(cat "$P"/*.out | grep -c '^ok') checks"

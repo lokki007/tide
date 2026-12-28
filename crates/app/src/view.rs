@@ -96,6 +96,7 @@ impl V<'_> {
         let part = |n: usize| self.g.width(&e.s[..n].iter().collect::<String>(), f);
         let caret = part(e.at);
         let shift = (caret - r.w + 4.0).max(0.0);
+        self.g.wrote.borrow_mut().push((r, shift, f, e as *const Edit as usize));
         let heard = self.g.heard.take();
         self.g.clip(r, || {
             if a != b { self.g.fill(rect(r.x + part(a) - shift, r.y + r.h / 2.0 - 11.0, part(b) - part(a), 22.0), 4.0, self.acc.a(0.38)); }
@@ -125,6 +126,7 @@ pub fn kinds(k: Kind) -> &'static str { match k { Kind::Folder => "Folders", Kin
 pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
     let th = a.theme.clone();
     g.heard.replace(a.listens.then(Default::default));
+    g.wrote.borrow_mut().clear();
     let mut v = V { g, t: th.text, d: th.dim, s: th.sel, acc: th.accent, rim: th.rim, well: th.well, rad: th.radius, mouse: if a.panel.is_some() || a.picking || a.batch.is_some() { (-1.0, -1.0) } else { a.mouse }, hot: vec![], glass: vec![], held: match &a.press { Some((_, _, Act::Grip(g), _)) => Some(*g), _ => None }, free: a.press.is_none(), pressed: a.press.as_ref().map(|_| ()), hand: false, tips: vec![], about: String::new(), marks: !a.work.marks.lock().unwrap().is_empty(), cut: shell::cut_now() };
     a.pin_spots.clear();
     let (m, gap) = (8.0, th.gap);
@@ -237,7 +239,7 @@ pub fn draw(a: &mut App, g: &Gfx, w: f32, h: f32) -> Vec<(Rect, f32)> {
         g.line(r, 4.0, th.accent.a(0.7));
     }
     (a.hot_from, a.tips) = (0, vec![]);
-    if a.field && a.query.s.is_empty() && !a.prefs.asked.is_empty() && a.setting.is_none() && !a.picking && a.panel.is_none() && a.batch.is_none() && a.rename.is_none() { asked(a, &mut v, &th) }
+    if a.field && (a.query.s.is_empty() || a.untouched()) && !a.prefs.asked.is_empty() && a.setting.is_none() && !a.picking && a.panel.is_none() && a.batch.is_none() && a.rename.is_none() { asked(a, &mut v, &th) }
     let over = |a: &mut App, v: &mut V| { v.mouse = a.mouse; a.hot_from = v.hot.len(); v.tips.clear(); if let Some(h) = &mut *v.g.heard.borrow_mut() { *h = Default::default() } };
     if a.picking { over(a, &mut v); picker(a, &mut v, &th, w, h); }
     if a.batch.is_some() { over(a, &mut v); crate::set::batch(a, &mut v, &th, w, h); }
@@ -557,7 +559,7 @@ fn drive(v: &mut V, r: Rect, y: f32, d: &tide_core::walk::Drive, here: bool) {
 /// One line of a list. `i` is its number among everything that can be selected.
 fn row(a: &mut App, v: &mut V, i: usize, it: &Item, r: Rect, wide: bool, full: Option<&Clock>) {
     let sel = a.sel.contains(&i);
-    let lone = a.sel.len() == 1 && a.cur == Some(i);
+    let lone = sel && a.sel.len() == 1 && a.cur == Some(i);
     let m = look_of(a, v, it);
     if sel && !lone { v.g.fill(r, 10.0, v.s.a(1.1)); } else if !sel && v.over(r) && a.press.is_none() { v.g.fill(r, 10.0, v.s.a(0.55)); }
     // Taller lines leave room for a larger picture.
@@ -717,6 +719,7 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     if detail { columns(a, v, rect(r.x + 8.0, r.y + from_top - 4.0, r.w - 16.0, 28.0), o); from_top += 28.0; }
     let area = rect(r.x + 8.0, r.y + from_top, r.w - 16.0, (r.h - from_top - 8.0).max(0.0));
     a.page = area.h;
+    a.rows_at = area;
     a.spots.clear();
     if rows.is_empty() {
         a.room = 0.0;
@@ -783,7 +786,7 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
     let s = a.scroll.x.clamp(0.0, a.room);
     let from = v.hot.len();
     v.g.clip(area, || {
-        if sheet == Sheet::Rows { if let (Some(c), 1) = (a.cur, a.sel.len()) { mark(a, v, area, area.y + spots.get(c).map_or(0.0, |p| p.y) - s + slide, ch, s) } else { a.mark = None } }
+        if sheet == Sheet::Rows { if let (Some(c), 1, true) = (a.cur, a.sel.len(), a.cur.is_some_and(|c| a.sel.contains(&c))) { mark(a, v, area, area.y + spots.get(c).map_or(0.0, |p| p.y) - s + slide, ch, s) } else { a.mark = None } }
         let first = spots.partition_point(|p| p.y + p.h <= s);
         let end = spots.partition_point(|p| p.y < s + area.h);
         for (n, (top, w, end)) in heads.iter().enumerate() {
@@ -810,6 +813,8 @@ fn listing(a: &mut App, v: &mut V, r: Rect) {
             let p = spots[i];
             if p.h <= 0.0 { continue; }
             let c = rect(area.x + p.x, area.y + p.y - s + slide, p.w, p.h);
+            // Where the keys are, when that is not chosen.
+            if a.cur == Some(i) && !a.sel.contains(&i) { v.g.line(c.pad(2.0, 2.0), 9.0, v.acc.a(0.9)) }
             match sheet {
                 Sheet::Rows => row(a, v, i, &rows[i], c, r.w > 460.0, detail.then_some(&clock)),
                 Sheet::Grid => cell(a, v, i, &rows[i], c.pad(4.0, 4.0)),
@@ -1028,7 +1033,7 @@ pub fn bar_height(a: &App) -> f32 {
     if !a.stash.borrow().is_empty() || a.toast.is_some() { h += 68.0 }
     if a.picking { h = h.max(PICKER + 62.0) }
     if a.panel.is_some() { h = h.max(620.0) }
-    if a.field && a.query.s.is_empty() && !a.prefs.asked.is_empty() { h = h.max(62.0 + a.prefs.asked.len().min(6) as f32 * 34.0 + 30.0) }
+    if a.field && (a.query.s.is_empty() || a.untouched()) && !a.prefs.asked.is_empty() { h = h.max(62.0 + a.prefs.asked.len().min(6) as f32 * 34.0 + 30.0) }
     let n = shell::flows().iter().filter(|f| f.owner == a.hwnd && f.worked.as_millis() > 500).count().min(4);
     if n > 0 { h += n as f32 * 66.0 + 8.0 }
     h

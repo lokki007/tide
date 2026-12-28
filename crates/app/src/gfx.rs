@@ -62,6 +62,8 @@ pub struct Gfx {
     layouts: RefCell<HashMap<(String, Font, u32), (IDWriteTextLayout, f32)>>,
     /// The words that were drawn, kept only while somebody has the screen read out.
     pub heard: RefCell<Option<Heard>>,
+    /// The text fields of this frame: where, how far their text is pushed to the left, the font, and which one it is.
+    pub wrote: RefCell<Vec<(Rect, f32, Font, usize)>>,
     /// One brush for each colour that stands inside a line of text.
     brushes: RefCell<HashMap<(u32, u32), ID2D1SolidColorBrush>>,
     /// The font a person chose; empty for the usual one.
@@ -96,7 +98,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&Col(0xffffff, 1.0).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.SetDpi(96.0 * scale, 96.0 * scale);
-            Ok(Gfx { d2d, d3d, dc, dw, fonts, brush, dots, layouts: Default::default(), heard: Default::default(), brushes: Default::default(), face: String::new(), scale, win: None })
+            Ok(Gfx { d2d, d3d, dc, dw, fonts, brush, dots, layouts: Default::default(), heard: Default::default(), wrote: Default::default(), brushes: Default::default(), face: String::new(), scale, win: None })
         }
     }
     /// The same card and fonts for another window. Pictures made for one can be drawn by the other.
@@ -106,7 +108,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&Col(0xffffff, 1.0).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             dc.SetDpi(96.0 * scale, 96.0 * scale);
-            Ok(Gfx { d2d: self.d2d.clone(), d3d: self.d3d.clone(), dc, dw: self.dw.clone(), fonts: self.fonts.clone(), brush, dots: self.dots.clone(), layouts: Default::default(), heard: Default::default(), brushes: Default::default(), face: self.face.clone(), scale, win: None })
+            Ok(Gfx { d2d: self.d2d.clone(), d3d: self.d3d.clone(), dc, dw: self.dw.clone(), fonts: self.fonts.clone(), brush, dots: self.dots.clone(), layouts: Default::default(), heard: Default::default(), wrote: Default::default(), brushes: Default::default(), face: self.face.clone(), scale, win: None })
         }
     }
     /// Writes with another font from now on. One that is not there leaves the usual one.

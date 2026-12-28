@@ -538,7 +538,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             reader::DO => { for x in reader::wishes(hwnd.0 as isize) { let r = with(hwnd, |a| a.wish(x)).unwrap_or(After::None); after(hwnd, r); } return LRESULT(0); }
             WM_TIMER => { if w.0 == 1 { for h in windows() { if h == hwnd || IsWindowVisible(h).as_bool() { frame(h); } } } else { let _ = KillTimer(Some(hwnd), 2); } return LRESULT(0); }
             WM_SIZE => { frame(hwnd); return LRESULT(0); }
-            WM_ACTIVATE => { let on = w.0 & 0xffff != 0; with(hwnd, |a| a.active = on); if on { used(hwnd); } return LRESULT(0); }
+            WM_ACTIVATE => { let on = w.0 & 0xffff != 0; with(hwnd, |a| { a.active = on; a.woke = std::time::Instant::now(); a.slow = None }); if on { used(hwnd); } return LRESULT(0); }
             WM_GETMINMAXINFO if l.0 != 0 => {
                 let m = &mut *(l.0 as *mut MINMAXINFO);
                 let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -619,7 +619,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESUL
             WM_LBUTTONDOWN => { SetCapture(hwnd); let (x, y) = dip(pt()); with(hwnd, |a| a.pressed(x, y, down(VK_CONTROL), down(VK_SHIFT))); return LRESULT(0); }
             // Letting go of the mouse counts as an interrupted press, so the press is dealt with first.
             WM_LBUTTONUP => { let (x, y) = dip(pt()); let r = with(hwnd, |a| a.released(x, y, down(VK_CONTROL), down(VK_SHIFT))).unwrap_or(After::None); let _ = ReleaseCapture(); after(hwnd, r); return LRESULT(0); }
-            WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if matches!(hit, Some(Act::Item(_))) { let r = with(hwnd, |a| a.double(x, y)).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
+            WM_LBUTTONDBLCLK => { let (x, y) = dip(pt()); let hit = with(hwnd, |a| a.hit(x, y)).flatten(); if let Some(Act::Grip(g)) = hit { with(hwnd, |a| a.loose(g)); } else if hit == Some(Act::Pan) { with(hwnd, |a| a.near = (1.0, 0.5, 0.5)); } else if with(hwnd, |a| a.caret(x, y, true)).unwrap_or(false) {} else if matches!(hit, Some(Act::Item(_) | Act::Peek(look::Peek::Text | look::Peek::Row(_)))) { let r = with(hwnd, |a| if down(VK_MENU) { a.run("props") } else { a.double(x, y) }).unwrap_or(After::None); after(hwnd, r); } else { return wndproc(hwnd, WM_LBUTTONDOWN, w, l); } return LRESULT(0); }
             WM_RBUTTONUP => { let (x, y) = dip(pt()); let more = GetKeyState(0x10) < 0; let r = with(hwnd, |a| { let r = a.context(x, y); if more { a.natively().unwrap_or(r) } else { r } }).unwrap_or(After::None); frame(hwnd); after(hwnd, r); return LRESULT(0); }
             WM_XBUTTONUP => { let b = (w.0 >> 16) & 3; let r = with(hwnd, |a| a.act(if b == 1 { Act::Back } else { Act::Forward }, false, false)).unwrap_or(After::None); after(hwnd, r); return LRESULT(1); }
             WM_MOUSEWHEEL => { with(hwnd, |a| a.wheel((w.0 >> 16) as i16 as f32 / 120.0, w.0 & 8 != 0, w.0 & 4 != 0)); return LRESULT(0); }
@@ -847,7 +847,16 @@ impl Drop {
         let mut cur = self.inner.borrow_mut();
         // Folders brought to a collection join it: nothing on the disk moves.
         let joins = spot.as_ref().and_then(|s| s.0.to_str()?.strip_prefix(app::JOIN).map(String::from)).filter(|_| data.as_ref().is_some_and(|d| { let v = shell::dropped(d); !v.is_empty() && v.len() < 60 && v.iter().all(|p| p.is_dir()) }));
+        // Or into the Recycle Bin, as they go there with the Delete key.
+        let bin = spot.as_ref().is_some_and(|s| s.0.as_os_str() == app::BIN);
+        let joins = if bin { data.as_ref().map(shell::dropped).filter(|v| !v.is_empty() && v.iter().all(|p| tide_core::dir::here(p) && p.parent().is_some())).map(|_| app::BIN.to_string()) } else { joins };
         *self.joins.borrow_mut() = joins.clone();
+        if bin {
+            if let Some(c) = cur.take() { unsafe { let _ = c.1.DragLeave(); } }
+            with(hwnd, |a| a.drop = spot.map(|s| s.1).filter(|_| joins.is_some()));
+            unsafe { *eff = DROPEFFECT(if joins.is_some() { eff.read().0 & DROPEFFECT_MOVE.0 } else { 0 }); }
+            return Ok(());
+        }
         if joins.is_some() {
             if let Some(c) = cur.take() { unsafe { let _ = c.1.DragLeave(); } }
             with(hwnd, |a| a.drop = spot.map(|s| s.1));
@@ -864,7 +873,7 @@ impl Drop {
                     if let Ok(t) = shell::receiver(&dir) { unsafe { let _ = t.DragEnter(&d, keys, *pt, eff); } *cur = Some((dir, t, d)); return Ok(()); }
                 } else if let Some(c) = cur.as_ref() { return unsafe { c.1.DragOver(keys, *pt, eff) }; }
             }
-            _ => { with(hwnd, |a| a.drop = None); }
+            _ => { if let Some(c) = cur.take() { unsafe { let _ = c.1.DragLeave(); } } with(hwnd, |a| a.drop = None); }
         }
         unsafe { *eff = DROPEFFECT_NONE }
         Ok(())
@@ -881,7 +890,8 @@ impl IDropTarget_Impl for Drop_Impl {
         with(hwnd, |a| a.drop = None);
         if let (Some(id), Some(d)) = (self.joins.borrow_mut().take(), d.as_ref()) {
             let v = shell::dropped(d);
-            with(hwnd, |a| a.add_folders(&id, v, false));
+            // Nothing is told of a move: the other side would remove the files itself.
+            if id == app::BIN { unsafe { *e = DROPEFFECT_NONE; } with(hwnd, |a| a.work.push(work::Job::Op(shell::Op::Bin(v)))); } else { with(hwnd, |a| a.add_folders(&id, v, false)); }
             dirty(hwnd);
             return Ok(());
         }

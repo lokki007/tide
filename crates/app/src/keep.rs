@@ -59,7 +59,7 @@ pub fn label(k: &str) -> &'static str {
         "zoom" => "Text and buttons", "rows" => "Height of a line", "thumb" => "Pictures in a grid or on the wall", "print" => "Text in the preview",
         "side" => "How wide the side bar is", "prev" => "How wide the preview is", "col" => "How wide the columns are", "split" => "Where two sides meet",
         "wsize" | "wdate" | "wkind" | "wcame" | "wend" | "wtags" | "wplace" => "How wide a column of the list is",
-        "hidden" => "Hidden files", "first" => "Folders first", "single" => "Open with one click", "dates" => "Dates", "glow" => "Mark what just came in",
+        "hidden" => "Hidden files", "first" => "Folders first", "single" => "Open with one click", "leap" => "Letters jump to a name", "dates" => "Dates", "glow" => "Mark what just came in",
         "stay" => "Stay ready after the last window closes", "start" => "A new window shows", "hotkey" => "Slide down with a key", "code" => "Projects and tools",
         "words" => "Find words in screenshots", "makers" => "Say which AI agent made a file", "remember" => "Remember folders",
         "auto" => "Follow the light and dark of Windows", "day" => "By day", "night" => "By night", "own" => "Your own look", "font" => "Font",
