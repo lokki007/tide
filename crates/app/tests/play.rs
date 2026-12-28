@@ -204,14 +204,17 @@ fn open(c: &Card, p: &Path) -> Try {
 }
 /// Never too fast. A busy PC may be behind, which is said but proves nothing.
 fn pace(gone: f64, t: Instant) { let real = t.elapsed().as_secs_f64(); assert!(gone < real + 0.15, "{gone} s of film in {real} s"); if gone < real - 0.15 { eprintln!("BEHIND: {gone} s of film in {real} s") } }
+#[track_caller]
 fn until(what: &str, mut f: impl FnMut() -> bool) {
     let t = Instant::now();
     while !f() { assert!(t.elapsed() < Duration::from_secs(60), "waited too long: {what}"); std::thread::sleep(Duration::from_millis(3)); }
 }
 impl Try {
+    #[track_caller]
     fn ready(&self) -> State { until("ready", || { let s = self.p.state(); s.ready || s.wrong.is_some() }); self.p.state() }
     fn wrong(&self) -> String { let s = self.ready(); assert!(!s.ready, "it was played"); s.wrong.unwrap() }
     /// Waits until the upper left has this colour.
+    #[track_caller]
     fn shows(&self, c: &Card, col: [u8; 3]) -> (u32, u32, Vec<u8>) {
         let mut last = (0, 0, vec![]);
         until(&format!("{col:?}, {:?}", self.p.state()), || { let Some(b) = during(c, || self.p.frame(&c.dc)) else { return false }; last = read(c, &b); near(at(&last, 0.25, 0.25), col) });
@@ -613,4 +616,23 @@ fn fonts_of_this_pc() {
     println!("{} families in {:?}", v.len(), t.elapsed());
     assert!(!v.is_empty() && v.iter().any(|f| f == "Segoe UI" || f == "Arial"));
     for bad in ["Wingdings", "Webdings", "Marlett", "Symbol", "Segoe MDL2 Assets", "Segoe Fluent Icons", "Segoe UI Emoji"] { assert!(!v.iter().any(|f| f == bad), "{bad}"); }
+}
+/// Windows now and then forgets the picture of such a jump, once in a few hundred times.
+#[test]
+fn a_jump_right_after_the_end() {
+    let d = Dir::new("end");
+    let f = d.0.join("made.mp4");
+    if film(&f, 320, 240, 0, true).is_none() { eprintln!("NOT CHECKED: this Windows can't write an mp4"); return; }
+    let c = [card(D3D_DRIVER_TYPE_HARDWARE), card(D3D_DRIVER_TYPE_WARP)].into_iter().flatten().next().unwrap();
+    let p = open(&c, &f);
+    p.ready();
+    for _ in 0..std::env::var("TIDE_JUMPS").ok().and_then(|n| n.parse().ok()).unwrap_or(10) {
+        p.p.seek(2.7);
+        p.p.play();
+        until("the end", || p.p.state().ended);
+        p.p.seek(1.5);
+        p.shows(&c, GREEN);
+        let s = p.p.state();
+        assert!(!s.playing && (s.at - 1.5).abs() < 0.1, "{s:?}");
+    }
 }

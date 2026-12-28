@@ -526,6 +526,8 @@ unsafe fn play(sh: &Shared, e: &IMFMediaEngine, d3d: &ID3D11Device, sound: Sound
     let mut seek: Option<f64> = None;
     // Until when a picture is worth waiting for although nothing plays.
     let mut hungry: Option<Instant> = None;
+    // Since when the picture of the last jump is missing, and how often it was asked for.
+    let mut missing: Option<(Instant, u32)> = None;
     let mut tex: Option<(ID3D11Texture2D, IDXGIKeyedMutex, u32, u32)> = None;
     // Goes on where the last one stopped, if this is the second try.
     let mut ids = lock(&sh.pic).as_ref().map_or(0, |p| p.id);
@@ -584,7 +586,16 @@ unsafe fn play(sh: &Shared, e: &IMFMediaEngine, d3d: &ID3D11Device, sound: Sound
         if let (Some(t), true, false) = (seek, st.ready, e.IsSeeking().as_bool()) {
             seek = None;
             let _ = e.SetCurrentTime(if st.long > 0.0 { t.min(st.long) } else { t });
-            if st.has_picture { hungry = Some(Instant::now() + HUNGRY); }
+            if st.has_picture { hungry = Some(Instant::now() + HUNGRY); missing = Some((Instant::now(), 0)); }
+        }
+        // Right after the end Windows sometimes says that it has jumped and never sends the picture. The same jump again doesn't
+        // help, the step to the next picture does: it sends the one that was missing.
+        if let (Some((from, n)), true, false) = (missing, e.IsPaused().as_bool(), e.IsSeeking().as_bool()) {
+            if n < 4 && from.elapsed() > Duration::from_millis(300 << n) {
+                let _ = e.cast::<IMFMediaEngineEx>().and_then(|x| x.FrameStep(true));
+                hungry = Some(Instant::now() + HUNGRY);
+                missing = Some((Instant::now(), n + 1));
+            }
         }
         if !st.ready && since.elapsed() > PATIENCE { return Err("This takes too long to open.".into()); }
         st.playing = !e.IsPaused().as_bool() && !st.ended;
@@ -613,7 +624,7 @@ unsafe fn play(sh: &Shared, e: &IMFMediaEngine, d3d: &ID3D11Device, sound: Sound
                             drop(p);
                             sh.n.fetch_add(1, SeqCst);
                             fresh = true;
-                            if !e.IsSeeking().as_bool() && seek.is_none() { hungry = None; }
+                            if !e.IsSeeking().as_bool() && seek.is_none() { (hungry, missing) = (None, None); }
                         }
                         Err(x) if matches!(x.code().0 as u32, 0x887A0005..=0x887A0007 | 0x887A0020) => return Err(words(0, x.code().0 as u32)),
                         Err(_) => {}
